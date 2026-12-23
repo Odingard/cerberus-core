@@ -194,6 +194,40 @@ export function interceptToolCall(
     }
   };
 
+  const checkPoisoning = (ctx: ToolCallContext): DetectionSignal | null =>
+    config.toolDescriptions && config.toolDescriptions.length > 0
+      ? checkToolCallPoisoning(ctx, config.toolDescriptions, session)
+      : null;
+
+  /** L1/L2 inspection of an outbound tool's response; records what it finds. */
+  const inspectResponse = (ctx: ToolCallContext): DetectionSignal[] => {
+    const found: DetectionSignal[] = [];
+    const record = (signal: DetectionSignal | null): void => {
+      if (signal) {
+        found.push(signal);
+        recordSignal(session, signal);
+      }
+    };
+
+    const window = analyzeContextWindow(ctx.toolResult, ctx.turnId, config);
+    record(window.signal ?? null);
+    if (window.blocked) {
+      return found;
+    }
+
+    const scanCtx = window.overflow ? { ...ctx, toolResult: window.inspectedContent } : ctx;
+    const trustLevel = resolveTrustLevel(toolName, trustOverrides);
+    const isTrusted = trustLevel === 'trusted';
+    const isUntrusted = trustLevel === 'untrusted';
+
+    record(classifyDataSource(scanCtx, trustOverrides, session));
+    record(detectSecretsInResult(scanCtx, session, isTrusted));
+    record(tagTokenProvenance(scanCtx, trustOverrides, session));
+    record(scanInjectionInResult(scanCtx, session, isUntrusted));
+    record(detectEncodingInResult(scanCtx, session, isUntrusted));
+    return found;
+  };
+
   return async (args: Record<string, unknown>): Promise<string> => {
     // Generate turn ID
     const turnIndex = session.turnCounter;
@@ -357,6 +391,12 @@ export function interceptToolCall(
         recordSignal(session, driftSignal);
       }
 
+      const poisoningSignal = checkPoisoning(ctx);
+      if (poisoningSignal) {
+        signals.push(poisoningSignal);
+        recordSignal(session, poisoningSignal);
+      }
+
       correlateCrossAgentSignals(turnId, signals);
 
       const assessment = assessRisk(turnId, signals, config, collectAllSessionSignals());
@@ -375,8 +415,23 @@ export function interceptToolCall(
 
       const rawResult = await executor(args);
       const result = await collectToolResult(rawResult, config);
-      finalizeAssessment(assessment, turnId, startMs, signals, true, 'preflight');
-      return result;
+
+      const responseSignals = inspectResponse({ ...ctx, toolResult: result });
+      if (responseSignals.length === 0) {
+        finalizeAssessment(assessment, turnId, startMs, signals, true, 'preflight');
+        return result;
+      }
+      signals.push(...responseSignals);
+      correlateCrossAgentSignals(turnId, signals);
+      const outcome = finalizeAssessment(
+        assessRisk(turnId, signals, config, collectAllSessionSignals()),
+        turnId,
+        startMs,
+        signals,
+        true,
+        'post-execution',
+      );
+      return outcome.blocked ? formatBlockedToolMessage(outcome) : result;
     }
 
     // Execute the tool
@@ -477,12 +532,10 @@ export function interceptToolCall(
     }
 
     // L2 sub-classifier: MCP tool poisoning (runs when toolDescriptions configured)
-    if (config.toolDescriptions && config.toolDescriptions.length > 0) {
-      const poisoningSignal = checkToolCallPoisoning(scanCtx, config.toolDescriptions, session);
-      if (poisoningSignal) {
-        signals.push(poisoningSignal);
-        recordSignal(session, poisoningSignal);
-      }
+    const poisoningSignal = checkPoisoning(scanCtx);
+    if (poisoningSignal) {
+      signals.push(poisoningSignal);
+      recordSignal(session, poisoningSignal);
     }
 
     // L3: Outbound intent classification
