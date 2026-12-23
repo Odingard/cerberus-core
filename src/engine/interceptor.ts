@@ -401,7 +401,9 @@ export function interceptToolCall(
 
       const scored = assessRisk(turnId, signals, config, collectAllSessionSignals());
       const assessment: RiskAssessment =
-        config.blockOutboundAfterInjection === true && session.injectionPatternsFound.size > 0
+        config.alertMode === 'interrupt' &&
+        config.blockOutboundAfterInjection === true &&
+        session.injectionPatternsFound.size > 0
           ? { ...scored, action: 'interrupt' }
           : scored;
 

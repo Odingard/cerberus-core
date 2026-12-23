@@ -60,13 +60,18 @@ function cleanText(
   if (out !== text) findings.push({ path, kind: 'hidden_characters' });
   if (injected) {
     findings.push({ path, kind: 'injection' });
-    const before = out;
-    out = out
+    let flagged = false;
+    // Check each line before cleaning, so only the guilty lines are dropped.
+    out = text
       .split('\n')
-      .map((line) => (scanForInjection(line).patternsFound.length > 0 ? REMOVED : line))
+      .map((line) => {
+        if (scanForInjection(line).patternsFound.length === 0) return line.replace(HIDDEN, '');
+        flagged = true;
+        return REMOVED;
+      })
       .join('\n');
     // An instruction split across lines survives the line pass: drop it all.
-    if (scanForInjection(out).patternsFound.length > 0 || out === before) out = REMOVED;
+    if (!flagged || scanForInjection(out).patternsFound.length > 0) out = REMOVED;
   }
   if (options.keepSensitive !== true) {
     for (const [kind, pattern] of SENSITIVE) {
@@ -87,10 +92,14 @@ export function sanitizeHandoff<T>(state: T, options: HandoffOptions = {}): Hand
     if (typeof value === 'string') return cleanText(value, path, options, findings);
     if (Array.isArray(value)) return value.map((v, i) => walk(v, `${path}[${String(i)}]`));
     if (typeof value !== 'object' || value === null) return value;
+    const used = new Set<string>();
     return Object.fromEntries(
       Object.entries(value).map(([key, v]) => {
-        // Keys reach the next agent too.
-        const safeKey = cleanText(key, path, options, findings);
+        // Keys reach the next agent too. Cleaned keys may collide: keep every entry.
+        const cleaned = cleanText(key, path, options, findings);
+        let safeKey = cleaned;
+        for (let n = 2; used.has(safeKey); n++) safeKey = `${cleaned}_${String(n)}`;
+        used.add(safeKey);
         return [safeKey, walk(v, path === '' ? safeKey : `${path}.${safeKey}`)];
       }),
     );

@@ -177,11 +177,7 @@ export interface CerberusConfig {
   /** Custom trust overrides for specific tools. */
   readonly trustOverrides?: readonly TrustOverride[];
 
-  /**
-   * Block every outbound tool once an injected instruction has been seen in
-   * untrusted content, whether or not private data was read. Off by default.
-   * Lasts until the session is reset.
-   */
+  /** Block outbound tools once injection is seen. Applies when `alertMode` is 'interrupt'. */
   readonly blockOutboundAfterInjection?: boolean;
 
   /**
