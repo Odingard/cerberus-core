@@ -5,6 +5,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.1.2]
+
 ### Fixed (runtime detection)
 
 - Outbound tools now get the tool-poisoning check, and their responses are
