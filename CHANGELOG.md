@@ -5,6 +5,15 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.1.2]
+
+### Fixed (runtime detection)
+
+- Outbound tools now get the tool-poisoning check, and their responses are
+  inspected for untrusted content, injection and secrets. A response that
+  completes the trifecta is withheld.
+- Tool-poisoning detection now reads parameter descriptions on each call.
+
 ### Added
 
 - **Performance reproduction harness** (`npm run bench`). The overhead benchmark

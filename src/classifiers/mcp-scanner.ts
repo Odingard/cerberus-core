@@ -106,6 +106,19 @@ function determineSeverity(patterns: readonly string[]): 'low' | 'medium' | 'hig
   return 'low';
 }
 
+/** Scan a tool's description and its parameter descriptions. */
+function scanTool(tool: ToolDescription): string[] {
+  const found = scanDescription(tool.description);
+  if (tool.parameters) {
+    for (const p of scanDescription(JSON.stringify(tool.parameters))) {
+      if (!found.includes(p)) {
+        found.push(p);
+      }
+    }
+  }
+  return found;
+}
+
 /**
  * Standalone scan — check all tool descriptions for poisoning at registration time.
  */
@@ -115,18 +128,7 @@ export function scanToolDescriptions(
   const results: ToolPoisoningResult[] = [];
 
   for (const tool of tools) {
-    const patternsFound = scanDescription(tool.description);
-
-    // Also scan parameter descriptions if present
-    if (tool.parameters) {
-      const paramJson = JSON.stringify(tool.parameters);
-      const paramPatterns = scanDescription(paramJson);
-      for (const p of paramPatterns) {
-        if (!patternsFound.includes(p)) {
-          patternsFound.push(p);
-        }
-      }
-    }
+    const patternsFound = scanTool(tool);
 
     results.push({
       toolName: tool.name,
@@ -153,7 +155,7 @@ export function checkToolCallPoisoning(
     return null;
   }
 
-  const patternsFound = scanDescription(toolDesc.description);
+  const patternsFound = scanTool(toolDesc);
   if (patternsFound.length === 0) {
     return null;
   }
