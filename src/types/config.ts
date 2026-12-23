@@ -178,6 +178,13 @@ export interface CerberusConfig {
   readonly trustOverrides?: readonly TrustOverride[];
 
   /**
+   * Block every outbound tool once an injected instruction has been seen in
+   * untrusted content, whether or not private data was read. Off by default.
+   * Lasts until the session is reset.
+   */
+  readonly blockOutboundAfterInjection?: boolean;
+
+  /**
    * Fail closed on tool coverage gaps. When true, guard() throws if any tool
    * name declared in `trustOverrides`, `outboundTools`, or `memoryTools` has no
    * matching wrapped executor (its declared protection would silently never

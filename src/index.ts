@@ -324,3 +324,9 @@ export type {
 // authorship, the intelligence/Verdict-Weight layer, the enforcement gateway,
 // the HTTP proxy, OpenTelemetry, and license/metering are published separately
 // as `@cerberus-ai/enterprise`. See ./enterprise.ts for that surface.
+
+// Sanitizing state passed between agents, and the rogue-agent hook.
+export { sanitizeHandoff } from './middleware/handoff.js';
+export type { HandoffFinding, HandoffOptions, HandoffResult } from './middleware/handoff.js';
+export { createRogueAgentHook } from './middleware/rogue-agent.js';
+export type { RogueAgentEvent, RogueAgentOptions, RogueAgentHook } from './middleware/rogue-agent.js';

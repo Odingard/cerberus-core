@@ -5,6 +5,17 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `blockOutboundAfterInjection` (off by default): once an injected instruction is seen in untrusted content, outbound tools are blocked before they run.
+- `sanitizeHandoff(state)`: removes hidden characters and injected instructions, and redacts secrets, SSNs and card numbers, in state passed between agents.
+- `createRogueAgentHook({ revoke })`: calls your revoke function once after repeated blocked or drifting turns.
+- `npm run gate:attack`: multi-turn attack scenarios; fails above a 1% bypass rate. Run in CI.
+
+### Changed
+
+- Injection detection reads text as a model would (invisible, tag and full-width characters) and covers more phrasings.
+
 ## [3.1.2]
 
 ### Fixed (runtime detection)

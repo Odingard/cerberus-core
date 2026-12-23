@@ -399,7 +399,11 @@ export function interceptToolCall(
 
       correlateCrossAgentSignals(turnId, signals);
 
-      const assessment = assessRisk(turnId, signals, config, collectAllSessionSignals());
+      const scored = assessRisk(turnId, signals, config, collectAllSessionSignals());
+      const assessment: RiskAssessment =
+        config.blockOutboundAfterInjection === true && session.injectionPatternsFound.size > 0
+          ? { ...scored, action: 'interrupt' }
+          : scored;
 
       if (assessment.action === 'interrupt') {
         const blockedOutcome = finalizeAssessment(
