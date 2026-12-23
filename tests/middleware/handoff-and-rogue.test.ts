@@ -117,3 +117,46 @@ describe('createRogueAgentHook', () => {
     await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
   });
 });
+
+describe('card numbers in a handoff', () => {
+  it('redacts a valid card, leaves other digit runs, and can keep both', () => {
+    const note = 'card 4111 1111 1111 1111 order 1234567890123';
+    expect(sanitizeHandoff(note).state).toBe('card [redacted] order 1234567890123');
+    expect(sanitizeHandoff(note, { keepSensitive: true }).state).toBe(note);
+  });
+});
+
+describe('rogue hook edges', () => {
+  const drift = {
+    turnId: 't',
+    toolName: 'send',
+    score: 1,
+    action: 'none' as const,
+    signals: ['BEHAVIORAL_DRIFT_DETECTED' as const],
+  };
+
+  it('counts drift, ignores clean turns, and can be reset', () => {
+    const revoke = vi.fn();
+    const hook = createRogueAgentHook({ maxStrikes: 1, revoke });
+    hook.onAssessment({ ...drift, signals: [] });
+    expect(revoke).not.toHaveBeenCalled();
+    hook.onAssessment(drift);
+    hook.reset();
+    hook.onAssessment(drift);
+    expect(revoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports a revoke that throws, and rejects a bad limit', () => {
+    const onError = vi.fn();
+    const hook = createRogueAgentHook({
+      maxStrikes: 1,
+      revoke: () => {
+        throw new Error('down');
+      },
+      onError,
+    });
+    hook.onAssessment(drift);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(() => createRogueAgentHook({ maxStrikes: 0, revoke: vi.fn() })).toThrow(/maxStrikes/);
+  });
+});
