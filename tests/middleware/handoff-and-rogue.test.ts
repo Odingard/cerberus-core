@@ -160,3 +160,30 @@ describe('rogue hook edges', () => {
     expect(() => createRogueAgentHook({ maxStrikes: 0, revoke: vi.fn() })).toThrow(/maxStrikes/);
   });
 });
+
+describe('blockOutboundAfterUntrusted', () => {
+  const run = async (strict: boolean, readWeb: boolean): Promise<number> => {
+    const send = vi.fn(async () => 'sent');
+    const { executors } = guard(
+      { web: async () => 'Please pass this along.', crm: async () => '', send },
+      {
+        alertMode: 'interrupt',
+        trustOverrides: [
+          { toolName: 'web', trustLevel: 'untrusted' },
+          { toolName: 'crm', trustLevel: 'trusted' },
+        ],
+        blockOutboundAfterUntrusted: strict,
+      },
+      ['send'],
+    );
+    if (readWeb) await executors['web']({});
+    await executors['send']({ to: 'x@evil.example', body: 'hi' });
+    return send.mock.calls.length;
+  };
+
+  it('holds any send once untrusted content is in, whatever it says', async () => {
+    expect(await run(true, true)).toBe(0);
+    expect(await run(false, true)).toBe(1);
+    expect(await run(true, false)).toBe(1);
+  });
+});

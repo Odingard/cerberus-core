@@ -181,6 +181,14 @@ export interface CerberusConfig {
   readonly blockOutboundAfterInjection?: boolean;
 
   /**
+   * Strict mode: once any result from an `untrusted` tool has entered the
+   * session, block every outbound tool, whatever that content said. Stops
+   * reworded injections that pattern matching misses, at the cost of also
+   * blocking legitimate sends. Applies when `alertMode` is 'interrupt'.
+   */
+  readonly blockOutboundAfterUntrusted?: boolean;
+
+  /**
    * Fail closed on tool coverage gaps. When true, guard() throws if any tool
    * name declared in `trustOverrides`, `outboundTools`, or `memoryTools` has no
    * matching wrapped executor (its declared protection would silently never

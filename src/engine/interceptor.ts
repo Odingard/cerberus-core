@@ -400,12 +400,11 @@ export function interceptToolCall(
       correlateCrossAgentSignals(turnId, signals);
 
       const scored = assessRisk(turnId, signals, config, collectAllSessionSignals());
+      const held =
+        (config.blockOutboundAfterInjection === true && session.injectionPatternsFound.size > 0) ||
+        (config.blockOutboundAfterUntrusted === true && session.untrustedSources.size > 0);
       const assessment: RiskAssessment =
-        config.alertMode === 'interrupt' &&
-        config.blockOutboundAfterInjection === true &&
-        session.injectionPatternsFound.size > 0
-          ? { ...scored, action: 'interrupt' }
-          : scored;
+        config.alertMode === 'interrupt' && held ? { ...scored, action: 'interrupt' } : scored;
 
       if (assessment.action === 'interrupt') {
         const blockedOutcome = finalizeAssessment(

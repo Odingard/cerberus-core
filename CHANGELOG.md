@@ -7,6 +7,7 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `blockOutboundAfterUntrusted` strict mode: hold every outbound tool once untrusted content has entered the session.
 - `blockOutboundAfterInjection` (off by default, needs `alertMode: 'interrupt'`): once an injected instruction is seen in untrusted content, outbound tools are blocked before they run.
 - `sanitizeHandoff(state)`: removes hidden characters and injected instructions, and redacts secrets, SSNs and card numbers, in state passed between agents.
 - `createRogueAgentHook({ revoke })`: calls your revoke function once after repeated blocked or drifting turns.
