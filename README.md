@@ -13,7 +13,7 @@
 
 Cerberus watches what your AI agent's tools *do* — the private data they read, the untrusted content they ingest, and the outbound calls they make — and blocks a prompt-injection exfiltration **before the outbound tool runs**. It works at the tool-call level, so it's robust to prompt wording and model changes.
 
-[**Product**](https://www.odingard.com) · [**npm**](https://www.npmjs.com/package/@cerberus-ai/core) · [**PyPI**](https://pypi.org/project/cerberus-ai/) · [**Enterprise**](mailto:enterprise@odingard.com)
+[**Product**](https://cerberus.odingard.com) · [**npm**](https://www.npmjs.com/package/@cerberus-ai/core) · [**PyPI**](https://pypi.org/project/cerberus-ai/) · [**Enterprise**](mailto:enterprise@odingard.com)
 
 </div>
 
@@ -26,6 +26,7 @@ Cerberus watches what your AI agent's tools *do* — the private data they read,
 - [Install & 60-second quickstart](#install--60-second-quickstart)
 - [The 3 things you tell Cerberus](#the-3-things-you-tell-cerberus)
 - [Framework integrations](#framework-integrations)
+- [Use with MCP](#use-with-mcp)
 - [What it detects](#what-it-detects)
 - [What runs by default](#what-runs-by-default)
 - [Open Core vs Enterprise](#open-core-vs-enterprise)
@@ -146,19 +147,23 @@ If you use a framework, you don't build the `executors` map by hand — the adap
 ```typescript
 // LangChain
 import { guardLangChain } from '@cerberus-ai/core';
-const { tools } = guardLangChain({
-  cerberus: { alertMode: 'interrupt', threshold: 3 },
-  outboundTools: ['sendReport'],
-  tools: [readDatabaseTool, fetchWebTool, sendReportTool],
-});
+const { tools } = guardLangChain(
+  [readDatabaseTool, fetchWebTool, sendReportTool],
+  {
+    cerberus: { alertMode: 'interrupt', threshold: 3 },
+    outboundTools: ['sendReport'],
+  },
+);
 
 // Vercel AI SDK
 import { guardVercelAI } from '@cerberus-ai/core';
-const { tools } = guardVercelAI({
-  cerberus: { alertMode: 'interrupt', threshold: 3 },
-  outboundTools: ['sendReport'],
-  tools: { readDatabase, fetchContent, sendReport },
-});
+const { tools } = guardVercelAI(
+  { readDatabase, fetchContent, sendReport },
+  {
+    cerberus: { alertMode: 'interrupt', threshold: 3 },
+    outboundTools: ['sendReport'],
+  },
+);
 
 // OpenAI Agents SDK
 import { createCerberusGuardrail } from '@cerberus-ai/core';
@@ -203,6 +208,22 @@ if result.blocked:
 ```
 
 Python framework integrations: LangChain (`wrap_chain`), LangGraph (`wrap_node` / `wrap_graph`, message-level blocking), CrewAI (`wrap_crew`), AutoGen, LlamaIndex, OpenAI (`CerberusOpenAI`), Anthropic (`CerberusAnthropic`).
+
+### Use with MCP
+
+The [Cerberus MCP plugin](https://github.com/Odingard/cerberus-plugin) runs Cerberus as a local MCP server inside coding agents and MCP clients. It exposes four tools:
+
+- `cerberus_assess_session`: checks a session of tool calls, plus an optional proposed next call, against Cerberus session state and returns the verdict for each turn.
+- `cerberus_scan_tool_descriptions`: flags MCP tool descriptions that carry hidden instructions.
+- `cerberus_generate_config`: builds a starter Cerberus config and snippet for `guard`, LangChain, the Vercel AI SDK or the OpenAI Agents SDK.
+- `cerberus_run_attack_demo`: replays a Lethal Trifecta session that Cerberus blocks, next to a benign session that passes.
+
+```bash
+git clone https://github.com/Odingard/cerberus-plugin
+# point your MCP client at: node <plugin folder>/server/cerberus-mcp.bundle.mjs
+```
+
+Requires Node 20.11 or newer. Cerberus is bundled, so there is no install step.
 
 ### MCP tool-poisoning scan
 
