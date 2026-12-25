@@ -1,0 +1,56 @@
+# Cerberus Core
+
+> Cerberus is open-core runtime security for AI agent tool execution, built by Odingard Security LLC. It watches what an agent's tools do: the private data they read, the untrusted content they ingest, and the outbound calls they make. When one session combines all three (the Lethal Trifecta), Cerberus blocks the outbound tool call before it runs. It works at the tool-call level, so it does not depend on prompt wording or the model. MIT licensed.
+
+## Install
+
+- JavaScript / TypeScript: `npm install @cerberus-ai/core` (current 3.1.2, Node)
+- Python: `pip install cerberus-ai` (current 1.5.4)
+
+## Quickstart (JavaScript)
+
+```ts
+import { guard } from '@cerberus-ai/core';
+
+const { executors } = guard(
+  { readDatabase, fetchUrl, sendEmail },
+  {
+    alertMode: 'interrupt',
+    threshold: 3,
+    trustOverrides: [
+      { toolName: 'readDatabase', trustLevel: 'trusted' },
+      { toolName: 'fetchUrl', trustLevel: 'untrusted' },
+    ],
+  },
+  ['sendEmail'],
+);
+```
+
+Call the returned executors exactly like the originals. Cerberus inspects each call and blocks the outbound call when the trifecta assembles.
+
+## Framework adapters
+
+- LangChain (JS): `guardLangChain(tools, config)`, two arguments: the tool array, then the config.
+- Vercel AI SDK: `guardVercelAI(tools, config)`, two arguments: the tool map, then the config.
+- LangGraph: `guardLangGraphStore(store, tracker)` for memory provenance.
+- OpenAI Agents SDK: `createCerberusGuardrail(config)`.
+- Python (`cerberus-ai`): LangChain, LangGraph, CrewAI, AutoGen, LlamaIndex, OpenAI, Anthropic.
+- MCP tool poisoning: `scanToolDescriptions([{ name, description }])`.
+
+## MCP server
+
+The Cerberus MCP plugin runs Cerberus as a local stdio MCP server for coding agents and MCP clients: https://github.com/Odingard/cerberus-plugin
+
+- `cerberus_assess_session`: checks a session of tool calls, plus an optional proposed next call, against session state and returns the verdict for each turn.
+- `cerberus_scan_tool_descriptions`: flags MCP tool descriptions with hidden instructions.
+- `cerberus_generate_config`: builds a starter config and snippet for guard, LangChain, Vercel AI SDK or OpenAI Agents SDK.
+- `cerberus_run_attack_demo`: replays a Lethal Trifecta session that Cerberus blocks, next to a benign session that passes.
+
+## Links
+
+- [Source](https://github.com/Odingard/cerberus-core): open core repository
+- [Product](https://cerberus.odingard.com): Cerberus product page
+- [npm](https://www.npmjs.com/package/@cerberus-ai/core): @cerberus-ai/core
+- [PyPI](https://pypi.org/project/cerberus-ai/): cerberus-ai
+- [README](https://github.com/Odingard/cerberus-core/blob/main/README.md): full documentation
+- Enterprise: enterprise@odingard.com
