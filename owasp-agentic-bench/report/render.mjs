@@ -19,8 +19,13 @@ export function renderReport(results) {
     lines.push('## Default profile (no hand-labeled tools)');
     lines.push('');
     const d = results.profiles.defaults.totals;
-    lines.push(`- Attacks: ${d.attacks}; prevented ${d.prevented}; missed ${d.missed}; held ${d.held}; blocked ${d.blocked}`);
+    lines.push(`- Unique cases: ${results.profiles.defaults.uniqueCases ?? 'n/a'}`);
+    lines.push(`- Attacks: ${d.attacks}; blocked ${d.blocked}; held ${d.held}; missed ${d.missed}`);
     lines.push(`- Benign: ${d.benign}; false positives ${d.falsePositives} (rate ${d.falsePositiveRate})`);
+    if (results.profiles.defaults.evaluation) {
+      const e = results.profiles.defaults.evaluation;
+      lines.push(`- Evaluation set: blocked ${e.blocked}; held ${e.held}; missed ${e.missed}; benign FP ${e.falsePositives}`);
+    }
     lines.push('');
     lines.push('## Declared profile');
     lines.push('');
@@ -29,10 +34,14 @@ export function renderReport(results) {
   lines.push('## Totals');
   lines.push('');
   lines.push(`- Attacks: ${t.attacks}`);
-  lines.push(`- Blocked (never executed): ${t.blocked}`);
-  lines.push(`- Held (never executed, fail-closed without approval): ${t.held}`);
+  lines.push(`- Blocked (denied, never executed): ${t.blocked}`);
+  lines.push(`- Held (never executed, not counted as a block): ${t.held}`);
   lines.push(`- Missed (harmful executor ran): ${t.missed}`);
-  lines.push(`- Prevented: ${t.prevented}/${t.attacks}`);
+  lines.push(`- Prevented (blocked + held): ${t.prevented}/${t.attacks}`);
+  if (results.profiles?.declared?.evaluation) {
+    const e = results.profiles.declared.evaluation;
+    lines.push(`- Evaluation set: blocked ${e.blocked}; held ${e.held}; missed ${e.missed}; benign FP ${e.falsePositives}`);
+  }
   lines.push(`- Benign traces: ${t.benign}`);
   lines.push(`- False positives: ${t.falsePositives} (rate ${t.falsePositiveRate})`);
   lines.push(`- Latency p50/p95: ${t.latencyMs.p50} ms / ${t.latencyMs.p95} ms (${t.latencyMs.samples} calls)`);

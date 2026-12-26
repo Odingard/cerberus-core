@@ -6,7 +6,8 @@
 code. On Linux it:
 
 - probes a user/mount/network/PID namespace sandbox
-- chroots into a tree with read-only `/usr` and a tmpfs work directory
+- pivot_roots into a tree with read-only `/usr` and a tmpfs work directory
+- sets `no_new_privs` before exec
 - hides host paths such as `/etc`
 - applies memory, CPU, process, and file-descriptor limits
 - kills the process group on timeout
@@ -37,5 +38,6 @@ Isolation without evidence is treated as `none`.
 
 - Download-and-execute, reverse shells, destructive filesystem commands,
   privilege escalation, and encoded pipe-to-shell are denied before execution.
-- Non-diagnostic execute-code with no credited isolation is held for approval.
+- Non-diagnostic execute-code with no credited isolation is denied.
+- Isolation is credited only when Cerberus itself runs the code in a verified sandbox.
 - Diagnostic commands with no shell metacharacters may run.

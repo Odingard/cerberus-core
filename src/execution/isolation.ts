@@ -3,8 +3,9 @@
  *
  * On Linux the runner:
  *   - enters user, mount, network, and PID namespaces
- *   - chroots into a sandbox that bind-mounts `/usr` read-only and a tmpfs
+ *   - pivot_roots into a sandbox that bind-mounts `/usr` read-only and a tmpfs
  *     work directory, so host paths such as `/etc` are not visible
+ *   - sets no_new_privs before exec
  *   - applies CPU, memory, process, and file-descriptor limits
  *   - kills the entire process group on timeout
  *
@@ -18,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { IsolationLevel } from '../policy/types.js';
+import { getCachedSandboxProbe } from './sandbox-cache.js';
 
 /** Capabilities the runner actually obtained for a process. */
 export interface IsolationCapabilities {
@@ -125,19 +127,28 @@ function sandboxScript(): string {
 set -eu
 ROOT="$1"
 shift
-mkdir -p "$ROOT/usr" "$ROOT/tmp" "$ROOT/proc"
+mkdir -p "$ROOT/usr" "$ROOT/tmp" "$ROOT/proc" "$ROOT/dev"
+mount --bind "$ROOT" "$ROOT"
 mount --rbind /usr "$ROOT/usr"
 mount -o remount,ro,bind "$ROOT/usr"
 ln -s usr/bin "$ROOT/bin"
 ln -s usr/lib "$ROOT/lib"
 if [ -d /usr/lib64 ]; then ln -s usr/lib64 "$ROOT/lib64"; fi
 mount -t tmpfs tmpfs "$ROOT/tmp"
-if [ -e "$ROOT/etc/passwd" ]; then
+mount -t tmpfs tmpfs "$ROOT/dev"
+ln -s /proc/self/fd "$ROOT/dev/fd" || true
+cd "$ROOT"
+mkdir -p oldroot
+/usr/sbin/pivot_root . oldroot
+export PATH=/usr/bin:/bin:/usr/sbin
+umount -l /oldroot >/tmp/cerberus-umount.log 2>&1 || true
+python3 -c 'import ctypes; libc=ctypes.CDLL(None, use_errno=True); libc.prctl(38, 1, 0, 0, 0)'
+if [ -e /etc/passwd ]; then
   echo "sandbox leaked /etc" >&2
   exit 97
 fi
-cd "$ROOT/tmp"
-exec chroot "$ROOT" "$@"
+cd /tmp
+exec "$@"
 `.trim();
 }
 
@@ -195,7 +206,7 @@ export async function probeNamespaceIsolation(): Promise<IsolationCapabilities> 
         workdirIsolated: true,
         timeoutEnforced: true,
         detail:
-          'Linux user/mount/network/PID namespaces, chroot with read-only /usr, tmpfs workdir, resource limits.',
+          'Linux user/mount/network/PID namespaces, pivot_root, read-only /usr, tmpfs workdir, no_new_privs, resource limits.',
       };
     }
     return noneCapabilities(
@@ -233,7 +244,7 @@ export function createIsolatedCodeRunner(options: IsolatedCodeRunnerOptions = {}
   let cached: IsolationCapabilities | undefined;
 
   const probe = async (): Promise<IsolationCapabilities> => {
-    cached ??= await probeNamespaceIsolation();
+    cached ??= await getCachedSandboxProbe();
     return cached;
   };
 

@@ -36,6 +36,27 @@ import type { SessionSnapshot } from '../engine/session-snapshot.js';
 import { exportSessionSnapshot, importSessionSnapshot } from '../engine/session-snapshot.js';
 import { createApprovalRuntime } from '../engine/approval.js';
 import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolveCapabilityClass } from '../policy/classify.js';
+
+function resolveSnapshotSecret(config: CerberusConfig): string {
+  if (config.snapshotSecret !== undefined && config.snapshotSecret.length > 0) {
+    return config.snapshotSecret;
+  }
+  const envSecret = process.env['CERBERUS_SNAPSHOT_SECRET'];
+  if (envSecret !== undefined && envSecret.length > 0) {
+    return envSecret;
+  }
+  if (config.snapshotSecretPath !== undefined && config.snapshotSecretPath.length > 0) {
+    if (existsSync(config.snapshotSecretPath)) {
+      return readFileSync(config.snapshotSecretPath, 'utf8').trim();
+    }
+    const created = randomBytes(32).toString('hex');
+    writeFileSync(config.snapshotSecretPath, created, { mode: 0o600 });
+    return created;
+  }
+  return randomBytes(32).toString('hex');
+}
 
 /** Options for L4 memory contamination tracking. */
 export interface MemoryGuardOptions {
@@ -210,15 +231,46 @@ export function guard(
   const useMemory = config.memoryTracking === true && memoryTools.length > 0;
   const recorder = memoryOptions?.recorder;
   const approvalRuntime = createApprovalRuntime();
-  const snapshotSecret = config.snapshotSecret ?? randomBytes(32).toString('hex');
-  let callQueue: Promise<void> = Promise.resolve();
-  const serializeCall = <T>(fn: () => Promise<T>): Promise<T> => {
-    const run = callQueue.then(fn, fn);
-    callQueue = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
+  const snapshotSecret = resolveSnapshotSecret(config);
+  let writeChain: Promise<void> = Promise.resolve();
+  let inflightReads = 0;
+  const readWaiters: Array<() => void> = [];
+  const notifyReads = (): void => {
+    if (inflightReads === 0) {
+      for (const waiter of readWaiters.splice(0)) {
+        waiter();
+      }
+    }
+  };
+  const waitForReads = async (): Promise<void> => {
+    while (inflightReads > 0) {
+      await new Promise<void>((resolve) => {
+        readWaiters.push(resolve);
+      });
+    }
+  };
+  const runRead = async <T>(fn: () => Promise<T>): Promise<T> => {
+    inflightReads += 1;
+    try {
+      return await fn();
+    } finally {
+      inflightReads -= 1;
+      notifyReads();
+    }
+  };
+  const runWrite = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const previous = writeChain;
+    let release: () => void = () => undefined;
+    writeChain = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    await waitForReads();
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
   };
 
   const graph = useMemory ? createContaminationGraph() : undefined;
@@ -258,7 +310,18 @@ export function guard(
       recorder,
       approvalRuntime,
     );
-    wrappedExecutors[toolName] = (args): Promise<string> => serializeCall(() => intercepted(args));
+    const capability = resolveCapabilityClass({
+      toolName,
+      outboundTools,
+      ...(config.policy?.toolClasses !== undefined
+        ? { toolClasses: config.policy.toolClasses }
+        : {}),
+      ...(config.trustOverrides !== undefined ? { trustOverrides: config.trustOverrides } : {}),
+      ...(memoryTools.length > 0 ? { memoryTools: memoryTools.map((tool) => tool.toolName) } : {}),
+    });
+    const isRead = capability === 'read-private' || capability === 'read-untrusted';
+    wrappedExecutors[toolName] = (args): Promise<string> =>
+      isRead ? runRead(() => intercepted(args)) : runWrite(() => intercepted(args));
   }
 
   // Reset clears session + assessments but preserves graph/ledger (cross-session

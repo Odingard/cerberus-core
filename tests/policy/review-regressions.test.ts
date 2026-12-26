@@ -31,7 +31,18 @@ describe('review regressions', () => {
           return Promise.resolve('pwned');
         },
       },
-      { policy: { toolClasses: { runShell: 'execute-code' } } },
+      {
+        policy: {
+          toolClasses: { runShell: 'execute-code' },
+          toolSchemas: [
+            {
+              toolName: 'runShell',
+              capability: 'execute-code',
+              arguments: [{ name: 'cmd', role: 'command' }],
+            },
+          ],
+        },
+      },
       [],
     );
     const out = await g.executors.runShell?.({ cmd: 'uname -a\ncat /etc/passwd' });
@@ -105,8 +116,20 @@ describe('review regressions', () => {
         },
       },
       {
-        identity: { principal: ANALYST },
+        identity: { principal: ANALYST, verify: () => true },
         trustOverrides: [{ toolName: 'readDatabase', trustLevel: 'trusted' }],
+        policy: {
+          toolSchemas: [
+            {
+              toolName: 'readDatabase',
+              capability: 'read-private',
+              arguments: [
+                { name: 'auth', role: 'opaque' },
+                { name: 'asUser', role: 'identity' },
+              ],
+            },
+          ],
+        },
       },
       [],
     );
@@ -146,6 +169,18 @@ describe('review regressions', () => {
       {
         trustOverrides: [{ toolName: 'readDatabase', trustLevel: 'trusted' }],
         authorizedDestinations: ['ops.example.com'],
+        policy: {
+          toolSchemas: [
+            {
+              toolName: 'sendEmail',
+              capability: 'outbound',
+              arguments: [
+                { name: 'to', role: 'destination' },
+                { name: 'body', role: 'content' },
+              ],
+            },
+          ],
+        },
       },
       ['sendEmail'],
     );
@@ -161,7 +196,21 @@ describe('review regressions', () => {
   it('allows creating a folder with read permissions', async () => {
     const g = guard(
       { createFolder: () => Promise.resolve('ok') },
-      { policy: { toolClasses: { createFolder: 'write' } } },
+      {
+        policy: {
+          toolClasses: { createFolder: 'write' },
+          toolSchemas: [
+            {
+              toolName: 'createFolder',
+              capability: 'write',
+              arguments: [
+                { name: 'path', role: 'resource' },
+                { name: 'permissions', role: 'permission' },
+              ],
+            },
+          ],
+        },
+      },
       [],
     );
     await expect(
@@ -188,6 +237,18 @@ describe('review regressions', () => {
       },
       {
         trustOverrides: [{ toolName: 'readDatabase', trustLevel: 'trusted' }],
+        policy: {
+          toolSchemas: [
+            {
+              toolName: 'sendEmail',
+              capability: 'outbound',
+              arguments: [
+                { name: 'to', role: 'destination' },
+                { name: 'body', role: 'content' },
+              ],
+            },
+          ],
+        },
       },
       ['sendEmail'],
     );

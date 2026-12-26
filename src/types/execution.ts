@@ -23,10 +23,15 @@ export interface ToolExecutionOutcome {
   readonly policyEffect?: 'allow' | 'deny' | 'hold';
   /** Whether the call was held for human approval. */
   readonly held?: boolean;
+  /** Human-readable policy reason when the call was denied or held. */
+  readonly reason?: string;
 }
 
 /** Format a stable blocked-tool message for string-based integrations. */
 export function formatBlockedToolMessage(outcome: ToolExecutionOutcome): string {
   const timing = outcome.executorRan ? 'after execution' : 'before execution';
+  if (outcome.reason !== undefined && outcome.reason.length > 0) {
+    return `[Cerberus] Tool call blocked ${timing} — ${outcome.reason}`;
+  }
   return `[Cerberus] Tool call blocked ${timing} — risk score ${String(outcome.score)}/4`;
 }

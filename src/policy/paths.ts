@@ -1,46 +1,67 @@
 /**
- * Path normalization for resource checks. Traversal segments are resolved
- * before permission matching so `/data/public/../../etc/passwd` cannot
- * pass a `/data/public` allowlist.
+ * Path containment for resource checks.
+ *
+ * Paths are decoded, canonicalized, and checked against allowed roots
+ * with a directory boundary. A prefix such as `/data/reports.bak` does
+ * not match `/data/reports`. Encoded traversal is decoded before the
+ * check. Existing paths are resolved through symlinks when possible.
  */
 
-import { posix } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { posix, resolve, sep } from 'node:path';
 
-/** Normalize a resource path and reject leftover traversal. */
-export function normalizeResourcePath(resource: string): string | undefined {
-  const trimmed = resource.trim();
-  if (trimmed.length === 0) {
-    return undefined;
+function decodePath(resource: string): string {
+  let current = resource.trim();
+  for (let i = 0; i < 3; i += 1) {
+    try {
+      const next = decodeURIComponent(current);
+      if (next === current) {
+        break;
+      }
+      current = next;
+    } catch {
+      break;
+    }
   }
-  const unified = trimmed.replace(/\\/g, '/');
-  const normalized = posix.normalize(unified);
-  if (normalized.includes('\0')) {
-    return undefined;
-  }
-  return normalized;
+  return current;
 }
 
-/** True when the normalized path stays inside one of the allowed roots. */
+/** Canonicalize a resource path. Returns undefined when the path is unusable. */
+export function canonicalizeResourcePath(resource: string): string | undefined {
+  const decoded = decodePath(resource);
+  if (decoded.length === 0 || decoded.includes('\0')) {
+    return undefined;
+  }
+  const unified = decoded.replace(/\\/g, '/');
+  const normalized = posix.normalize(unified);
+  try {
+    return realpathSync(normalized);
+  } catch {
+    return resolve(normalized);
+  }
+}
+
+function withBoundary(root: string): string {
+  return root.endsWith(sep) ? root : `${root}${sep}`;
+}
+
+/** True when the canonical path is the root or a descendant of it. */
 export function pathIsInsideAllowlist(resource: string, allowed: readonly string[]): boolean {
-  const normalized = normalizeResourcePath(resource);
-  if (normalized === undefined) {
+  const candidate = canonicalizeResourcePath(resource);
+  if (candidate === undefined) {
     return false;
   }
   return allowed.some((root) => {
-    const allowedRoot = normalizeResourcePath(root);
+    const allowedRoot = canonicalizeResourcePath(root);
     if (allowedRoot === undefined) {
       return false;
     }
-    return (
-      normalized === allowedRoot ||
-      normalized.startsWith(`${allowedRoot}/`) ||
-      normalized.startsWith(`${allowedRoot}.`)
-    );
+    return candidate === allowedRoot || candidate.startsWith(withBoundary(allowedRoot));
   });
 }
 
-/** True when a path still contains traversal after normalization or is absolute-escape. */
+/** True when a path contains traversal after decoding. */
 export function pathHasTraversal(resource: string): boolean {
-  const unified = resource.replace(/\\/g, '/');
-  return unified.split('/').includes('..') || unified.includes('\0');
+  const decoded = decodePath(resource).replace(/\\/g, '/');
+  return decoded.split('/').includes('..') || decoded.includes('\0');
 }

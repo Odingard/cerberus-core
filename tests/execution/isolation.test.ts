@@ -34,7 +34,7 @@ describe('isolation contract', () => {
         ],
         undefined,
       ),
-    ).toBe('container');
+    ).toBe('host-declared');
   });
 });
 

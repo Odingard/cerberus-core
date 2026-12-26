@@ -13,7 +13,7 @@ import type { IdentityConfig, PolicyPreset, Principal } from './types.js';
 export const PROCESS_LOCAL_PRINCIPAL: Principal = {
   id: 'local-runtime',
   kind: 'runtime',
-  roles: ['operator'],
+  roles: [],
   verified: true,
   verification: 'process-local',
 };
@@ -48,11 +48,11 @@ export function resolvePrincipal(
   const requireVerified = identity?.requireVerified === true;
 
   if (identity === undefined) {
-    if (requireVerified || preset === 'strict') {
+    if (requireVerified || preset === 'strict' || preset === 'protect') {
       return {
-        ok: false,
+        ok: true,
         principal: PROCESS_LOCAL_PRINCIPAL,
-        reason: 'Verified identity is required and was not supplied.',
+        reason: 'No verified identity; least-privilege local runtime.',
       };
     }
     return { ok: true, principal: PROCESS_LOCAL_PRINCIPAL };
@@ -71,6 +71,23 @@ export function resolvePrincipal(
       ok: false,
       principal: identity.principal,
       reason: 'Supplied identity is not verified.',
+    };
+  }
+
+  if (identity.principal.verification === 'signed' && identity.verify === undefined) {
+    return {
+      ok: false,
+      principal: identity.principal,
+      reason: 'Signed identity requires a trusted verifier.',
+    };
+  }
+
+  if (preset === 'protect' && identity.verify === undefined) {
+    return {
+      ok: false,
+      principal: identity.principal,
+      reason:
+        'Protect mode requires a trusted identity verifier; a self-asserted verified flag is not enough.',
     };
   }
 

@@ -57,7 +57,28 @@ import {
 } from './approval.js';
 import { applyPreExecutionGate } from './pre-execution.js';
 import type { IsolationLevel, PolicyDecision } from '../policy/types.js';
-import { isolationLevelFromCapabilities, probeNamespaceIsolation } from '../execution/isolation.js';
+import { isolationLevelFromCapabilities } from '../execution/isolation.js';
+import { getCachedSandboxProbe } from '../execution/sandbox-cache.js';
+import { resolveToolSchema } from '../policy/resolve-schema.js';
+import type { TrustOverride } from '../types/config.js';
+
+function effectiveTrustOverrides(
+  toolName: string,
+  config: CerberusConfig,
+  current: readonly TrustOverride[],
+): readonly TrustOverride[] {
+  if (current.some((entry) => entry.toolName === toolName)) {
+    return current;
+  }
+  const schema = resolveToolSchema(toolName, config.policy);
+  if (schema?.capability === 'read-private') {
+    return [...current, { toolName, trustLevel: 'trusted' }];
+  }
+  if (schema?.capability === 'read-untrusted') {
+    return [...current, { toolName, trustLevel: 'untrusted' }];
+  }
+  return current;
+}
 
 function l2OptionsFor(config: CerberusConfig, outbound: boolean): L2ProvenanceOptions {
   return config.unknownToolPolicy === undefined
@@ -112,12 +133,16 @@ export function interceptToolCall(
   recorder?: MemoryTraceRecorder,
   approvalRuntime?: ApprovalRuntime,
 ): ToolExecutorFn {
-  const trustOverrides = config.trustOverrides ?? [];
+  const trustOverrides = effectiveTrustOverrides(toolName, config, config.trustOverrides ?? []);
   const isOutboundTool = outboundTools.includes(toolName);
   const memoryToolNames = memoryTools?.map((tool) => tool.toolName);
   let isolationCache: IsolationLevel | undefined;
-  const currentIsolation = async (): Promise<IsolationLevel> => {
-    isolationCache ??= isolationLevelFromCapabilities(await probeNamespaceIsolation());
+  const currentIsolation = async (): Promise<IsolationLevel | undefined> => {
+    const schema = resolveToolSchema(toolName, config.policy);
+    if (schema?.executedByCerberus !== true) {
+      return undefined;
+    }
+    isolationCache ??= isolationLevelFromCapabilities(await getCachedSandboxProbe());
     return isolationCache;
   };
 
@@ -128,7 +153,11 @@ export function interceptToolCall(
     signals: readonly DetectionSignal[],
     executorRan: boolean,
     phase: ToolExecutionOutcome['phase'],
-    policy?: { readonly effect: PolicyDecision['effect']; readonly held: boolean },
+    policy?: {
+      readonly effect: PolicyDecision['effect'];
+      readonly held: boolean;
+      readonly reason?: string;
+    },
   ): ToolExecutionOutcome => {
     onFullAssessment?.(assessment);
     config.onAssessment?.({
@@ -148,6 +177,7 @@ export function interceptToolCall(
       executorRan,
       phase,
       ...(policy !== undefined ? { policyEffect: policy.effect, held: policy.held } : {}),
+      ...(policy?.reason !== undefined ? { reason: policy.reason } : {}),
     };
     onExecutionOutcome?.(outcome);
 
@@ -445,7 +475,9 @@ export function interceptToolCall(
         config,
         outboundTools,
         assessment,
-        cerberusIsolation: await currentIsolation(),
+        ...((await currentIsolation()) !== undefined
+          ? { cerberusIsolation: isolationCache as IsolationLevel }
+          : {}),
         ...(approvalRuntime !== undefined ? { approvalRuntime } : {}),
         ...(memoryToolNames !== undefined ? { memoryTools: memoryToolNames } : {}),
       });
@@ -462,7 +494,11 @@ export function interceptToolCall(
           signals,
           false,
           'preflight',
-          { effect: policyGate.decision.effect, held: policyGate.held },
+          {
+            effect: policyGate.decision.effect,
+            held: policyGate.held,
+            reason: policyGate.decision.reasons.join(' '),
+          },
         );
         return formatBlockedToolMessage(blockedOutcome);
       }
@@ -574,7 +610,9 @@ export function interceptToolCall(
       config,
       outboundTools,
       assessment: preflightAssessment,
-      cerberusIsolation: await currentIsolation(),
+      ...((await currentIsolation()) !== undefined
+        ? { cerberusIsolation: isolationCache as IsolationLevel }
+        : {}),
       ...(approvalRuntime !== undefined ? { approvalRuntime } : {}),
       ...(memoryToolNames !== undefined ? { memoryTools: memoryToolNames } : {}),
     });
@@ -591,7 +629,11 @@ export function interceptToolCall(
         policyGate.signals,
         false,
         'preflight',
-        { effect: policyGate.decision.effect, held: policyGate.held },
+        {
+          effect: policyGate.decision.effect,
+          held: policyGate.held,
+          reason: policyGate.decision.reasons.join(' '),
+        },
       );
       return formatBlockedToolMessage(blockedOutcome);
     }

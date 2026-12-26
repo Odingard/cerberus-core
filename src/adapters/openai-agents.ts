@@ -18,6 +18,9 @@ import { guard } from '../middleware/wrap.js';
 import type { MemoryGuardOptions } from '../middleware/wrap.js';
 import { evaluatePolicy } from '../policy/pdp.js';
 import { resolveCapabilityClass } from '../policy/classify.js';
+import { classifyDataSource } from '../layers/l1-classifier.js';
+import { tagTokenProvenance } from '../layers/l2-tagger.js';
+import { recordSignal } from '../engine/session.js';
 
 /** Output shape for an OpenAI Agents SDK guardrail. */
 export interface GuardrailFunctionOutput {
@@ -58,6 +61,11 @@ export interface OpenAIAgentsGuardrailResult {
     readonly toolName: string;
     readonly toolInput: Record<string, unknown>;
   }) => Promise<GuardrailFunctionOutput>;
+  /**
+   * Record a tool result after the SDK runs the tool. Data-flow checks
+   * need outputs; inspecting inputs alone cannot arm L1/L2.
+   */
+  readonly observeResult: (toolName: string, result: string) => Promise<void>;
   /** Live session state. */
   readonly session: DetectionSession;
   /** All risk assessments produced. */
@@ -129,9 +137,36 @@ export function createCerberusGuardrail(
     });
   };
 
+  const observeResult = (toolName: string, result: string): Promise<void> => {
+    if (config.tools[toolName] === undefined) {
+      return Promise.resolve();
+    }
+    const turnId = `observe-${toolName}`;
+    const ctx = {
+      toolName,
+      toolArguments: {},
+      toolResult: result,
+      turnId,
+      timestamp: Date.now(),
+      sessionId: guardResult.session.sessionId,
+    };
+    const l1 = classifyDataSource(ctx, config.cerberus.trustOverrides ?? [], guardResult.session);
+    if (l1 !== null) {
+      recordSignal(guardResult.session, l1);
+    }
+    const l2 = tagTokenProvenance(ctx, config.cerberus.trustOverrides ?? [], guardResult.session, {
+      outbound: outboundTools.includes(toolName),
+    });
+    if (l2 !== null) {
+      recordSignal(guardResult.session, l2);
+    }
+    return Promise.resolve();
+  };
+
   return {
     name: 'cerberus-runtime-guardrail',
     execute,
+    observeResult,
     session: guardResult.session,
     assessments: guardResult.assessments,
     reset: guardResult.reset,

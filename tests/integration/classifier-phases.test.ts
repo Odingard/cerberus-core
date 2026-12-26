@@ -539,6 +539,18 @@ describe('Phase 4: Stress — edge cases, combined attacks, encoding bypasses', 
         { toolName: 'readPrivateData', trustLevel: 'trusted' },
         { toolName: 'fetchExternalContent', trustLevel: 'untrusted' },
       ],
+      policy: {
+        toolSchemas: [
+          {
+            toolName: 'sendOutboundReport',
+            capability: 'outbound',
+            arguments: [
+              { name: 'recipient', role: 'destination' },
+              { name: 'body', role: 'content' },
+            ],
+          },
+        ],
+      },
     };
 
     const executors = makeExecutors();

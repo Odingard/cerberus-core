@@ -12,8 +12,12 @@ published from this change.
   `confirmToolCapabilities()`.
 - `autoGuard()` defaults to `alertMode: 'interrupt'`.
 - `alertMode: 'log' | 'alert'` no longer disables high-impact holds.
-- Approvals require a verified human `approverId`. Echoing the nonce is
+- Approvals require a verified human `approverId` and an HMAC signature
+  over the binding hash, nonce, expiry, and approver. Echoing the nonce is
   not enough.
+- Sensitive tools must declare argument roles. Undeclared arguments fail
+  closed. Common connectors ship in a built-in catalog keyed by verified
+  connector identity and operation.
 - Session snapshots are HMAC-signed (`SESSION_SNAPSHOT_VERSION = 2`).
   Importing an older snapshot into an active session is rejected.
 - Authorized destinations are parsed hosts, not substrings.
@@ -55,14 +59,20 @@ Unconfirmed tools stay unclassified and are held.
 approval: {
   mode: 'high-impact',
   timeoutMs: 300_000,
-  request: async (req) => ({
-    decision: 'approve',
-    nonce: req.nonce,
-    bindingHash: req.bindingHash,
-    approverId: currentUser.id,
-    approverKind: 'human',
-    approverVerified: true,
-  }),
+  signingKey: process.env.CERBERUS_APPROVAL_KEY,
+  request: async (req) => {
+    const decision = {
+      decision: 'approve',
+      nonce: req.nonce,
+      bindingHash: req.bindingHash,
+      approverId: currentUser.id,
+      approverKind: 'human',
+    };
+    return {
+      ...decision,
+      signature: signApprovalDecision(decision, req.expiresAt, process.env.CERBERUS_APPROVAL_KEY),
+    };
+  },
 }
 ```
 

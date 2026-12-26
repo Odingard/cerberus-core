@@ -8,7 +8,7 @@
  * nonce reuse blocks.
  */
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import type { ApprovalConfig, ApprovalDecision, ApprovalRequest } from '../types/config.js';
 
@@ -132,23 +132,55 @@ function isApprovalDecision(value: unknown): value is ApprovalDecision {
   return (
     typeof decision['approverId'] === 'string' &&
     decision['approverKind'] === 'human' &&
-    decision['approverVerified'] === true
+    typeof decision['signature'] === 'string'
   );
+}
+
+/** Canonical payload an approval signature must cover. */
+export function approvalSignaturePayload(
+  decision: Pick<ApprovalDecision, 'bindingHash' | 'nonce' | 'approverId'>,
+  expiresAt: number,
+): string {
+  return `${decision.bindingHash}|${decision.nonce}|${String(expiresAt)}|${decision.approverId ?? ''}`;
+}
+
+/** Sign an approval decision with the configured HMAC key. */
+export function signApprovalDecision(
+  decision: Pick<ApprovalDecision, 'bindingHash' | 'nonce' | 'approverId'>,
+  expiresAt: number,
+  signingKey: string,
+): string {
+  return createHmac('sha256', signingKey)
+    .update(approvalSignaturePayload(decision, expiresAt))
+    .digest('hex');
+}
+
+function signaturesMatch(expected: string, actual: string): boolean {
+  const left = Buffer.from(expected, 'utf8');
+  const right = Buffer.from(actual, 'utf8');
+  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 function approverAllowed(
   config: ApprovalConfig,
   decision: ApprovalDecision,
   request: ApprovalRequest,
+  expiresAt: number,
 ): boolean {
-  if (
-    decision.approverId === undefined ||
-    decision.approverId.length === 0 ||
-    decision.approverVerified !== true
-  ) {
+  if (decision.approverId === undefined || decision.approverId.length === 0) {
     return false;
   }
   if (request.agentId !== undefined && decision.approverId === request.agentId) {
+    return false;
+  }
+  if (config.signingKey === undefined || config.signingKey.length === 0) {
+    return false;
+  }
+  if (decision.signature === undefined) {
+    return false;
+  }
+  const expected = signApprovalDecision(decision, expiresAt, config.signingKey);
+  if (!signaturesMatch(expected, decision.signature)) {
     return false;
   }
   if (config.verifyApprover !== undefined && config.verifyApprover(decision, request) !== true) {
@@ -205,7 +237,7 @@ export async function requestApprovalHold(
   if (!isApprovalDecision(rawDecision) || rawDecision.decision !== 'approve') {
     return rejected;
   }
-  if (!approverAllowed(config, rawDecision, payload)) {
+  if (!approverAllowed(config, rawDecision, payload, expiresAt)) {
     return rejected;
   }
   if (rawDecision.nonce !== nonce || rawDecision.bindingHash !== bindingHash) {

@@ -95,9 +95,7 @@ describe('autoGuard', () => {
 
   it('wraps every executor (automatic coverage)', () => {
     const result = autoGuard(executors, { print: false });
-    expect(Object.keys(result.executors).sort()).toEqual(
-      ['fetchUrl', 'readDb', 'sendEmail'],
-    );
+    expect(Object.keys(result.executors).sort()).toEqual(['fetchUrl', 'readDb', 'sendEmail']);
   });
 
   it('defaults to interrupt mode', () => {

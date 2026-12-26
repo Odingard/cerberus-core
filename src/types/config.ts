@@ -167,6 +167,8 @@ export interface ApprovalDecision {
   readonly approverId?: string;
   readonly approverKind?: 'human';
   readonly approverVerified?: boolean;
+  /** HMAC-SHA256 over bindingHash, nonce, expiry, and approverId. Required to approve in protect mode. */
+  readonly signature?: string;
 }
 
 /** Payload handed to the approval callback before a held call runs. */
@@ -200,6 +202,11 @@ export interface ApprovalConfig {
    * must not be the acting agent.
    */
   readonly verifyApprover?: (decision: ApprovalDecision, request: ApprovalRequest) => boolean;
+  /**
+   * Shared secret used to verify approval signatures. Required in protect
+   * mode. The callback must sign with this secret; echoing fields is not enough.
+   */
+  readonly signingKey?: string;
 }
 
 /** Main configuration for cerberus.guard(). */
@@ -424,4 +431,9 @@ export interface CerberusConfig {
    * same secret.
    */
   readonly snapshotSecret?: string;
+  /**
+   * File path for a persistent snapshot secret. Created with mode 0600
+   * when missing so snapshots survive process restart.
+   */
+  readonly snapshotSecretPath?: string;
 }

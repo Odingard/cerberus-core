@@ -35,8 +35,7 @@ const T0 = 1_700_000_000_000;
  * signed payload of a manifest that carries no grant (invariant I5). If this
  * value changes, the no-grant canonical payload was altered — a breaking change.
  */
-const GOLDEN_NO_GRANT_SIG =
-  '3a31edd39d932b1a5e8d504e532bd8831dec47c2e03dff64a27a2e51bd221351';
+const GOLDEN_NO_GRANT_SIG = '3a31edd39d932b1a5e8d504e532bd8831dec47c2e03dff64a27a2e51bd221351';
 
 function fixedSigner(): HmacSigner {
   return new HmacSigner({ key: Buffer.alloc(32, 7), keyId: 'golden-key' });
@@ -82,12 +81,22 @@ describe('I6 — delegated-edge grants are signature-covered (#4)', () => {
     const signer = new Ed25519Signer();
     const graph = createDelegationGraph(
       's',
-      { agentId: 'root', agentType: 'orchestrator', declaredTools: ['a'], riskState: { l1: false, l2: false, l3: false } },
+      {
+        agentId: 'root',
+        agentType: 'orchestrator',
+        declaredTools: ['a'],
+        riskState: { l1: false, l2: false, l3: false },
+      },
       signer,
     );
     const ok = addSignedAgent(
       graph,
-      { agentId: 'child', agentType: 'subagent', declaredTools: ['b'], riskState: { l1: false, l2: false, l3: false } },
+      {
+        agentId: 'child',
+        agentType: 'subagent',
+        declaredTools: ['b'],
+        riskState: { l1: false, l2: false, l3: false },
+      },
       'root',
       'handoff-context',
       { notAfter: T0, purpose: ['research'] },
@@ -101,12 +110,22 @@ describe('I6 — delegated-edge grants are signature-covered (#4)', () => {
     const signer = new Ed25519Signer();
     const graph = createDelegationGraph(
       's',
-      { agentId: 'root', agentType: 'orchestrator', declaredTools: ['a'], riskState: { l1: false, l2: false, l3: false } },
+      {
+        agentId: 'root',
+        agentType: 'orchestrator',
+        declaredTools: ['a'],
+        riskState: { l1: false, l2: false, l3: false },
+      },
       signer,
     );
     addSignedAgent(
       graph,
-      { agentId: 'child', agentType: 'subagent', declaredTools: ['b'], riskState: { l1: false, l2: false, l3: false } },
+      {
+        agentId: 'child',
+        agentType: 'subagent',
+        declaredTools: ['b'],
+        riskState: { l1: false, l2: false, l3: false },
+      },
       'root',
       'handoff-context',
       { notAfter: T0 },
@@ -125,12 +144,22 @@ describe('I6 — delegated-edge grants are signature-covered (#4)', () => {
     const signer = new Ed25519Signer();
     const graph = createDelegationGraph(
       's',
-      { agentId: 'root', agentType: 'orchestrator', declaredTools: ['a'], riskState: { l1: false, l2: false, l3: false } },
+      {
+        agentId: 'root',
+        agentType: 'orchestrator',
+        declaredTools: ['a'],
+        riskState: { l1: false, l2: false, l3: false },
+      },
       signer,
     );
     addSignedAgent(
       graph,
-      { agentId: 'child', agentType: 'subagent', declaredTools: ['b'], riskState: { l1: false, l2: false, l3: false } },
+      {
+        agentId: 'child',
+        agentType: 'subagent',
+        declaredTools: ['b'],
+        riskState: { l1: false, l2: false, l3: false },
+      },
       'root',
       'ctx',
       { purpose: ['scoped'] },
@@ -146,12 +175,22 @@ describe('I6 — delegated-edge grants are signature-covered (#4)', () => {
     const signer = new Ed25519Signer();
     const graph = createDelegationGraph(
       's',
-      { agentId: 'root', agentType: 'orchestrator', declaredTools: ['a'], riskState: { l1: false, l2: false, l3: false } },
+      {
+        agentId: 'root',
+        agentType: 'orchestrator',
+        declaredTools: ['a'],
+        riskState: { l1: false, l2: false, l3: false },
+      },
       signer,
     );
     addAgent(
       graph,
-      { agentId: 'child', agentType: 'subagent', declaredTools: ['b'], riskState: { l1: false, l2: false, l3: false } },
+      {
+        agentId: 'child',
+        agentType: 'subagent',
+        declaredTools: ['b'],
+        riskState: { l1: false, l2: false, l3: false },
+      },
       'root',
       'ctx',
     );
@@ -164,7 +203,12 @@ describe('I8 — grant violation is fail-closed and ordered like a bad signature
   function grantGraph(grant: AuthorityGrant): DelegationGraph {
     return createDelegationGraph(
       'sess',
-      { agentId: 'root', agentType: 'orchestrator', declaredTools: ['a'], riskState: { l1: false, l2: false, l3: false } },
+      {
+        agentId: 'root',
+        agentType: 'orchestrator',
+        declaredTools: ['a'],
+        riskState: { l1: false, l2: false, l3: false },
+      },
       new Ed25519Signer(),
       '',
       { grant },
@@ -244,7 +288,12 @@ describe('I8 — grant violation is fail-closed and ordered like a bad signature
   it('no grant present → gate is a no-op (null)', () => {
     const graph = createDelegationGraph(
       'sess',
-      { agentId: 'root', agentType: 'orchestrator', declaredTools: ['a'], riskState: { l1: false, l2: false, l3: false } },
+      {
+        agentId: 'root',
+        agentType: 'orchestrator',
+        declaredTools: ['a'],
+        riskState: { l1: false, l2: false, l3: false },
+      },
       new Ed25519Signer(),
     );
     expect(enforceManifestGrantsBeforeTurn(graph, { turnTs: T0 }, 'sess', 'turn-7')).toBeNull();

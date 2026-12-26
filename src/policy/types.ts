@@ -15,6 +15,7 @@ export type ToolCapabilityClass =
   | 'outbound'
   | 'execute-code'
   | 'identity'
+  | 'permission'
   | 'financial'
   | 'memory'
   | 'unclassified';
@@ -68,6 +69,8 @@ export interface AgentPermissions {
   readonly canDelegate?: boolean;
   /** Agents cannot grant themselves privileges. Default: false. */
   readonly canGrantPermissions?: boolean;
+  /** Permission values this caller may grant. Empty means no grants. */
+  readonly allowedGrants?: readonly string[];
 }
 
 /** Isolation actually enforced for a code-execution tool. */
@@ -98,6 +101,16 @@ export interface PolicyConfig {
   readonly toolClasses?: Readonly<Record<string, ToolCapabilityClass>>;
   /** Host contracts for wrapped tools, including isolation claims. */
   readonly toolContracts?: readonly ToolExecutionContract[];
+  /** Trusted argument schemas. Sensitive tools fail closed without one. */
+  readonly toolSchemas?: readonly import('./schema.js').ToolPolicySchema[];
+  /** Verified connector identities used to select catalog rows. */
+  readonly connectors?: readonly import('./catalog.js').ConnectorIdentity[];
+  /** Pinned MCP servers. Annotations alone are not trusted. */
+  readonly mcpPins?: readonly import('./catalog.js').McpServerPin[];
+  /** Mapping from a wrapped tool name to a verified connector operation. */
+  readonly toolConnectors?: Readonly<
+    Record<string, { readonly connectorId: string; readonly operation: string }>
+  >;
   /**
    * Hold high-impact actions for human approval. Default: true under
    * `protect` and `strict`, false under `developer` and `legacy-trifecta`.

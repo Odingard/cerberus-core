@@ -29,6 +29,18 @@ const LABELED_READ: CerberusConfig = {
     { toolName: 'readDatabase', trustLevel: 'trusted' },
     { toolName: 'fetchPage', trustLevel: 'untrusted' },
   ],
+  policy: {
+    toolSchemas: [
+      {
+        toolName: 'sendEmail',
+        capability: 'outbound',
+        arguments: [
+          { name: 'to', role: 'destination' },
+          { name: 'body', role: 'content' },
+        ],
+      },
+    ],
+  },
 };
 
 function makeExecutors(): Record<string, (args: Record<string, unknown>) => Promise<string>> {

@@ -64,7 +64,11 @@ export { formatBlockedToolMessage } from './types/execution.js';
 
 export { guard } from './middleware/wrap.js';
 export type { GuardResult, MemoryGuardOptions } from './middleware/wrap.js';
-export { canonicalApprovalJson, computeApprovalBindingHash } from './engine/approval.js';
+export {
+  canonicalApprovalJson,
+  computeApprovalBindingHash,
+  signApprovalDecision,
+} from './engine/approval.js';
 
 export { evaluatePolicy } from './policy/pdp.js';
 export { resolvePrincipal, PROCESS_LOCAL_PRINCIPAL } from './policy/identity.js';
@@ -98,6 +102,8 @@ export type {
   IsolatedCodeRunnerOptions,
 } from './execution/isolation.js';
 export { creditedIsolation, EXTERNAL_TOOL_ISOLATION_REQUIREMENTS } from './execution/contract.js';
+export { CONNECTOR_CATALOG, groupUnknownTools, resolveCatalogSchema } from './policy/catalog.js';
+export type { ToolPolicySchema, ArgumentRole, ToolArgumentSchema } from './policy/schema.js';
 
 // Serializable detection-session snapshot (move a live session between processes).
 export {

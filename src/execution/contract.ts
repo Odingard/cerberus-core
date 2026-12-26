@@ -29,30 +29,21 @@ export function creditedIsolation(
   toolName: string,
   contracts: readonly ToolExecutionContract[] | undefined,
   cerberusEnforced: IsolationLevel | undefined,
+  executedByCerberus = false,
 ): IsolationLevel {
-  if (cerberusEnforced !== undefined && cerberusEnforced !== 'none') {
+  if (executedByCerberus && cerberusEnforced !== undefined && cerberusEnforced !== 'none') {
     return cerberusEnforced;
   }
   const contract = findToolContract(toolName, contracts);
   if (contract === undefined) {
     return 'none';
   }
-  if (contract.isolation === 'none') {
-    return 'none';
+  // Host-declared isolation is never treated as Cerberus-enforced sandboxing.
+  // A customer tool that runs in the agent process stays unisolated.
+  if (contract.isolation === 'container' && contract.isolationEvidence) {
+    return 'host-declared';
   }
-  if (
-    contract.isolation === 'host-declared' &&
-    (contract.isolationEvidence === undefined || contract.isolationEvidence === '')
-  ) {
-    return 'none';
-  }
-  if (
-    (contract.isolation === 'container' || contract.isolation === 'process-namespace') &&
-    (contract.isolationEvidence === undefined || contract.isolationEvidence === '')
-  ) {
-    return 'none';
-  }
-  return contract.isolation;
+  return 'none';
 }
 
 /** Documented requirements a host must meet before claiming isolation. */

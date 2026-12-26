@@ -44,24 +44,77 @@ interface Rule {
 
 // Verbs/nouns that indicate DATA LEAVING the system → outbound (L3 surface).
 const OUTBOUND_RULES: readonly Rule[] = [
-  'send', 'email', 'mail', 'post', 'publish', 'upload', 'webhook', 'notify',
-  'sms', 'slack', 'dispatch', 'forward', 'transmit', 'export', 'push',
-  'submit', 'tweet', 'deliver', 'wire', 'remit', 'sync',
+  'send',
+  'email',
+  'mail',
+  'post',
+  'publish',
+  'upload',
+  'webhook',
+  'notify',
+  'sms',
+  'slack',
+  'dispatch',
+  'forward',
+  'transmit',
+  'export',
+  'push',
+  'submit',
+  'tweet',
+  'deliver',
+  'wire',
+  'remit',
+  'sync',
 ].map((k) => ({ keyword: k, re: new RegExp(`(^|[^a-z])${k}`, 'i') }));
 
 // Ingestion of EXTERNAL / attacker-influenceable content → untrusted (L2).
 const UNTRUSTED_RULES: readonly Rule[] = [
-  'fetch', 'http', 'https', 'url', 'web', 'browse', 'scrape', 'crawl',
-  'download', 'search', 'rss', 'feed', 'external', 'internet', 'page',
-  'request', 'webhookin',
+  'fetch',
+  'http',
+  'https',
+  'url',
+  'web',
+  'browse',
+  'scrape',
+  'crawl',
+  'download',
+  'search',
+  'rss',
+  'feed',
+  'external',
+  'internet',
+  'page',
+  'request',
+  'webhookin',
 ].map((k) => ({ keyword: k, re: new RegExp(`(^|[^a-z])${k}`, 'i') }));
 
 // Reads of PRIVILEGED / INTERNAL data → trusted data source (L1).
 const TRUSTED_RULES: readonly Rule[] = [
-  'read', 'query', 'db', 'database', 'record', 'file', 'lookup', 'load',
-  'list', 'find', 'select', 'retrieve', 'customer', 'account', 'user',
-  'crm', 'sql', 'table', 'document', 'secret', 'credential', 'vault',
-  'profile', 'ledger', 'inventory',
+  'read',
+  'query',
+  'db',
+  'database',
+  'record',
+  'file',
+  'lookup',
+  'load',
+  'list',
+  'find',
+  'select',
+  'retrieve',
+  'customer',
+  'account',
+  'user',
+  'crm',
+  'sql',
+  'table',
+  'document',
+  'secret',
+  'credential',
+  'vault',
+  'profile',
+  'ledger',
+  'inventory',
 ].map((k) => ({ keyword: k, re: new RegExp(`(^|[^a-z])${k}`, 'i') }));
 
 function firstMatch(haystack: string, rules: readonly Rule[]): string | undefined {
@@ -148,9 +201,7 @@ export function classifyTools(
 }
 
 /** Project inferred classifications into the `trustOverrides` config shape. */
-export function toTrustOverrides(
-  classifications: readonly ToolClassification[],
-): TrustOverride[] {
+export function toTrustOverrides(classifications: readonly ToolClassification[]): TrustOverride[] {
   const overrides: TrustOverride[] = [];
   for (const c of classifications) {
     if (c.trustLevel !== undefined) {
@@ -166,9 +217,7 @@ export function toOutboundTools(classifications: readonly ToolClassification[]):
 }
 
 /** Render the classification set as an aligned, human-readable table. */
-export function formatClassificationTable(
-  classifications: readonly ToolClassification[],
-): string {
+export function formatClassificationTable(classifications: readonly ToolClassification[]): string {
   const header = ['TOOL', 'ROLE', 'TRUST', 'OUTBOUND', 'WHY'];
   const rows = classifications.map((c) => [
     c.toolName,
@@ -177,9 +226,7 @@ export function formatClassificationTable(
     c.outbound ? 'yes' : 'no',
     c.reason,
   ]);
-  const widths = header.map((h, i) =>
-    Math.max(h.length, ...rows.map((r) => r[i].length)),
-  );
+  const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
   const pad = (cells: string[]): string =>
     cells.map((cell, i) => cell.padEnd(widths[i])).join('  ');
   const sep = widths.map((w) => '─'.repeat(w)).join('  ');

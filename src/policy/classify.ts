@@ -167,6 +167,7 @@ export function isHighImpactClass(capability: ToolCapabilityClass): boolean {
   return (
     capability === 'execute-code' ||
     capability === 'identity' ||
+    capability === 'permission' ||
     capability === 'financial' ||
     capability === 'write' ||
     capability === 'outbound' ||
@@ -179,6 +180,7 @@ export function isSideEffectingClass(capability: ToolCapabilityClass): boolean {
   return (
     capability === 'execute-code' ||
     capability === 'identity' ||
+    capability === 'permission' ||
     capability === 'financial' ||
     capability === 'write' ||
     capability === 'outbound' ||
