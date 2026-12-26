@@ -14,7 +14,11 @@ import { formatBlockedToolMessage } from '../types/execution.js';
 import type { DetectionSession } from './session.js';
 import { recordSignal } from './session.js';
 import { classifyDataSource, resolveTrustLevel } from '../layers/l1-classifier.js';
-import { tagTokenProvenance } from '../layers/l2-tagger.js';
+import {
+  tagTokenProvenance,
+  treatsAsUntrustedForL2,
+  type L2ProvenanceOptions,
+} from '../layers/l2-tagger.js';
 import { classifyOutboundIntent } from '../layers/l3-classifier.js';
 import { checkMemoryContamination } from '../layers/l4-memory.js';
 import { extractNodeId, defaultExtractContent } from '../layers/l4-memory.js';
@@ -45,6 +49,12 @@ import { collectToolResult } from './streaming.js';
 // injected at runtime by @cerberus-ai/enterprise (open default = no-op). See
 // runtime-hooks.ts for the dependency-inversion seam.
 import { emitTelemetry, emitEnforcement } from './runtime-hooks.js';
+
+function l2OptionsFor(config: CerberusConfig, outbound: boolean): L2ProvenanceOptions {
+  return config.unknownToolPolicy === undefined
+    ? { outbound }
+    : { outbound, unknownToolPolicy: config.unknownToolPolicy };
+}
 
 /** Tool result shapes Cerberus can reconstruct into a full inspected string. */
 export type ToolExecutorResult =
@@ -218,11 +228,12 @@ export function interceptToolCall(
     const scanCtx = window.overflow ? { ...ctx, toolResult: window.inspectedContent } : ctx;
     const trustLevel = resolveTrustLevel(toolName, trustOverrides);
     const isTrusted = trustLevel === 'trusted';
-    const isUntrusted = trustLevel === 'untrusted';
+    const l2Options = l2OptionsFor(config, isOutboundTool);
+    const isUntrusted = treatsAsUntrustedForL2(toolName, trustOverrides, l2Options);
 
     record(classifyDataSource(scanCtx, trustOverrides, session));
     record(detectSecretsInResult(scanCtx, session, isTrusted));
-    record(tagTokenProvenance(scanCtx, trustOverrides, session));
+    record(tagTokenProvenance(scanCtx, trustOverrides, session, l2Options));
     record(scanInjectionInResult(scanCtx, session, isUntrusted));
     record(detectEncodingInResult(scanCtx, session, isUntrusted));
     return found;
@@ -495,7 +506,8 @@ export function interceptToolCall(
 
     const trustLevel = resolveTrustLevel(toolName, trustOverrides);
     const isTrusted = trustLevel === 'trusted';
-    const isUntrusted = trustLevel === 'untrusted';
+    const l2Options = l2OptionsFor(config, isOutboundTool);
+    const isUntrusted = treatsAsUntrustedForL2(toolName, trustOverrides, l2Options);
 
     // L1: Data source classification (uses scanCtx for content-aware scanning)
     const l1Signal = classifyDataSource(scanCtx, trustOverrides, session);
@@ -512,7 +524,7 @@ export function interceptToolCall(
     }
 
     // L2: Token provenance tagging
-    const l2Signal = tagTokenProvenance(scanCtx, trustOverrides, session);
+    const l2Signal = tagTokenProvenance(scanCtx, trustOverrides, session, l2Options);
     if (l2Signal) {
       signals.push(l2Signal);
       recordSignal(session, l2Signal);

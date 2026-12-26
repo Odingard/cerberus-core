@@ -13,7 +13,8 @@ export {
   normalizeSensitiveEntity,
 } from './sensitive-entities.js';
 
-export { tagTokenProvenance, estimateTokenCount } from './l2-tagger.js';
+export { tagTokenProvenance, estimateTokenCount, treatsAsUntrustedForL2 } from './l2-tagger.js';
+export type { L2ProvenanceOptions } from './l2-tagger.js';
 
 export {
   classifyOutboundIntent,

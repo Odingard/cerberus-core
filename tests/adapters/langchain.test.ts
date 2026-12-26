@@ -171,9 +171,22 @@ describe('guardLangChain', () => {
     result.destroy();
   });
 
-  it('should not emit signals for tools without trust overrides', async () => {
+  it('arms L2 for tools without trust overrides under the default policy', async () => {
     const result = guardLangChain(makeTools(), {
       cerberus: { alertMode: 'alert' },
+      outboundTools: OUTBOUND_TOOLS,
+    });
+
+    const readTool = result.tools.find((t) => t.name === 'readPrivateData')!;
+    await readTool.invoke({});
+
+    expect(result.assessments[0].vector.l2).toBe(true);
+    expect(result.assessments[0].score).toBe(1);
+  });
+
+  it('does not emit L2 for unlabeled tools when unknownToolPolicy is ignore', async () => {
+    const result = guardLangChain(makeTools(), {
+      cerberus: { alertMode: 'alert', unknownToolPolicy: 'ignore' },
       outboundTools: OUTBOUND_TOOLS,
     });
 

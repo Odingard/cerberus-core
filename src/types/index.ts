@@ -29,6 +29,7 @@ export type {
 
 export type {
   AlertMode,
+  UnknownToolPolicy,
   LogDestination,
   FileLogConfig,
   WebhookLogConfig,

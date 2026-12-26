@@ -27,7 +27,7 @@ const ALERT_MODE_TO_ENFORCEMENT: Readonly<Record<AlertMode, EnforcementMode>> = 
 /**
  * Derive the effective per-layer enforcement posture from the in-force config.
  *
- * - Detection layers **L1/L2/L3** follow `alertMode` (default `'alert'`).
+ * - Detection layers **L1/L2/L3** follow `alertMode` (default `'interrupt'`).
  * - **L4** (memory-contamination tracking) is only in force when
  *   `memoryTracking` is enabled; when disabled it is **omitted** from the
  *   posture — a layer that is not running is not bound as if it were (honest
@@ -37,7 +37,7 @@ const ALERT_MODE_TO_ENFORCEMENT: Readonly<Record<AlertMode, EnforcementMode>> = 
  *   observe-only, so it is always bound at `'block'`.
  */
 export function deriveEnforcementPosture(config: CerberusConfig): EnforcementPosture {
-  const mode = ALERT_MODE_TO_ENFORCEMENT[config.alertMode ?? 'alert'];
+  const mode = ALERT_MODE_TO_ENFORCEMENT[config.alertMode ?? 'interrupt'];
   const posture: { -readonly [K in EnforcementLayer]?: EnforcementMode } = {
     L1: mode,
     L2: mode,

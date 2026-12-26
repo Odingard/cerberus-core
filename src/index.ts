@@ -37,6 +37,7 @@ export type {
   RiskAction,
   RiskAssessment,
   AlertMode,
+  UnknownToolPolicy,
   LogDestination,
   StreamingMode,
   ContextScoringMode,

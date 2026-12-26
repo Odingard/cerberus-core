@@ -149,6 +149,7 @@ export function guard(
   validateCerberusConfig(config, {
     outboundTools,
     memoryTools: memoryOptions?.memoryTools ?? [],
+    wrappedTools: Object.keys(executors),
   });
 
   // Surface tool coverage gaps before wrapping: a tool name declared in

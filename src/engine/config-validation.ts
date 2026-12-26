@@ -5,6 +5,7 @@ import type { Signer, SignerVerifier } from '../crypto/signer.js';
 interface ValidateConfigOptions {
   readonly outboundTools?: readonly string[];
   readonly memoryTools?: readonly MemoryToolConfig[];
+  readonly wrappedTools?: readonly string[];
 }
 
 /** Whether a configured manifest signer can also verify its own signatures. */
@@ -37,6 +38,23 @@ export function validateCerberusConfig(
     (!Number.isInteger(config.threshold) || config.threshold < 0 || config.threshold > 4)
   ) {
     throw new Error('[Cerberus Config] "threshold" must be an integer between 0 and 4.');
+  }
+
+  if (
+    config.unknownToolPolicy !== undefined &&
+    config.unknownToolPolicy !== 'untrusted' &&
+    config.unknownToolPolicy !== 'ignore'
+  ) {
+    throw new Error('[Cerberus Config] "unknownToolPolicy" must be "untrusted" or "ignore".');
+  }
+
+  if (
+    config.alertMode !== undefined &&
+    config.alertMode !== 'log' &&
+    config.alertMode !== 'alert' &&
+    config.alertMode !== 'interrupt'
+  ) {
+    throw new Error('[Cerberus Config] "alertMode" must be "log", "alert", or "interrupt".');
   }
 
   if (config.provenanceSummary !== undefined) {
@@ -78,13 +96,30 @@ export function validateCerberusConfig(
   }
 
   const outboundTools = options.outboundTools ?? [];
-  if (config.alertMode === 'interrupt' && outboundTools.length > 0) {
-    const hasTrusted = trustOverrides.some((override) => override.trustLevel === 'trusted');
-    const hasUntrusted = trustOverrides.some((override) => override.trustLevel === 'untrusted');
+  const wrappedTools = options.wrappedTools ?? [];
+  const labeledTools = new Set(trustOverrides.map((override) => override.toolName));
+  const unlabeledTools = wrappedTools.filter((toolName) => !labeledTools.has(toolName));
+  const unknownToolPolicy = config.unknownToolPolicy ?? 'untrusted';
+  const alertMode = config.alertMode ?? 'interrupt';
 
-    if (!hasTrusted || !hasUntrusted) {
+  if (unlabeledTools.length > 0) {
+    const unlabeledList = unlabeledTools.map((name) => `"${name}"`).join(', ');
+    const policyNote =
+      unknownToolPolicy === 'ignore'
+        ? 'unknownToolPolicy is "ignore", so unlabeled tools arm neither L1 nor L2. Label privileged data sources as "trusted" and external content as "untrusted" for trifecta coverage.'
+        : 'Under the default unknownToolPolicy of "untrusted", unlabeled non-outbound tools arm L2. Label privileged data sources as "trusted" so L1 can fire. Set unknownToolPolicy to "ignore" to leave unlabeled tools unclassified.';
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[Cerberus Config] These wrapped tools have no trustOverrides entry: ${unlabeledList}. ${policyNote}`,
+    );
+  }
+
+  if (alertMode === 'interrupt' && outboundTools.length > 0) {
+    const hasTrusted = trustOverrides.some((override) => override.trustLevel === 'trusted');
+
+    if (!hasTrusted) {
       throw new Error(
-        '[Cerberus Config] "alertMode: interrupt" with outbound tools requires at least one trusted and one untrusted tool classification in trustOverrides. Without both, L1/L2 coverage is materially reduced.',
+        '[Cerberus Config] interrupt mode with outbound tools requires at least one trusted tool classification in trustOverrides so L1 can fire. Without it, trifecta coverage is materially reduced.',
       );
     }
   }

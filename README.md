@@ -29,6 +29,7 @@ Cerberus watches what your AI agent's tools *do* — the private data they read,
 - [Use with MCP](#use-with-mcp)
 - [What it detects](#what-it-detects)
 - [What runs by default](#what-runs-by-default)
+- [Migrating to 3.2.0](#migrating-to-320)
 - [Open Core vs Enterprise](#open-core-vs-enterprise)
 - [Empirical results](#empirical-results)
 - [Architecture](#architecture)
@@ -78,8 +79,8 @@ const executors = {
 const { executors: secured, destroy } = guard(
   executors,
   {
-    alertMode: 'interrupt',                                  // 'log' | 'alert' | 'interrupt'
-    threshold: 3,                                            // risk score 0–4 that triggers the action
+    alertMode: 'interrupt',                                  // default: 'interrupt'. Also 'log' | 'alert'
+    threshold: 3,                                            // risk score 0-4 that triggers the action
     trustOverrides: [
       { toolName: 'readDatabase', trustLevel: 'trusted' },   // privileged data source (arms L1)
       { toolName: 'fetchUrl',     trustLevel: 'untrusted' }, // external/injectable content (arms L2)
@@ -130,10 +131,10 @@ There are only three controls, and they map cleanly to the trifecta. Everything 
 | You provide | What it controls | Detection layer |
 |---|---|---|
 | **The `executors` map** | *Which tools Cerberus sees at all.* A tool you don't pass in runs completely unwrapped and invisible. | coverage |
-| **`trustOverrides`** | Marks a tool `trusted` (a privileged data source) or `untrusted` (external/injectable content). | L1 / L2 |
+| **`trustOverrides`** | Marks a tool `trusted` (a privileged data source) or `untrusted` (external/injectable content). Unlabeled non-outbound tools default to untrusted for L2. | L1 / L2 |
 | **The outbound list** (3rd arg, e.g. `['sendEmail']`) | Which tools can send data out — the ones Cerberus can block. | L3 |
 
-A block only fires when a session combines all three: a privileged read **and** untrusted content **and** an outbound send. That's why the default `threshold: 3` is conservative — a single suspicious signal never blocks on its own.
+A block fires when a session combines all three: a privileged read **and** untrusted content **and** an outbound send. The default `threshold: 3` keeps a single suspicious signal from blocking on its own.
 
 > [!WARNING]
 > **`guard()` only protects tools you give it.** A tool your agent calls that is **not** in the `executors` map runs completely unwrapped — Cerberus never sees it. A tool declared in `trustOverrides` / outbound list with **no matching executor** (a typo, a renamed tool) has its protection silently skipped. Cerberus emits a loud `console.warn` for every such gap and exposes the full picture on `GuardResult.coverage`. Set `strictCoverage: true` to turn that warning into a hard error so a misconfigured deploy can't start.
@@ -311,8 +312,10 @@ Not every feature is on the moment you call `guard()`. This is the honest map of
 
 | Feature | Tier | Status | How it activates |
 |---------|------|--------|------------------|
+| `alertMode` | open | **on-by-default** | Defaults to `'interrupt'`, so a full trifecta blocks. Set `'alert'` or `'log'` to report without blocking. `autoGuard()` still defaults to `'log'` |
+| `unknownToolPolicy` | open | **on-by-default** | Defaults to `'untrusted'`. Unlabeled non-outbound tools arm L2. Set `'ignore'` to leave unlabeled tools unclassified |
 | L1 Data Source + Secrets Detector | open | **on-by-default** · needs-config | Secrets always scan; `PRIVILEGED_DATA_ACCESSED` fires for tools you mark `trusted` in `trustOverrides` |
-| L2 Injection / Encoding scanners | open | **on-by-default** | Runs on every wrapped tool result |
+| L2 Token Provenance + Injection / Encoding scanners | open | **on-by-default** | L2 arms for tools marked `'untrusted'`, and for unlabeled non-outbound tools under the default policy |
 | MCP Poisoning Scanner | open | **on-by-default** · needs-config | Description scan needs `toolDescriptions` (or standalone `scanToolDescriptions()`) |
 | L3 Outbound Intent + Domain / Correlator / Tool-Chain / Encoding / Split-Exfil | open | **on-by-default** · needs-config | Monitors only tools in the outbound list; precision depends on `authorizedDestinations` |
 | Behavioral Drift Detector | open | **on-by-default** | Runs last, reads accumulated session state |
@@ -324,6 +327,26 @@ Not every feature is on the moment you call `guard()`. This is the honest map of
 | Durable ledger / blast-radius containment / AL3 / OpenTelemetry / gateway | paid | **opt-in** | Enterprise tier + the relevant config |
 
 ---
+
+## Migrating to 3.2.0
+
+3.2.0 changes two defaults. `guard()` blocks a full trifecta when `alertMode` is omitted. Unlabeled non-outbound tools arm L2.
+
+To keep the 3.1.x behavior, set both options:
+
+```typescript
+const { executors: secured } = guard(
+  executors,
+  {
+    alertMode: 'alert',
+    unknownToolPolicy: 'ignore',
+    trustOverrides,
+  },
+  outboundTools,
+);
+```
+
+`autoGuard()` still starts in `'log'` mode. `threshold` stays `3`. Pass `threshold: 2` for a stricter score. Label privileged data sources `'trusted'` so L1 can fire. Config validation warns when wrapped tools have no `trustOverrides` entry.
 
 ## Open Core vs Enterprise
 

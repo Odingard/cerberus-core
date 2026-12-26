@@ -5,6 +5,34 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.2.0]
+
+### Changed
+
+- `guard()` now defaults `alertMode` to `'interrupt'`. A full Lethal Trifecta
+  blocks the outbound call when `alertMode` is omitted. Explicit `'log'` and
+  `'alert'` keep their prior behavior. `autoGuard()` still defaults to `'log'`.
+- Unlabeled non-outbound tools now default to untrusted for L2
+  (`unknownToolPolicy: 'untrusted'`). Their results arm
+  `UNTRUSTED_TOKENS_IN_CONTEXT`. Explicit `'trusted'` and `'untrusted'` labels
+  still win. L1 still fires for tools marked `'trusted'`. Unlabeled outbound
+  tools stay governed by L3 and do not arm L2 from their own result.
+- `DEFAULT_THRESHOLD` stays `3`. Pass `threshold: 2` when a deployment wants
+  the stricter score.
+
+### Migration
+
+To keep the 3.1.x report-without-blocking behavior and the prior unlabeled-tool
+handling, set both options:
+
+```typescript
+guard(executors, {
+  alertMode: 'alert',
+  unknownToolPolicy: 'ignore',
+  trustOverrides,
+}, outboundTools);
+```
+
 ## [3.1.2]
 
 ### Fixed (runtime detection)

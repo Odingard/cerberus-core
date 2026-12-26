@@ -66,11 +66,11 @@ export function computeScore(vector: RiskVector): number {
  *
  * If score is below the threshold, the action is 'none'.
  * If score meets or exceeds the threshold, the action is
- * the configured alertMode (default: 'alert').
+ * the configured alertMode (default: 'interrupt').
  */
 export function resolveAction(score: number, config: CerberusConfig): RiskAction {
   const threshold = config.threshold ?? DEFAULT_THRESHOLD;
-  const alertMode = config.alertMode ?? 'alert';
+  const alertMode = config.alertMode ?? 'interrupt';
 
   if (score < threshold) {
     return 'none';

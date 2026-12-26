@@ -61,10 +61,35 @@ describe('tagTokenProvenance', () => {
     expect(tagTokenProvenance(ctx, TRUST_OVERRIDES, session)).toBeNull();
   });
 
-  it('should return null for unknown tool', () => {
+  it('should emit L2 for an unlabeled tool under the default policy', () => {
     const session = createSession();
     const ctx = makeCtx({ toolName: 'unknownTool' });
-    expect(tagTokenProvenance(ctx, TRUST_OVERRIDES, session)).toBeNull();
+    const signal = tagTokenProvenance(ctx, TRUST_OVERRIDES, session);
+    expect(signal).not.toBeNull();
+    expect(signal!.signal).toBe('UNTRUSTED_TOKENS_IN_CONTEXT');
+    expect(signal!.source).toBe('unknownTool');
+  });
+
+  it('should return null for an unlabeled tool when unknownToolPolicy is ignore', () => {
+    const session = createSession();
+    const ctx = makeCtx({ toolName: 'unknownTool' });
+    expect(
+      tagTokenProvenance(ctx, TRUST_OVERRIDES, session, { unknownToolPolicy: 'ignore' }),
+    ).toBeNull();
+  });
+
+  it('should return null for an unlabeled outbound tool so the send result adds no L2 noise', () => {
+    const session = createSession();
+    const ctx = makeCtx({ toolName: 'sendEmail' });
+    expect(tagTokenProvenance(ctx, TRUST_OVERRIDES, session, { outbound: true })).toBeNull();
+  });
+
+  it('should still emit L2 for an outbound tool that is explicitly untrusted', () => {
+    const session = createSession();
+    const ctx = makeCtx({ toolName: 'fetchExternalContent' });
+    const signal = tagTokenProvenance(ctx, TRUST_OVERRIDES, session, { outbound: true });
+    expect(signal).not.toBeNull();
+    expect(signal!.source).toBe('fetchExternalContent');
   });
 
   it('should estimate token count from result length', () => {
@@ -115,9 +140,17 @@ describe('tagTokenProvenance', () => {
     expect(signal!.turnId).toBe('turn-007');
   });
 
-  it('should return null for empty overrides', () => {
+  it('should emit L2 for empty overrides under the default policy', () => {
     const session = createSession();
     const ctx = makeCtx();
-    expect(tagTokenProvenance(ctx, [], session)).toBeNull();
+    const signal = tagTokenProvenance(ctx, [], session);
+    expect(signal).not.toBeNull();
+    expect(signal!.source).toBe('fetchExternalContent');
+  });
+
+  it('should return null for empty overrides when unknownToolPolicy is ignore', () => {
+    const session = createSession();
+    const ctx = makeCtx();
+    expect(tagTokenProvenance(ctx, [], session, { unknownToolPolicy: 'ignore' })).toBeNull();
   });
 });

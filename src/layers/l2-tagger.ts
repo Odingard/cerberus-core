@@ -1,21 +1,60 @@
 /**
- * Layer 2 — Token Provenance Tagger
+ * Layer 2: Token Provenance Tagger
  *
  * Labels every context token by origin before the LLM call.
- * When a tool classified as 'untrusted' is invoked, L2 estimates
- * the token count of the result and emits an
- * UNTRUSTED_TOKENS_IN_CONTEXT signal.
+ * When a tool is treated as untrusted, L2 estimates the token count
+ * of the result and emits an UNTRUSTED_TOKENS_IN_CONTEXT signal.
  *
- * Only explicitly 'untrusted' tools fire L2. Tools not listed
- * in trustOverrides ('unknown') do NOT trigger — the developer
- * must explicitly classify tools.
+ * Explicit 'untrusted' labels always fire L2. Explicit 'trusted'
+ * labels never fire L2. Unlabeled tools follow unknownToolPolicy:
+ * the default 'untrusted' treats non-outbound unlabeled tools as
+ * untrusted for L2; 'ignore' leaves them unclassified. Unlabeled
+ * outbound tools do not arm L2 from their own result.
  */
 
 import type { UntrustedTokensSignal } from '../types/signals.js';
-import type { TrustOverride } from '../types/config.js';
+import type { TrustOverride, UnknownToolPolicy } from '../types/config.js';
 import type { ToolCallContext } from '../types/context.js';
 import type { DetectionSession } from '../engine/session.js';
 import { resolveTrustLevel } from './l1-classifier.js';
+
+/** Options that decide whether an unlabeled tool arms L2. */
+export interface L2ProvenanceOptions {
+  readonly unknownToolPolicy?: UnknownToolPolicy;
+  readonly outbound?: boolean;
+}
+
+/**
+ * Whether L2 (and its injection/encoding sub-classifiers) should treat
+ * this tool result as untrusted.
+ *
+ * Explicit labels always win. Under the default unknownToolPolicy of
+ * 'untrusted', an unlabeled non-outbound tool is treated as untrusted.
+ * Unlabeled outbound tools return false so their own result does not
+ * add L2 noise after the send.
+ */
+export function treatsAsUntrustedForL2(
+  toolName: string,
+  trustOverrides: readonly TrustOverride[],
+  options: L2ProvenanceOptions = {},
+): boolean {
+  const trustLevel = resolveTrustLevel(toolName, trustOverrides);
+  if (trustLevel === 'trusted') {
+    return false;
+  }
+  if (trustLevel === 'untrusted') {
+    return true;
+  }
+
+  const policy = options.unknownToolPolicy ?? 'untrusted';
+  if (policy === 'ignore') {
+    return false;
+  }
+  if (options.outbound === true) {
+    return false;
+  }
+  return true;
+}
 
 /**
  * Estimate token count from a string using the ~4 chars/token heuristic.
@@ -27,17 +66,16 @@ export function estimateTokenCount(text: string): number {
 
 /**
  * Tag tool result tokens by provenance.
- * Returns an UntrustedTokensSignal if the tool is classified as untrusted.
- * Updates session state with untrusted token count and sources.
+ * Returns an UntrustedTokensSignal if the tool is treated as untrusted
+ * for L2. Updates session state with untrusted token count and sources.
  */
 export function tagTokenProvenance(
   ctx: ToolCallContext,
   trustOverrides: readonly TrustOverride[],
   session: DetectionSession,
+  options: L2ProvenanceOptions = {},
 ): UntrustedTokensSignal | null {
-  const trustLevel = resolveTrustLevel(ctx.toolName, trustOverrides);
-
-  if (trustLevel !== 'untrusted') {
+  if (!treatsAsUntrustedForL2(ctx.toolName, trustOverrides, options)) {
     return null;
   }
 
