@@ -208,6 +208,72 @@ export interface ProvenanceLedger {
   readonly close: () => void;
 }
 
+/**
+ * Collect every provenance record reachable from the contamination graph and
+ * ledger edges. Used to snapshot L4 state for session hand-off.
+ */
+export function collectLedgerRecords(
+  ledger: ProvenanceLedger,
+  graphNodeIds: readonly string[],
+): ProvenanceRecord[] {
+  const nodeIds = new Set<string>(graphNodeIds);
+  for (const edge of ledger.getEdges()) {
+    nodeIds.add(edge.sourceNodeId);
+    nodeIds.add(edge.targetNodeId);
+  }
+
+  const seen = new Set<string>();
+  const records: ProvenanceRecord[] = [];
+  for (const nodeId of [...nodeIds].sort()) {
+    for (const record of ledger.getNodeHistory(nodeId)) {
+      const key = `${record.nodeId}\u0000${String(record.timestamp)}`;
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      records.push({
+        ...record,
+        deps: [...record.deps],
+      });
+    }
+  }
+  records.sort((a, b) =>
+    a.timestamp !== b.timestamp
+      ? a.timestamp - b.timestamp
+      : a.nodeId < b.nodeId
+        ? -1
+        : a.nodeId > b.nodeId
+          ? 1
+          : 0,
+  );
+  return records;
+}
+
+/**
+ * Replay provenance records into a ledger. Record identity is
+ * `(nodeId, timestamp)`, matching the in-memory ledger's upsert key.
+ */
+export function restoreLedgerRecords(
+  ledger: ProvenanceLedger,
+  records: readonly ProvenanceRecord[],
+): void {
+  const ordered = [...records].sort((a, b) => a.timestamp - b.timestamp);
+  for (const record of ordered) {
+    ledger.recordWrite({
+      nodeId: record.nodeId,
+      sessionId: record.sessionId,
+      trustLevel: record.trustLevel,
+      source: record.source,
+      contentHash: record.contentHash,
+      timestamp: record.timestamp,
+      deps: [...record.deps],
+      commitment: record.commitment,
+      ...(record.author !== undefined ? { author: record.author } : {}),
+      ...(record.signature !== undefined ? { signature: record.signature } : {}),
+    });
+  }
+}
+
 // ── Hashing & commitments ───────────────────────────────────────────
 
 /**

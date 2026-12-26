@@ -5,6 +5,41 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Reproducible OWASP Agentic Top 10 benchmark in `owasp-agentic-bench/`
+  (`npm run owasp-bench`). Results are measured from fixed traces, including
+  misses.
+- Turn-origin tracking: `guard().setTurnOrigin()` records `{turnId, agentId,
+  parentAgentId, trigger, triggerTurnId, contentSources}` for each turn.
+  Signals and assessments carry the origin as evidence. Omitted origin is
+  `unknown` and does not change the verdict. Origins are included in session
+  snapshots.
+- Argument-bound approval hold (`config.approval`) for guarded outbound calls.
+  `on-trifecta` holds a call that would otherwise interrupt; `always-outbound`
+  holds every outbound call. Approve releases that exact binding once. Deny,
+  timeout, callback error, hash mismatch, mutated arguments, malformed
+  decisions, or reused approval blocks. Holds apply only to outbound tools.
+
+- `guard().exportState()` / `importState()` serialize detection session state
+  so a session can move between processes without losing history. The snapshot
+  is versioned (`SESSION_SNAPSHOT_VERSION = 1`) and includes every
+  `DetectionSession` field (Sets as arrays, Maps as entries), per-turn signals,
+  the turn counter, assessments, last outcome/incident, and the multi-agent
+  delegation graph when present. Import fails closed on an incompatible version
+  or an invalid payload and leaves the target guard unchanged.
+- Snapshots also include the L4 contamination graph and open provenance-ledger
+  records. Dropping that state would let a restored session miss an L4 or
+  tainted-edge block. Importing L4 state into a guard that is not tracking
+  memory fails closed.
+- Intentionally omitted from the snapshot: the memory trace recorder, the
+  coverage report, wrapped executors/config, the process-local graph verifier
+  (rebound on import from `manifestVerifier` or a matching process signer),
+  and durable-ledger production features the open ledger cannot replay
+  (quarantine annotations, ancestor summaries, declared-derivation edges).
+  Multi-agent restore across processes needs a shared signer/verifier; the
+  default signer is process-ephemeral.
+
 ## [3.2.0]
 
 ### Changed

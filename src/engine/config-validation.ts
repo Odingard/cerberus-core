@@ -57,6 +57,25 @@ export function validateCerberusConfig(
     throw new Error('[Cerberus Config] "alertMode" must be "log", "alert", or "interrupt".');
   }
 
+  if (config.approval !== undefined) {
+    const approval = config.approval;
+    if (
+      approval.mode !== 'off' &&
+      approval.mode !== 'on-trifecta' &&
+      approval.mode !== 'always-outbound'
+    ) {
+      throw new Error(
+        '[Cerberus Config] "approval.mode" must be "off", "on-trifecta", or "always-outbound".',
+      );
+    }
+    if (!Number.isFinite(approval.timeoutMs) || approval.timeoutMs <= 0) {
+      throw new Error('[Cerberus Config] "approval.timeoutMs" must be a positive number.');
+    }
+    if (typeof approval.request !== 'function') {
+      throw new Error('[Cerberus Config] "approval.request" must be a function.');
+    }
+  }
+
   if (config.provenanceSummary !== undefined) {
     const s = config.provenanceSummary;
     if (s.kind !== undefined && s.kind !== 'bloom' && s.kind !== 'accumulator') {

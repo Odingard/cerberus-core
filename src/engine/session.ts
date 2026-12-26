@@ -7,6 +7,7 @@
  */
 
 import type { SessionId, DetectionSignal } from '../types/signals.js';
+import type { TurnOrigin, TurnOriginInput } from '../types/context.js';
 import type { DelegationGraph } from '../graph/delegation.js';
 import type { SensitiveEntity } from '../layers/sensitive-entities.js';
 
@@ -95,6 +96,15 @@ export interface DetectionSession {
 
   /** Current agent ID in a multi-agent session. */
   currentAgentId?: string;
+
+  /** Origin records keyed by turnId. */
+  readonly originsByTurn: Map<string, TurnOrigin>;
+
+  /** Origin supplied for the next turn; consumed when the turn starts. */
+  pendingTurnOrigin?: TurnOriginInput;
+
+  /** Origin of the turn currently executing. */
+  currentTurnOrigin?: TurnOrigin;
 }
 
 /** Entry for a registered tool's schema fingerprint. */
@@ -137,16 +147,53 @@ export function createSession(sessionId?: string): DetectionSession {
     outboundNumericArgsByTurn: new Map(),
     registeredTools: new Map(),
     toolRegistrationAudit: [],
+    originsByTurn: new Map(),
   };
+}
+
+/** Store the origin that the next turn should record. */
+export function setPendingTurnOrigin(session: DetectionSession, origin: TurnOriginInput): void {
+  session.pendingTurnOrigin = origin;
+}
+
+/**
+ * Bind a turn's origin. Uses the pending caller origin when present, otherwise
+ * records `unknown`. Fills agent identity from the session when omitted.
+ */
+export function beginTurnOrigin(session: DetectionSession, turnId: string): TurnOrigin {
+  const pending = session.pendingTurnOrigin;
+  delete session.pendingTurnOrigin;
+
+  const agentId = pending?.agentId ?? session.currentAgentId;
+  const parentAgentId =
+    pending?.parentAgentId ??
+    (agentId !== undefined
+      ? session.delegationGraph?.nodes.get(agentId)?.parentAgentId
+      : undefined);
+
+  const origin: TurnOrigin = {
+    turnId,
+    trigger: pending?.trigger ?? 'unknown',
+    contentSources: pending?.contentSources ?? [],
+    ...(agentId !== undefined ? { agentId } : {}),
+    ...(parentAgentId !== undefined ? { parentAgentId } : {}),
+    ...(pending?.triggerTurnId !== undefined ? { triggerTurnId: pending.triggerTurnId } : {}),
+  };
+  session.originsByTurn.set(turnId, origin);
+  session.currentTurnOrigin = origin;
+  return origin;
 }
 
 /** Record a signal into the session's per-turn signal store. */
 export function recordSignal(session: DetectionSession, signal: DetectionSignal): void {
-  const turnSignals = session.signalsByTurn.get(signal.turnId);
+  const origin = session.currentTurnOrigin;
+  const stored: DetectionSignal =
+    origin !== undefined && signal.origin === undefined ? { ...signal, origin } : signal;
+  const turnSignals = session.signalsByTurn.get(stored.turnId);
   if (turnSignals) {
-    turnSignals.push(signal);
+    turnSignals.push(stored);
   } else {
-    session.signalsByTurn.set(signal.turnId, [signal]);
+    session.signalsByTurn.set(stored.turnId, [stored]);
   }
 }
 
@@ -209,8 +256,11 @@ export function resetSession(session: DetectionSession, carriedReads?: Iterable<
   session.outboundNumericArgsByTurn.clear();
   session.registeredTools.clear();
   session.toolRegistrationAudit.length = 0;
+  session.originsByTurn.clear();
   delete session.delegationGraph;
   delete session.currentAgentId;
+  delete session.pendingTurnOrigin;
+  delete session.currentTurnOrigin;
 
   // Seed the rotated scope with the carried read-set AFTER the clear, so the
   // hand-off survives the reset and anchors post-reset dependency edges.

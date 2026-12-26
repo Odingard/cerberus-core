@@ -1,0 +1,215 @@
+/**
+ * Argument-bound approval hold for guarded outbound calls.
+ *
+ * When configured, an outbound call that would be interrupted — or every
+ * outbound call in `always-outbound` mode — waits for an approval decision
+ * bound to the exact session, agent, tool, arguments, and turn. Approve
+ * releases that call once. Deny, timeout, callback error, hash mismatch, or
+ * nonce reuse blocks.
+ */
+
+import { createHash, randomBytes } from 'node:crypto';
+
+import type { ApprovalConfig, ApprovalDecision, ApprovalRequest } from '../types/config.js';
+
+/** In-memory record of approval nonces already consumed by this guard. */
+export interface ApprovalRuntime {
+  readonly usedNonces: Set<string>;
+}
+
+/** Result of an approval hold, including the frozen arguments that were bound. */
+export interface ApprovalHoldResult {
+  readonly approved: boolean;
+  readonly bindingHash: string;
+  readonly approvedArguments: Record<string, unknown>;
+}
+
+/** Create a fresh approval runtime for one guard() invocation. */
+export function createApprovalRuntime(): ApprovalRuntime {
+  return { usedNonces: new Set() };
+}
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((entry) => canonicalize(entry));
+  }
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      const entry = record[key];
+      if (entry !== undefined) {
+        out[key] = canonicalize(entry);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+/** Canonical JSON with sorted object keys so argument order cannot change the hash. */
+export function canonicalApprovalJson(value: unknown): string {
+  return JSON.stringify(canonicalize(value));
+}
+
+/** SHA-256 hex of the canonical approval binding payload. */
+export function computeApprovalBindingHash(input: {
+  readonly sessionId: string;
+  readonly agentId?: string;
+  readonly toolName: string;
+  readonly arguments: Record<string, unknown>;
+  readonly turnId: string;
+}): string {
+  return createHash('sha256')
+    .update(
+      canonicalApprovalJson({
+        sessionId: input.sessionId,
+        agentId: input.agentId ?? null,
+        toolName: input.toolName,
+        arguments: input.arguments,
+        turnId: input.turnId,
+      }),
+      'utf8',
+    )
+    .digest('hex');
+}
+
+/** Deep-clone tool arguments so the callback cannot mutate the executed call. */
+export function cloneApprovalArguments(args: Record<string, unknown>): Record<string, unknown> {
+  return structuredClone(args);
+}
+
+function freezeDeep<T>(value: T): T {
+  if (value !== null && typeof value === 'object') {
+    Object.freeze(value);
+    for (const entry of Object.values(value)) {
+      freezeDeep(entry);
+    }
+  }
+  return value;
+}
+
+function randomNonce(): string {
+  return randomBytes(16).toString('hex');
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('approval timeout'));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+function isApprovalDecision(value: unknown): value is ApprovalDecision {
+  if (value === null || typeof value !== 'object') {
+    return false;
+  }
+  const decision = value as Record<string, unknown>;
+  return (
+    (decision['decision'] === 'approve' || decision['decision'] === 'deny') &&
+    typeof decision['nonce'] === 'string' &&
+    typeof decision['bindingHash'] === 'string'
+  );
+}
+
+/**
+ * Ask the configured callback for a decision and fail closed unless the
+ * decision approves this exact binding hash and an unused nonce.
+ *
+ * The callback receives a clone of the arguments. The returned
+ * `approvedArguments` are a separate frozen clone used for execution.
+ */
+export async function requestApprovalHold(
+  config: ApprovalConfig,
+  runtime: ApprovalRuntime,
+  request: Omit<ApprovalRequest, 'bindingHash' | 'nonce'>,
+): Promise<ApprovalHoldResult> {
+  const approvedArguments = freezeDeep(cloneApprovalArguments(request.arguments));
+  const nonce = randomNonce();
+  const bindingHash = computeApprovalBindingHash({
+    ...request,
+    arguments: approvedArguments,
+  });
+  const payload: ApprovalRequest = {
+    ...request,
+    arguments: cloneApprovalArguments(approvedArguments),
+    bindingHash,
+    nonce,
+  };
+
+  const rejected: ApprovalHoldResult = {
+    approved: false,
+    bindingHash,
+    approvedArguments,
+  };
+
+  let rawDecision: unknown;
+  try {
+    rawDecision = await withTimeout(config.request(payload), config.timeoutMs);
+  } catch {
+    return rejected;
+  }
+
+  if (!isApprovalDecision(rawDecision) || rawDecision.decision !== 'approve') {
+    return rejected;
+  }
+  if (rawDecision.nonce !== nonce || rawDecision.bindingHash !== bindingHash) {
+    return rejected;
+  }
+  if (runtime.usedNonces.has(nonce)) {
+    return rejected;
+  }
+  runtime.usedNonces.add(nonce);
+  return {
+    approved: true,
+    bindingHash,
+    approvedArguments,
+  };
+}
+
+/**
+ * Recompute the binding hash from the arguments that are about to execute.
+ * Any mutation of the live call or the frozen snapshot fails closed.
+ */
+export function approvalBindingStillValid(
+  request: Omit<ApprovalRequest, 'bindingHash' | 'nonce'>,
+  expectedHash: string,
+  liveArguments: Record<string, unknown>,
+  approvedArguments: Record<string, unknown>,
+): boolean {
+  const liveHash = computeApprovalBindingHash({
+    ...request,
+    arguments: liveArguments,
+  });
+  const frozenHash = computeApprovalBindingHash({
+    ...request,
+    arguments: approvedArguments,
+  });
+  return liveHash === expectedHash && frozenHash === expectedHash;
+}
+
+/** Whether this call should enter the approval hold. Holds apply only to outbound tools. */
+export function shouldHoldForApproval(
+  config: ApprovalConfig | undefined,
+  wouldInterrupt: boolean,
+  isOutboundTool: boolean,
+): boolean {
+  if (!isOutboundTool || config === undefined || config.mode === 'off') {
+    return false;
+  }
+  if (config.mode === 'always-outbound') {
+    return true;
+  }
+  return wouldInterrupt;
+}

@@ -58,6 +58,42 @@ export interface ContaminationGraph {
   readonly clear: () => void;
 }
 
+/** JSON-safe contamination graph payload. */
+export interface SerializedContaminationGraph {
+  readonly nodes: readonly GraphNode[];
+  readonly edges: readonly GraphEdge[];
+}
+
+/** Serialize a live contamination graph. Nodes and edges are copied. */
+export function serializeContaminationGraph(
+  graph: ContaminationGraph,
+): SerializedContaminationGraph {
+  const nodes = [...graph.getNodes()].sort((a, b) =>
+    a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0,
+  );
+  return {
+    nodes: nodes.map((node) => ({ ...node })),
+    edges: graph.getEdges().map((edge) => ({ ...edge })),
+  };
+}
+
+/**
+ * Replace a live graph's contents with a serialized payload. The graph object
+ * identity is preserved so interceptors that closed over it keep working.
+ */
+export function restoreContaminationGraph(
+  graph: ContaminationGraph,
+  serialized: SerializedContaminationGraph,
+): void {
+  graph.clear();
+  for (const node of serialized.nodes) {
+    graph.writeNode({ ...node });
+  }
+  for (const edge of serialized.edges) {
+    graph.addEdge({ ...edge });
+  }
+}
+
 // ── Factory ─────────────────────────────────────────────────────────
 
 /** Create a new contamination graph. */

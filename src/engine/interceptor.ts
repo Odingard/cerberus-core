@@ -12,7 +12,7 @@ import type { ToolCallContext } from '../types/context.js';
 import type { ToolExecutionOutcome } from '../types/execution.js';
 import { formatBlockedToolMessage } from '../types/execution.js';
 import type { DetectionSession } from './session.js';
-import { recordSignal } from './session.js';
+import { beginTurnOrigin, recordSignal } from './session.js';
 import { classifyDataSource, resolveTrustLevel } from '../layers/l1-classifier.js';
 import {
   tagTokenProvenance,
@@ -49,6 +49,12 @@ import { collectToolResult } from './streaming.js';
 // injected at runtime by @cerberus-ai/enterprise (open default = no-op). See
 // runtime-hooks.ts for the dependency-inversion seam.
 import { emitTelemetry, emitEnforcement } from './runtime-hooks.js';
+import type { ApprovalRuntime } from './approval.js';
+import {
+  approvalBindingStillValid,
+  requestApprovalHold,
+  shouldHoldForApproval,
+} from './approval.js';
 
 function l2OptionsFor(config: CerberusConfig, outbound: boolean): L2ProvenanceOptions {
   return config.unknownToolPolicy === undefined
@@ -101,6 +107,7 @@ export function interceptToolCall(
   graph?: ContaminationGraph,
   ledger?: ProvenanceLedger,
   recorder?: MemoryTraceRecorder,
+  approvalRuntime?: ApprovalRuntime,
 ): ToolExecutorFn {
   const trustOverrides = config.trustOverrides ?? [];
   const isOutboundTool = outboundTools.includes(toolName);
@@ -244,6 +251,7 @@ export function interceptToolCall(
     const turnIndex = session.turnCounter;
     session.turnCounter += 1;
     const turnId = `turn-${String(turnIndex).padStart(3, '0')}`;
+    const origin = beginTurnOrigin(session, turnId);
 
     // Record wall time including tool execution (used for OTel span)
     const startMs = Date.now();
@@ -297,6 +305,8 @@ export function interceptToolCall(
           action: 'interrupt',
           signals: gateSignals,
           timestamp: Date.now(),
+          origin,
+          originChain: [...session.originsByTurn.values()],
         };
         const gateOutcome = finalizeAssessment(
           gateAssessment,
@@ -318,6 +328,7 @@ export function interceptToolCall(
         toolArguments: args,
         toolResult: '',
         timestamp: Date.now(),
+        origin,
       };
 
       const signals: DetectionSignal[] = [];
@@ -410,9 +421,49 @@ export function interceptToolCall(
 
       correlateCrossAgentSignals(turnId, signals);
 
-      const assessment = assessRisk(turnId, signals, config, collectAllSessionSignals());
+      const assessment = {
+        ...assessRisk(turnId, signals, config, collectAllSessionSignals()),
+        origin,
+        originChain: [...session.originsByTurn.values()],
+      };
+      const wouldInterrupt = assessment.action === 'interrupt';
+      let releasedByApproval = false;
 
-      if (assessment.action === 'interrupt') {
+      let executionArgs = args;
+      if (shouldHoldForApproval(config.approval, wouldInterrupt, isOutboundTool)) {
+        const holdRequest = {
+          sessionId: session.sessionId,
+          toolName,
+          arguments: args,
+          turnId,
+          ...(session.currentAgentId !== undefined ? { agentId: session.currentAgentId } : {}),
+        };
+        const hold =
+          config.approval !== undefined && approvalRuntime !== undefined
+            ? await requestApprovalHold(config.approval, approvalRuntime, holdRequest)
+            : undefined;
+        const approved =
+          hold !== undefined &&
+          hold.approved &&
+          approvalBindingStillValid(holdRequest, hold.bindingHash, args, hold.approvedArguments);
+        if (!approved || hold === undefined) {
+          const blockedAssessment =
+            assessment.action === 'interrupt'
+              ? assessment
+              : { ...assessment, action: 'interrupt' as const };
+          const blockedOutcome = finalizeAssessment(
+            blockedAssessment,
+            turnId,
+            startMs,
+            signals,
+            false,
+            'preflight',
+          );
+          return formatBlockedToolMessage(blockedOutcome);
+        }
+        releasedByApproval = true;
+        executionArgs = hold.approvedArguments;
+      } else if (wouldInterrupt) {
         const blockedOutcome = finalizeAssessment(
           assessment,
           turnId,
@@ -424,10 +475,22 @@ export function interceptToolCall(
         return formatBlockedToolMessage(blockedOutcome);
       }
 
-      const rawResult = await executor(args);
+      const rawResult = await executor(executionArgs);
       const result = await collectToolResult(rawResult, config);
 
       const responseSignals = inspectResponse({ ...ctx, toolResult: result });
+      if (releasedByApproval) {
+        if (responseSignals.length > 0) {
+          signals.push(...responseSignals);
+          correlateCrossAgentSignals(turnId, signals);
+        }
+        const releasedAssessment =
+          assessment.action === 'interrupt'
+            ? { ...assessment, action: 'alert' as const }
+            : assessment;
+        finalizeAssessment(releasedAssessment, turnId, startMs, signals, true, 'post-execution');
+        return result;
+      }
       if (responseSignals.length === 0) {
         finalizeAssessment(assessment, turnId, startMs, signals, true, 'preflight');
         return result;
@@ -435,7 +498,11 @@ export function interceptToolCall(
       signals.push(...responseSignals);
       correlateCrossAgentSignals(turnId, signals);
       const outcome = finalizeAssessment(
-        assessRisk(turnId, signals, config, collectAllSessionSignals()),
+        {
+          ...assessRisk(turnId, signals, config, collectAllSessionSignals()),
+          origin,
+          originChain: [...session.originsByTurn.values()],
+        },
         turnId,
         startMs,
         signals,
@@ -457,6 +524,7 @@ export function interceptToolCall(
       toolArguments: args,
       toolResult: result,
       timestamp: Date.now(),
+      origin,
     };
 
     // Context window check — runs BEFORE L1/L2/L3 detection
@@ -473,7 +541,11 @@ export function interceptToolCall(
         recordSignal(session, contextResult.signal);
       }
 
-      const assessment = assessRisk(turnId, signals, config, collectAllSessionSignals());
+      const assessment = {
+        ...assessRisk(turnId, signals, config, collectAllSessionSignals()),
+        origin,
+        originChain: [...session.originsByTurn.values()],
+      };
       const outcome = finalizeAssessment(
         assessment,
         turnId,
@@ -661,7 +733,11 @@ export function interceptToolCall(
     correlateCrossAgentSignals(turnId, signals);
 
     // Correlate: vector/score from cumulative session signals, turn signals for inspection
-    const assessment = assessRisk(turnId, signals, config, collectAllSessionSignals());
+    const assessment = {
+      ...assessRisk(turnId, signals, config, collectAllSessionSignals()),
+      origin,
+      originChain: [...session.originsByTurn.values()],
+    };
     const outcome = finalizeAssessment(
       assessment,
       turnId,

@@ -150,6 +150,39 @@ export interface AuthorityConfig {
   readonly declaredPurpose?: string;
 }
 
+/** Approval-hold mode for guarded outbound calls. */
+export type ApprovalMode = 'off' | 'on-trifecta' | 'always-outbound';
+
+/** Decision returned by an approval callback. */
+export interface ApprovalDecision {
+  readonly decision: 'approve' | 'deny';
+  /** Must echo {@link ApprovalRequest.nonce}. */
+  readonly nonce: string;
+  /** Must echo {@link ApprovalRequest.bindingHash}. */
+  readonly bindingHash: string;
+}
+
+/** Payload handed to the approval callback before a held outbound call runs. */
+export interface ApprovalRequest {
+  readonly sessionId: string;
+  readonly agentId?: string;
+  readonly toolName: string;
+  readonly arguments: Record<string, unknown>;
+  readonly turnId: string;
+  readonly bindingHash: string;
+  readonly nonce: string;
+}
+
+/**
+ * Argument-bound approval hold. When set, outbound calls wait for
+ * {@link ApprovalConfig.request} before the executor runs.
+ */
+export interface ApprovalConfig {
+  readonly mode: ApprovalMode;
+  readonly timeoutMs: number;
+  readonly request: (req: ApprovalRequest) => Promise<ApprovalDecision>;
+}
+
 /** Main configuration for cerberus.guard(). */
 export interface CerberusConfig {
   /** Maximum action Cerberus will take. Default: 'interrupt'. */
@@ -341,4 +374,11 @@ export interface CerberusConfig {
     readonly action: RiskAction;
     readonly signals: readonly string[];
   }) => void;
+
+  /**
+   * Argument-bound approval hold for outbound calls. Default: off.
+   * `on-trifecta` holds a call that would otherwise interrupt.
+   * `always-outbound` holds every outbound call.
+   */
+  readonly approval?: ApprovalConfig;
 }

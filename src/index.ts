@@ -44,10 +44,17 @@ export type {
   OverflowAction,
   AlwaysInspectRegions,
   CerberusConfig,
+  ApprovalMode,
+  ApprovalDecision,
+  ApprovalRequest,
+  ApprovalConfig,
   MemoryDependencyGateConfig,
   ProvenanceSummaryConfig,
   ProvenanceSummaryKind,
   ToolCallContext,
+  TurnOrigin,
+  TurnOriginInput,
+  TurnTrigger,
   ToolExecutionPhase,
   ToolExecutionOutcome,
 } from './types/index.js';
@@ -55,6 +62,20 @@ export { formatBlockedToolMessage } from './types/execution.js';
 
 export { guard } from './middleware/wrap.js';
 export type { GuardResult, MemoryGuardOptions } from './middleware/wrap.js';
+export { canonicalApprovalJson, computeApprovalBindingHash } from './engine/approval.js';
+
+// Serializable detection-session snapshot (move a live session between processes).
+export {
+  SESSION_SNAPSHOT_VERSION,
+  SessionSnapshotError,
+  parseSessionSnapshot,
+} from './engine/session-snapshot.js';
+export type {
+  SessionSnapshot,
+  SerializedDetectionSession,
+  SerializedMemoryState,
+  SessionSnapshotErrorCode,
+} from './engine/session-snapshot.js';
 
 // Zero-config onboarding (spike): auto-wrap + auto-classify + observe-only default.
 export { autoGuard } from './middleware/auto-guard.js';
@@ -67,7 +88,6 @@ export {
   formatClassificationTable,
 } from './middleware/auto-classify.js';
 export type { ToolRole, ToolClassification } from './middleware/auto-classify.js';
-
 
 // Opt-in memory trace capture (records real read/write sequences, replayable)
 export {
@@ -98,6 +118,9 @@ export {
   isAuthorizedAgent,
   computeContextFingerprint,
   updateAgentRiskState,
+  bindGraphVerifier,
+  serializeDelegationGraph,
+  restoreDelegationGraph,
 } from './graph/delegation.js';
 export type {
   AgentType,
@@ -110,6 +133,9 @@ export type {
   EnforcementLayer,
   EnforcementPosture,
   HumanAck,
+  SerializedAgentNode,
+  SerializedDelegationEdge,
+  SerializedDelegationGraph,
 } from './graph/delegation.js';
 
 // Purpose-bound / time-bound authority grants (Track B #3). Pure enforcement
@@ -205,7 +231,12 @@ export type { RelevanceScorer, Embedder } from './layers/read-relevance.js';
 // blast-radius / AL3 / scale *implementations* are licensed and live in
 // `@cerberus-ai/enterprise`, not in the open surface.
 export type { ContaminationGraph, GraphNode, GraphEdge } from './graph/contamination.js';
-export { createContaminationGraph } from './graph/contamination.js';
+export {
+  createContaminationGraph,
+  serializeContaminationGraph,
+  restoreContaminationGraph,
+} from './graph/contamination.js';
+export type { SerializedContaminationGraph } from './graph/contamination.js';
 export type {
   ProvenanceLedger,
   ProvenanceRecord,
@@ -225,6 +256,8 @@ export {
   computeCommitment,
   canonicalDeps,
   parseDeps,
+  collectLedgerRecords,
+  restoreLedgerRecords,
 } from './graph/ledger.js';
 export type { AncestorSummary, ProvenanceSummaryParams } from './graph/provenance-summary.js';
 // AL3 authorship type contracts (the per-agent signing implementation is paid).

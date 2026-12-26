@@ -30,6 +30,7 @@ Cerberus watches what your AI agent's tools *do* — the private data they read,
 - [What it detects](#what-it-detects)
 - [What runs by default](#what-runs-by-default)
 - [Migrating to 3.2.0](#migrating-to-320)
+- [Session snapshots](#session-snapshots)
 - [Open Core vs Enterprise](#open-core-vs-enterprise)
 - [Empirical results](#empirical-results)
 - [Architecture](#architecture)
@@ -347,6 +348,33 @@ const { executors: secured } = guard(
 ```
 
 `autoGuard()` still starts in `'log'` mode. `threshold` stays `3`. Pass `threshold: 2` for a stricter score. Label privileged data sources `'trusted'` so L1 can fire. Config validation warns when wrapped tools have no `trustOverrides` entry.
+
+## Session snapshots
+
+`guard()` keeps detection history in memory. To move a session to another process, export a versioned snapshot and import it into a fresh guard created with the same config:
+
+```typescript
+const snapshot = first.exportState();
+second.importState(snapshot); // or JSON.stringify(snapshot)
+```
+
+The snapshot round-trips session fields, signals, the turn counter, assessments, the multi-agent delegation graph, and L4 contamination-graph plus provenance-ledger records when memory tracking is on. A second guard that imports L1+L2 history will block the outbound call that completes the trifecta. A restored memory-tracking guard still sees prior contaminated writes. `importState()` throws `SessionSnapshotError` and leaves the target unchanged when the version is unknown or the payload is invalid. Importing L4 state into a guard that is not tracking memory also fails closed.
+
+Omitted on purpose: the memory trace recorder, coverage, the process-local graph verifier, and durable-ledger production features the open ledger cannot replay (quarantine annotations, ancestor summaries, declared-derivation edges). Multi-agent restore across processes needs a shared `manifestSigner` / `manifestVerifier`.
+
+## Approval hold and turn origin
+
+`config.approval` can hold an outbound call until a callback approves the exact session, agent, tool, arguments, and turn. See `tests/engine/approval.test.ts`.
+
+`guard().setTurnOrigin()` records evidence about what triggered the next turn. Origin does not change the verdict. Origins travel in session snapshots.
+
+## OWASP Agentic Top 10 benchmark
+
+```bash
+npm run owasp-bench
+```
+
+See `owasp-agentic-bench/README.md`. The report is measured from fixed traces, including misses.
 
 ## Open Core vs Enterprise
 
