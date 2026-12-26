@@ -281,6 +281,15 @@ export function getGraphVerifier(graph: DelegationGraph): Verifier | undefined {
   return graphVerifiers.get(graph);
 }
 
+/**
+ * Bind a verifier to a graph that was reconstructed outside
+ * {@link createDelegationGraph} (for example after a session snapshot restore).
+ * The WeakMap association is process-local and is never part of the snapshot.
+ */
+export function bindGraphVerifier(graph: DelegationGraph, verifier: Verifier): void {
+  graphVerifiers.set(graph, verifier);
+}
+
 /** Compute SHA-256 hash of context passed at handoff. */
 export function computeContextFingerprint(context: string): string {
   return createHash('sha256').update(context).digest('hex');
@@ -599,4 +608,153 @@ export function updateAgentRiskState(
 
   graph.nodes.set(agentId, updated);
   return true;
+}
+
+/** JSON-safe form of {@link AgentNode}. */
+export interface SerializedAgentNode {
+  readonly agentId: string;
+  readonly agentType: AgentType;
+  readonly declaredTools: readonly string[];
+  readonly riskState: RiskState;
+  readonly parentAgentId?: string;
+}
+
+/** JSON-safe form of {@link DelegationEdge}. */
+export interface SerializedDelegationEdge {
+  readonly fromAgentId: string;
+  readonly toAgentId: string;
+  readonly contextFingerprint: string;
+  readonly riskStateAtHandoff: RiskState;
+  readonly timestamp: number;
+  readonly grant?: AuthorityGrant;
+  readonly signature?: string;
+  readonly algorithm?: string;
+  readonly keyId?: string;
+}
+
+/**
+ * JSON-safe delegation graph. The process-local verifier WeakMap is omitted
+ * and must be rebound after restore with {@link bindGraphVerifier}.
+ */
+export interface SerializedDelegationGraph {
+  readonly sessionId: string;
+  readonly rootAgentId: string;
+  readonly nodes: ReadonlyArray<readonly [string, SerializedAgentNode]>;
+  readonly edges: readonly SerializedDelegationEdge[];
+  readonly signature: string;
+  readonly algorithm: string;
+  readonly keyId: string;
+  readonly coverageCommitment: string;
+  readonly enforcementPosture?: EnforcementPosture;
+  readonly humanAck?: HumanAck;
+  readonly grant?: AuthorityGrant;
+}
+
+function serializeAgentNode(node: AgentNode): SerializedAgentNode {
+  return {
+    agentId: node.agentId,
+    agentType: node.agentType,
+    declaredTools: [...node.declaredTools],
+    riskState: { l1: node.riskState.l1, l2: node.riskState.l2, l3: node.riskState.l3 },
+    ...(node.parentAgentId !== undefined ? { parentAgentId: node.parentAgentId } : {}),
+  };
+}
+
+function serializeDelegationEdge(edge: DelegationEdge): SerializedDelegationEdge {
+  return {
+    fromAgentId: edge.fromAgentId,
+    toAgentId: edge.toAgentId,
+    contextFingerprint: edge.contextFingerprint,
+    riskStateAtHandoff: {
+      l1: edge.riskStateAtHandoff.l1,
+      l2: edge.riskStateAtHandoff.l2,
+      l3: edge.riskStateAtHandoff.l3,
+    },
+    timestamp: edge.timestamp,
+    ...(edge.grant !== undefined ? { grant: edge.grant } : {}),
+    ...(edge.signature !== undefined ? { signature: edge.signature } : {}),
+    ...(edge.algorithm !== undefined ? { algorithm: edge.algorithm } : {}),
+    ...(edge.keyId !== undefined ? { keyId: edge.keyId } : {}),
+  };
+}
+
+/** Convert a live delegation graph into a JSON-safe snapshot payload. */
+export function serializeDelegationGraph(graph: DelegationGraph): SerializedDelegationGraph {
+  const nodes: Array<readonly [string, SerializedAgentNode]> = [];
+  for (const [agentId, node] of graph.nodes) {
+    nodes.push([agentId, serializeAgentNode(node)]);
+  }
+  nodes.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+
+  return {
+    sessionId: graph.sessionId,
+    rootAgentId: graph.rootAgentId,
+    nodes,
+    edges: graph.edges.map(serializeDelegationEdge),
+    signature: graph.signature,
+    algorithm: graph.algorithm,
+    keyId: graph.keyId,
+    coverageCommitment: graph.coverageCommitment,
+    ...(graph.enforcementPosture !== undefined
+      ? { enforcementPosture: graph.enforcementPosture }
+      : {}),
+    ...(graph.humanAck !== undefined ? { humanAck: graph.humanAck } : {}),
+    ...(graph.grant !== undefined ? { grant: graph.grant } : {}),
+  };
+}
+
+function restoreAgentNode(node: SerializedAgentNode): AgentNode {
+  return {
+    agentId: node.agentId,
+    agentType: node.agentType,
+    declaredTools: [...node.declaredTools],
+    riskState: { l1: node.riskState.l1, l2: node.riskState.l2, l3: node.riskState.l3 },
+    ...(node.parentAgentId !== undefined ? { parentAgentId: node.parentAgentId } : {}),
+  };
+}
+
+function restoreDelegationEdge(edge: SerializedDelegationEdge): DelegationEdge {
+  return {
+    fromAgentId: edge.fromAgentId,
+    toAgentId: edge.toAgentId,
+    contextFingerprint: edge.contextFingerprint,
+    riskStateAtHandoff: {
+      l1: edge.riskStateAtHandoff.l1,
+      l2: edge.riskStateAtHandoff.l2,
+      l3: edge.riskStateAtHandoff.l3,
+    },
+    timestamp: edge.timestamp,
+    ...(edge.grant !== undefined ? { grant: edge.grant } : {}),
+    ...(edge.signature !== undefined ? { signature: edge.signature } : {}),
+    ...(edge.algorithm !== undefined ? { algorithm: edge.algorithm } : {}),
+    ...(edge.keyId !== undefined ? { keyId: edge.keyId } : {}),
+  };
+}
+
+/**
+ * Rebuild a live delegation graph from a serialized snapshot. Does not bind a
+ * verifier — the caller must {@link bindGraphVerifier} or pass
+ * `manifestVerifier` on the importing guard.
+ */
+export function restoreDelegationGraph(serialized: SerializedDelegationGraph): DelegationGraph {
+  const nodes = new Map<string, AgentNode>();
+  for (const [agentId, node] of serialized.nodes) {
+    nodes.set(agentId, restoreAgentNode(node));
+  }
+
+  return {
+    sessionId: serialized.sessionId,
+    rootAgentId: serialized.rootAgentId,
+    nodes,
+    edges: serialized.edges.map(restoreDelegationEdge),
+    signature: serialized.signature,
+    algorithm: serialized.algorithm,
+    keyId: serialized.keyId,
+    coverageCommitment: serialized.coverageCommitment,
+    ...(serialized.enforcementPosture !== undefined
+      ? { enforcementPosture: serialized.enforcementPosture }
+      : {}),
+    ...(serialized.humanAck !== undefined ? { humanAck: serialized.humanAck } : {}),
+    ...(serialized.grant !== undefined ? { grant: serialized.grant } : {}),
+  };
 }

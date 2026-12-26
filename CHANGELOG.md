@@ -5,6 +5,22 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `guard().exportState()` / `importState()` serialize detection session state
+  so a session can move between processes without losing history. The snapshot
+  is versioned (`SESSION_SNAPSHOT_VERSION = 1`) and includes every
+  `DetectionSession` field (Sets as arrays, Maps as entries), per-turn signals,
+  the turn counter, assessments, last outcome/incident, and the multi-agent
+  delegation graph when present. Import fails closed on an incompatible version
+  or an invalid payload and leaves the target guard unchanged.
+- Intentionally omitted from the snapshot: the L4 contamination graph and
+  provenance ledger (session read-scope fields are included), the memory trace
+  recorder, the coverage report, wrapped executors/config, and the
+  process-local graph verifier (rebound on import from `manifestVerifier` or a
+  matching process signer). Multi-agent restore across processes needs a shared
+  signer/verifier; the default signer is process-ephemeral.
+
 ## [3.2.0]
 
 ### Changed

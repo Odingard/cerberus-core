@@ -128,6 +128,8 @@ export function guardMultiAgent(
   session.delegationGraph = delegationGraph;
   session.currentAgentId = rootAgentId;
 
+  const liveGraph = (): DelegationGraph => session.delegationGraph ?? delegationGraph;
+
   const spawnAgent = (
     agentId: string,
     spawnAgentType: AgentType,
@@ -135,21 +137,22 @@ export function guardMultiAgent(
     context: string,
     parentAgentId?: string,
   ): SpawnAgentResult => {
+    const graph = liveGraph();
     const parentId = parentAgentId ?? rootAgentId;
 
     // Verify graph integrity before mutation, honouring the same verifier
     // override the per-turn gate uses (the public-key-only / KMS path).
-    if (!verifyGraphIntegrity(delegationGraph, config.manifestVerifier)) {
+    if (!verifyGraphIntegrity(graph, config.manifestVerifier)) {
       return { success: false, error: 'Graph integrity check failed' };
     }
 
     // Check for duplicate agent ID
-    if (isAuthorizedAgent(delegationGraph, agentId)) {
+    if (isAuthorizedAgent(graph, agentId)) {
       return { success: false, error: `Agent '${agentId}' already exists in the graph` };
     }
 
     const added = addAgent(
-      delegationGraph,
+      graph,
       {
         agentId,
         agentType: spawnAgentType,
@@ -167,10 +170,10 @@ export function guardMultiAgent(
     return { success: true };
   };
 
-  const getDelegationGraph = (): DelegationGraph => delegationGraph;
+  const getDelegationGraph = (): DelegationGraph => liveGraph();
 
   const getAgentRiskState = (agentId: string): RiskState | undefined => {
-    const node = delegationGraph.nodes.get(agentId);
+    const node = liveGraph().nodes.get(agentId);
     if (!node) {
       return undefined;
     }
@@ -178,7 +181,7 @@ export function guardMultiAgent(
   };
 
   const setActiveAgent = (agentId: string): boolean => {
-    if (!isAuthorizedAgent(delegationGraph, agentId)) {
+    if (!isAuthorizedAgent(liveGraph(), agentId)) {
       return false;
     }
     session.currentAgentId = agentId;

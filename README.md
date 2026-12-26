@@ -30,6 +30,7 @@ Cerberus watches what your AI agent's tools *do* — the private data they read,
 - [What it detects](#what-it-detects)
 - [What runs by default](#what-runs-by-default)
 - [Migrating to 3.2.0](#migrating-to-320)
+- [Session snapshots](#session-snapshots)
 - [Open Core vs Enterprise](#open-core-vs-enterprise)
 - [Empirical results](#empirical-results)
 - [Architecture](#architecture)
@@ -347,6 +348,19 @@ const { executors: secured } = guard(
 ```
 
 `autoGuard()` still starts in `'log'` mode. `threshold` stays `3`. Pass `threshold: 2` for a stricter score. Label privileged data sources `'trusted'` so L1 can fire. Config validation warns when wrapped tools have no `trustOverrides` entry.
+
+## Session snapshots
+
+`guard()` keeps detection history in memory. To move a session to another process, export a versioned snapshot and import it into a fresh guard created with the same config:
+
+```typescript
+const snapshot = first.exportState();
+second.importState(snapshot); // or JSON.stringify(snapshot)
+```
+
+The snapshot round-trips session fields, signals, the turn counter, assessments, and the multi-agent delegation graph. A second guard that imports L1+L2 history will block the outbound call that completes the trifecta. `importState()` throws `SessionSnapshotError` and leaves the target unchanged when the version is unknown or the payload is invalid.
+
+Omitted on purpose: the L4 contamination graph and provenance ledger (the session read-scope fields are included), the memory trace recorder, coverage, and the process-local graph verifier. Multi-agent restore across processes needs a shared `manifestSigner` / `manifestVerifier`.
 
 ## Open Core vs Enterprise
 

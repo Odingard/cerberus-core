@@ -56,6 +56,18 @@ export { formatBlockedToolMessage } from './types/execution.js';
 export { guard } from './middleware/wrap.js';
 export type { GuardResult, MemoryGuardOptions } from './middleware/wrap.js';
 
+// Serializable detection-session snapshot (move a live session between processes).
+export {
+  SESSION_SNAPSHOT_VERSION,
+  SessionSnapshotError,
+  parseSessionSnapshot,
+} from './engine/session-snapshot.js';
+export type {
+  SessionSnapshot,
+  SerializedDetectionSession,
+  SessionSnapshotErrorCode,
+} from './engine/session-snapshot.js';
+
 // Zero-config onboarding (spike): auto-wrap + auto-classify + observe-only default.
 export { autoGuard } from './middleware/auto-guard.js';
 export type { AutoGuardOptions, AutoGuardResult } from './middleware/auto-guard.js';
@@ -67,7 +79,6 @@ export {
   formatClassificationTable,
 } from './middleware/auto-classify.js';
 export type { ToolRole, ToolClassification } from './middleware/auto-classify.js';
-
 
 // Opt-in memory trace capture (records real read/write sequences, replayable)
 export {
@@ -98,6 +109,9 @@ export {
   isAuthorizedAgent,
   computeContextFingerprint,
   updateAgentRiskState,
+  bindGraphVerifier,
+  serializeDelegationGraph,
+  restoreDelegationGraph,
 } from './graph/delegation.js';
 export type {
   AgentType,
@@ -110,6 +124,9 @@ export type {
   EnforcementLayer,
   EnforcementPosture,
   HumanAck,
+  SerializedAgentNode,
+  SerializedDelegationEdge,
+  SerializedDelegationGraph,
 } from './graph/delegation.js';
 
 // Purpose-bound / time-bound authority grants (Track B #3). Pure enforcement

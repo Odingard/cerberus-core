@@ -39,3 +39,28 @@ export { resolveTrustLevel } from './layers/l1-classifier.js';
 export type { DetectionSession } from './engine/session.js';
 export type { RawToolExecutorFn } from './engine/interceptor.js';
 export type { TrustOverride } from './types/config.js';
+export {
+  SESSION_SNAPSHOT_VERSION,
+  SessionSnapshotError,
+  parseSessionSnapshot,
+  exportSessionSnapshot,
+  importSessionSnapshot,
+  serializeDetectionSession,
+} from './engine/session-snapshot.js';
+export type {
+  SessionSnapshot,
+  SerializedDetectionSession,
+  SessionSnapshotErrorCode,
+  GuardSnapshotSource,
+  GuardSnapshotTarget,
+} from './engine/session-snapshot.js';
+export {
+  serializeDelegationGraph,
+  restoreDelegationGraph,
+  bindGraphVerifier,
+} from './graph/delegation.js';
+export type {
+  SerializedDelegationGraph,
+  SerializedAgentNode,
+  SerializedDelegationEdge,
+} from './graph/delegation.js';

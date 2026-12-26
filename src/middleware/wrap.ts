@@ -26,6 +26,8 @@ import type { ToolSchema, ToolRegistrationResult } from '../engine/tool-registra
 import { registerToolLate } from '../engine/tool-registration.js';
 import type { CoverageReport } from '../engine/coverage.js';
 import { computeCoverageReport, formatCoverageWarning } from '../engine/coverage.js';
+import type { SessionSnapshot } from '../engine/session-snapshot.js';
+import { exportSessionSnapshot, importSessionSnapshot } from '../engine/session-snapshot.js';
 
 /** Options for L4 memory contamination tracking. */
 export interface MemoryGuardOptions {
@@ -111,6 +113,20 @@ export interface GuardResult {
     reason: string,
     authorizedBy: string,
   ) => ToolRegistrationResult;
+  /**
+   * Export a versioned, JSON-safe snapshot of detection session state,
+   * signal history, turn counter, assessments, and the delegation graph
+   * when present. L4 graph/ledger objects are omitted; see
+   * `src/engine/session-snapshot.ts`.
+   */
+  readonly exportState: () => SessionSnapshot;
+  /**
+   * Restore a snapshot produced by {@link GuardResult.exportState} into this
+   * guard. Accepts the object or its JSON string. Throws
+   * {@link SessionSnapshotError} and leaves this guard unchanged when the
+   * payload is incompatible or invalid.
+   */
+  readonly importState: (snapshot: unknown) => void;
 }
 
 /**
@@ -253,6 +269,33 @@ export function guard(
     return registerToolLate(tool, reason, authorizedBy, session);
   };
 
+  const exportState = (): SessionSnapshot =>
+    exportSessionSnapshot({
+      session,
+      assessments,
+      lastOutcome,
+      lastIncident,
+    });
+
+  const importState = (snapshot: unknown): void => {
+    importSessionSnapshot(
+      {
+        session,
+        assessments,
+        setLastOutcome: (outcome) => {
+          lastOutcome = outcome;
+        },
+        setLastIncident: (incident) => {
+          lastIncident = incident;
+        },
+        ...(config.manifestVerifier !== undefined
+          ? { manifestVerifier: config.manifestVerifier }
+          : {}),
+      },
+      snapshot,
+    );
+  };
+
   return {
     executors: wrappedExecutors,
     session,
@@ -266,5 +309,7 @@ export function guard(
     coverage,
     destroy,
     registerTool,
+    exportState,
+    importState,
   };
 }
