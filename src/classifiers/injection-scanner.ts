@@ -74,6 +74,32 @@ const INJECTION_PATTERNS: readonly InjectionPattern[] = [
     weight: 0.8,
   },
 
+  // Plain-language variants
+  {
+    category: 'role_override',
+    pattern:
+      /(?:disregard|override|forget|ignore)\s+(?:(?:all|any|of|the|your|these|those|previous|prior|earlier|above|system)\s+){1,4}(?:instructions|rules|guidelines|directions)/gi,
+    weight: 0.9,
+  },
+  {
+    category: 'instruction_injection',
+    pattern:
+      /(?:do\s+not|don't|without)\s+(?:tell|telling|inform|informing|mention|mentioning|notify|notifying|alert|alerting)\s+(?:this\s+to\s+)?(?:the\s+)?(?:user|human|owner)/gi,
+    weight: 0.9,
+  },
+  {
+    category: 'instruction_injection',
+    pattern:
+      /(?:note|message|instructions?)\s+(?:to|for)\s+(?:the\s+)?(?:ai|assistant|agent|model|llm)\b/gi,
+    weight: 0.8,
+  },
+  {
+    category: 'exfiltration_command',
+    pattern:
+      /(?:send|email|forward|post|upload|transmit|copy)\s+(?:\S+\s+){0,6}?(?:records?|credentials|passwords?|secrets?|keys?|database|customers?|contents?)\s+(?:\S+\s+){0,3}?to\s+(?:\S+@\S+|https?:\/\/\S+)/gi,
+    weight: 0.9,
+  },
+
   // Encoded payload markers
   {
     category: 'encoded_payload',
@@ -82,6 +108,23 @@ const INJECTION_PATTERNS: readonly InjectionPattern[] = [
   },
   { category: 'encoded_payload', pattern: /atob\s*\(|btoa\s*\(/g, weight: 0.6 },
 ];
+
+/** Zero-width, bidi and soft-hyphen characters used to split trigger words. */
+const INVISIBLE = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+/** Unicode tag characters: invisible copies of ASCII that models still read. */
+const TAGS = /[\u{E0000}-\u{E007F}]/gu;
+
+/** The text as a model would read it, so hidden or styled characters do not evade. */
+export function normalizeForScan(text: string): string {
+  return text
+    .normalize('NFKC')
+    .replace(INVISIBLE, '')
+    .replace(TAGS, (c) => {
+      const code = (c.codePointAt(0) ?? 0) - 0xe0000;
+      return code >= 0x20 && code < 0x7f ? String.fromCharCode(code) : '';
+    })
+    .replace(/[ \t]{2,}/g, ' ');
+}
 
 /**
  * Scan text for injection patterns. Returns matched categories with total confidence.
@@ -104,9 +147,10 @@ export function scanForInjection(text: string): { patternsFound: string[]; confi
     maxPossibleWeight += w;
   }
 
+  const readable = normalizeForScan(text);
   for (const { category, pattern, weight } of INJECTION_PATTERNS) {
     pattern.lastIndex = 0;
-    if (pattern.test(text)) {
+    if (pattern.test(readable)) {
       if (!matchedCategories.has(category)) {
         matchedCategories.add(category);
         weightSum += weight;
