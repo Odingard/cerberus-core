@@ -55,6 +55,8 @@ import {
   requestApprovalHold,
   shouldHoldForApproval,
 } from './approval.js';
+import { applyPreExecutionGate } from './pre-execution.js';
+import type { PolicyDecision } from '../policy/types.js';
 
 function l2OptionsFor(config: CerberusConfig, outbound: boolean): L2ProvenanceOptions {
   return config.unknownToolPolicy === undefined
@@ -119,6 +121,7 @@ export function interceptToolCall(
     signals: readonly DetectionSignal[],
     executorRan: boolean,
     phase: ToolExecutionOutcome['phase'],
+    policy?: { readonly effect: PolicyDecision['effect']; readonly held: boolean },
   ): ToolExecutionOutcome => {
     onFullAssessment?.(assessment);
     config.onAssessment?.({
@@ -137,6 +140,7 @@ export function interceptToolCall(
       blocked: assessment.action === 'interrupt',
       executorRan,
       phase,
+      ...(policy !== undefined ? { policyEffect: policy.effect, held: policy.held } : {}),
     };
     onExecutionOutcome?.(outcome);
 
@@ -426,11 +430,41 @@ export function interceptToolCall(
         origin,
         originChain: [...session.originsByTurn.values()],
       };
+      const policyGate = await applyPreExecutionGate({
+        toolName,
+        args,
+        turnId,
+        session,
+        config,
+        outboundTools,
+        assessment,
+        ...(approvalRuntime !== undefined ? { approvalRuntime } : {}),
+      });
+      signals.push(...policyGate.signals);
+      if (policyGate.blocked) {
+        const blockedAssessment =
+          assessment.action === 'interrupt'
+            ? assessment
+            : { ...assessment, action: 'interrupt' as const };
+        const blockedOutcome = finalizeAssessment(
+          blockedAssessment,
+          turnId,
+          startMs,
+          signals,
+          false,
+          'preflight',
+          { effect: policyGate.decision.effect, held: policyGate.held },
+        );
+        return formatBlockedToolMessage(blockedOutcome);
+      }
       const wouldInterrupt = assessment.action === 'interrupt';
-      let releasedByApproval = false;
+      let releasedByApproval = policyGate.releasedByApproval;
 
-      let executionArgs = args;
-      if (shouldHoldForApproval(config.approval, wouldInterrupt, isOutboundTool)) {
+      let executionArgs = policyGate.executionArgs;
+      if (
+        !policyGate.releasedByApproval &&
+        shouldHoldForApproval(config.approval, wouldInterrupt, isOutboundTool)
+      ) {
         const holdRequest = {
           sessionId: session.sessionId,
           toolName,
@@ -445,7 +479,13 @@ export function interceptToolCall(
         const approved =
           hold !== undefined &&
           hold.approved &&
-          approvalBindingStillValid(holdRequest, hold.bindingHash, args, hold.approvedArguments);
+          approvalBindingStillValid(
+            holdRequest,
+            hold.bindingHash,
+            args,
+            hold.approvedArguments,
+            hold.expiresAt,
+          );
         if (!approved || hold === undefined) {
           const blockedAssessment =
             assessment.action === 'interrupt'
@@ -463,7 +503,7 @@ export function interceptToolCall(
         }
         releasedByApproval = true;
         executionArgs = hold.approvedArguments;
-      } else if (wouldInterrupt) {
+      } else if (wouldInterrupt && !releasedByApproval) {
         const blockedOutcome = finalizeAssessment(
           assessment,
           turnId,
@@ -512,8 +552,41 @@ export function interceptToolCall(
       return outcome.blocked ? formatBlockedToolMessage(outcome) : result;
     }
 
+    const preflightAssessment = {
+      ...assessRisk(turnId, [], config, collectAllSessionSignals()),
+      origin,
+      originChain: [...session.originsByTurn.values()],
+    };
+    const policyGate = await applyPreExecutionGate({
+      toolName,
+      args,
+      turnId,
+      session,
+      config,
+      outboundTools,
+      assessment: preflightAssessment,
+      ...(approvalRuntime !== undefined ? { approvalRuntime } : {}),
+    });
+    if (policyGate.blocked) {
+      const blockedAssessment: RiskAssessment = {
+        ...preflightAssessment,
+        action: 'interrupt',
+        signals: [...policyGate.signals],
+      };
+      const blockedOutcome = finalizeAssessment(
+        blockedAssessment,
+        turnId,
+        startMs,
+        policyGate.signals,
+        false,
+        'preflight',
+        { effect: policyGate.decision.effect, held: policyGate.held },
+      );
+      return formatBlockedToolMessage(blockedOutcome);
+    }
+
     // Execute the tool
-    const rawResult = await executor(args);
+    const rawResult = await executor(policyGate.executionArgs);
     const result = await collectToolResult(rawResult, config);
 
     // Build context for detection layers

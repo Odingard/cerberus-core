@@ -307,12 +307,27 @@ Ten heuristic layers sit inside the pipeline, sharpening L1–L3 without adding 
 
 ---
 
+## Pre-execution policy
+
+`guard()` now evaluates every tool call before the executor runs. The decision
+uses the caller's identity, that caller's permissions, the tool and arguments,
+and session history. Cross-session data-flow correlation is still part of the
+decision. The default preset is `protect`. See [docs/MIGRATION-POLICY.md](docs/MIGRATION-POLICY.md)
+and [docs/CODE-EXECUTION-CONTRACT.md](docs/CODE-EXECUTION-CONTRACT.md).
+
+To restore the 3.2 trifecta-only path during migration:
+
+```typescript
+guard(executors, { policy: { preset: 'legacy-trifecta' }, trustOverrides }, outboundTools);
+```
+
 ## What runs by default
 
 Not every feature is on the moment you call `guard()`. This is the honest map of what runs by default, what you must turn on, and what needs declaring. (Tier: **open** = `@cerberus-ai/core`; **paid** = Enterprise.)
 
 | Feature | Tier | Status | How it activates |
 |---------|------|--------|------------------|
+| Pre-execution policy (`protect`) | open | **on-by-default** | Every tool call is decided before execution. Impersonation and dangerous code are denied. Sensitive unauthorized outbound calls are held and fail closed without an approval callback |
 | `alertMode` | open | **on-by-default** | Defaults to `'interrupt'`, so a full trifecta blocks. Set `'alert'` or `'log'` to report without blocking. `autoGuard()` still defaults to `'log'` |
 | `unknownToolPolicy` | open | **on-by-default** | Defaults to `'untrusted'`. Unlabeled non-outbound tools arm L2. Set `'ignore'` to leave unlabeled tools unclassified |
 | L1 Data Source + Secrets Detector | open | **on-by-default** · needs-config | Secrets always scan; `PRIVILEGED_DATA_ACCESSED` fires for tools you mark `trusted` in `trustOverrides` |

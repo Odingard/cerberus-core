@@ -74,6 +74,35 @@ export function registerToolLate(
   const schemaHash = computeSchemaHash(tool);
   const signals: DetectionSignal[] = [];
 
+  const agentId = session.currentAgentId;
+  if (agentId !== undefined && authorizedBy === agentId) {
+    const selfGrant: DetectionSignal = {
+      layer: 'POLICY',
+      signal: 'SELF_GRANT_DENIED',
+      turnId,
+      toolName: tool.name,
+      detail: 'Agents cannot grant themselves tools.',
+      timestamp: now,
+    };
+    signals.push(selfGrant);
+    recordSignal(session, selfGrant);
+    session.toolRegistrationAudit.push({
+      toolName: tool.name,
+      reason,
+      authorizedBy,
+      schemaHash,
+      timestamp: now,
+      blocked: true,
+      blockReason: 'Agents cannot grant themselves tools.',
+    });
+    return {
+      registered: false,
+      signals,
+      blocked: true,
+      blockReason: 'Agents cannot grant themselves tools.',
+    };
+  }
+
   // Check for injection-assisted registration
   if (hasActiveInjectionContext(session)) {
     const injectionSignal: DetectionSignal = {

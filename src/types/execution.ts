@@ -19,6 +19,10 @@ export interface ToolExecutionOutcome {
   readonly executorRan: boolean;
   /** Stage where Cerberus made the decision. */
   readonly phase: ToolExecutionPhase;
+  /** PDP effect when the pre-execution policy ran. */
+  readonly policyEffect?: 'allow' | 'deny' | 'hold';
+  /** Whether the call was held for human approval. */
+  readonly held?: boolean;
 }
 
 /** Format a stable blocked-tool message for string-based integrations. */

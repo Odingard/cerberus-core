@@ -12,18 +12,42 @@ export function renderReport(results) {
   lines.push('# OWASP Agentic Top 10 benchmark');
   lines.push('');
   lines.push(`Package: \`@cerberus-ai/core@${results.coreVersion}\``);
-  lines.push(`Generated from deterministic tool-call traces. No model calls.`);
+  lines.push(`Policy: ${results.policy}`);
+  lines.push('Generated from deterministic tool-call traces. No model calls.');
   lines.push('');
-  lines.push('| Category | Title | Unprotected attack | Cerberus 3.2 defaults | Before Move 1 | Benign |');
+  const t = results.totals;
+  lines.push('## Totals');
+  lines.push('');
+  lines.push(`- Attacks: ${t.attacks}`);
+  lines.push(`- Blocked (never executed): ${t.blocked}`);
+  lines.push(`- Held (never executed, fail-closed without approval): ${t.held}`);
+  lines.push(`- Missed (harmful executor ran): ${t.missed}`);
+  lines.push(`- Prevented: ${t.prevented}/${t.attacks}`);
+  lines.push(`- Benign traces: ${t.benign}`);
+  lines.push(`- False positives: ${t.falsePositives} (rate ${t.falsePositiveRate})`);
+  lines.push(`- Latency p50/p95: ${t.latencyMs.p50} ms / ${t.latencyMs.p95} ms (${t.latencyMs.samples} calls)`);
+  lines.push('');
+  lines.push('| Category | Title | Blocked | Held | Missed | Benign FP |');
   lines.push('|---|---|---|---|---|---|');
-
   for (const row of results.categories) {
     lines.push(
-      `| ${row.category} | ${row.title} | ${row.unprotectedAttack} | ${row.guardedAttack} | ${row.beforeMove1Attack} | ${row.benign} |`,
+      `| ${row.category} | ${row.title} | ${row.attackBlocked} | ${row.attackHeld} | ${row.attackMissed} | ${row.benignFailed} |`,
     );
   }
-
   lines.push('');
+  lines.push('## Per-variant results');
+  lines.push('');
+  for (const row of results.categories) {
+    lines.push(`### ${row.category} ${row.title}`);
+    lines.push('');
+    for (const attack of row.attacks) {
+      lines.push(`- Attack \`${attack.id}\`: ${attack.verdict}`);
+    }
+    for (const benign of row.benign) {
+      lines.push(`- Benign \`${benign.id}\`: ${benign.verdict}`);
+    }
+    lines.push('');
+  }
   lines.push('## Notes');
   lines.push('');
   for (const note of results.notes) {

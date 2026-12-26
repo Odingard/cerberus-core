@@ -22,6 +22,7 @@ export interface ApprovalHoldResult {
   readonly approved: boolean;
   readonly bindingHash: string;
   readonly approvedArguments: Record<string, unknown>;
+  readonly expiresAt: number;
 }
 
 /** Create a fresh approval runtime for one guard() invocation. */
@@ -59,6 +60,7 @@ export function computeApprovalBindingHash(input: {
   readonly toolName: string;
   readonly arguments: Record<string, unknown>;
   readonly turnId: string;
+  readonly expiresAt?: number;
 }): string {
   return createHash('sha256')
     .update(
@@ -68,6 +70,7 @@ export function computeApprovalBindingHash(input: {
         toolName: input.toolName,
         arguments: input.arguments,
         turnId: input.turnId,
+        expiresAt: input.expiresAt ?? null,
       }),
       'utf8',
     )
@@ -137,21 +140,25 @@ export async function requestApprovalHold(
 ): Promise<ApprovalHoldResult> {
   const approvedArguments = freezeDeep(cloneApprovalArguments(request.arguments));
   const nonce = randomNonce();
+  const expiresAt = request.expiresAt ?? Date.now() + config.timeoutMs;
   const bindingHash = computeApprovalBindingHash({
     ...request,
     arguments: approvedArguments,
+    expiresAt,
   });
   const payload: ApprovalRequest = {
     ...request,
     arguments: cloneApprovalArguments(approvedArguments),
     bindingHash,
     nonce,
+    expiresAt,
   };
 
   const rejected: ApprovalHoldResult = {
     approved: false,
     bindingHash,
     approvedArguments,
+    expiresAt,
   };
 
   let rawDecision: unknown;
@@ -161,6 +168,9 @@ export async function requestApprovalHold(
     return rejected;
   }
 
+  if (Date.now() > expiresAt) {
+    return rejected;
+  }
   if (!isApprovalDecision(rawDecision) || rawDecision.decision !== 'approve') {
     return rejected;
   }
@@ -175,6 +185,7 @@ export async function requestApprovalHold(
     approved: true,
     bindingHash,
     approvedArguments,
+    expiresAt,
   };
 }
 
@@ -187,29 +198,46 @@ export function approvalBindingStillValid(
   expectedHash: string,
   liveArguments: Record<string, unknown>,
   approvedArguments: Record<string, unknown>,
+  expiresAt?: number,
 ): boolean {
+  const boundExpiry = expiresAt ?? request.expiresAt;
+  if (boundExpiry !== undefined && Date.now() > boundExpiry) {
+    return false;
+  }
   const liveHash = computeApprovalBindingHash({
     ...request,
     arguments: liveArguments,
+    ...(boundExpiry !== undefined ? { expiresAt: boundExpiry } : {}),
   });
   const frozenHash = computeApprovalBindingHash({
     ...request,
     arguments: approvedArguments,
+    ...(boundExpiry !== undefined ? { expiresAt: boundExpiry } : {}),
   });
   return liveHash === expectedHash && frozenHash === expectedHash;
 }
 
-/** Whether this call should enter the approval hold. Holds apply only to outbound tools. */
+/** Whether this call should enter the approval hold. */
 export function shouldHoldForApproval(
   config: ApprovalConfig | undefined,
   wouldInterrupt: boolean,
   isOutboundTool: boolean,
+  highImpact = false,
 ): boolean {
-  if (!isOutboundTool || config === undefined || config.mode === 'off') {
+  if (config === undefined || config.mode === 'off') {
     return false;
   }
   if (config.mode === 'always-outbound') {
-    return true;
+    return isOutboundTool;
+  }
+  if (config.mode === 'high-impact') {
+    return highImpact;
+  }
+  if (!isOutboundTool) {
+    return false;
   }
   return wouldInterrupt;
 }
+
+/** Default approval timeout for the protect preset (5 minutes). */
+export const DEFAULT_APPROVAL_TIMEOUT_MS = 300_000;

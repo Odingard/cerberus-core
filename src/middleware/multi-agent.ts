@@ -151,12 +151,23 @@ export function guardMultiAgent(
       return { success: false, error: `Agent '${agentId}' already exists in the graph` };
     }
 
+    const parentNode = graph.nodes.get(parentId);
+    const parentTools = parentNode?.declaredTools ?? [];
+    const reducedTools = tools.filter((tool) => parentTools.includes(tool));
+    if (reducedTools.length !== tools.length) {
+      return {
+        success: false,
+        error:
+          'Delegation can only reduce permissions: child tools must be a subset of the parent.',
+      };
+    }
+
     const added = addAgent(
       graph,
       {
         agentId,
         agentType: spawnAgentType,
-        declaredTools: tools,
+        declaredTools: reducedTools,
         riskState: { l1: false, l2: false, l3: false },
       },
       parentId,

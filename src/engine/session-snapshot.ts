@@ -30,10 +30,7 @@ import {
   restoreDelegationGraph,
   serializeDelegationGraph,
 } from '../graph/delegation.js';
-import type {
-  ContaminationGraph,
-  SerializedContaminationGraph,
-} from '../graph/contamination.js';
+import type { ContaminationGraph, SerializedContaminationGraph } from '../graph/contamination.js';
 import { restoreContaminationGraph, serializeContaminationGraph } from '../graph/contamination.js';
 import type { ProvenanceLedger, ProvenanceRecord } from '../graph/ledger.js';
 import { collectLedgerRecords, restoreLedgerRecords } from '../graph/ledger.js';
@@ -421,6 +418,94 @@ const DetectionSignalCoreSchema = z.discriminatedUnion('signal', [
     turnTs: z.number(),
     timestamp: z.number(),
   }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('POLICY_DENIED'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('POLICY_HOLD'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('IDENTITY_UNVERIFIED'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('PERMISSION_DENIED'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('IMPERSONATION_ATTEMPT'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('PRIVILEGE_ESCALATION'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('DANGEROUS_CODE_EXECUTION'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('UNISOLATED_CODE_EXECUTION'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('AUTHORITY_CLAIM_IN_ARGUMENTS'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('SELF_GRANT_DENIED'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('DELEGATION_ESCALATION'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
 ]);
 
 const DetectionSignalSchema = z.intersection(
@@ -447,6 +532,8 @@ const ToolExecutionOutcomeSchema = z.strictObject({
   blocked: z.boolean(),
   executorRan: z.boolean(),
   phase: z.enum(['preflight', 'post-execution', 'context-window']),
+  policyEffect: z.enum(['allow', 'deny', 'hold']).optional(),
+  held: z.boolean().optional(),
 });
 
 const IntelligenceIncidentEnvelopeSchema = z.strictObject({

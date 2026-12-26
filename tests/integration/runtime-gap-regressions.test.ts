@@ -77,7 +77,7 @@ describe('outbound tool responses', () => {
     );
     await g.executors['read']?.({});
     const out = await g.executors['post']?.({ body: 'alice@example.com' });
-    expect(out).toContain('blocked after execution');
-    expect(g.getLastOutcome()).toMatchObject({ blocked: true, executorRan: true });
+    expect(out).toContain('blocked before execution');
+    expect(g.getLastOutcome()).toMatchObject({ blocked: true, executorRan: false });
   });
 });

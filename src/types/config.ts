@@ -10,6 +10,9 @@ import type { EnforcementConfig } from '../enforcement/types.js';
 import type { VerdictWeightConfig } from '../intelligence-validation/types.js';
 import type { Signer, SignerVerifier, Verifier } from '../crypto/signer.js';
 import type { RelevanceScorer } from '../layers/read-relevance.js';
+import type { ApprovalFacts, IdentityConfig, PolicyConfig } from '../policy/types.js';
+
+export type { IdentityConfig, PolicyConfig } from '../policy/types.js';
 
 /** Alert mode determines the maximum action Cerberus will take. */
 export type AlertMode = 'log' | 'alert' | 'interrupt';
@@ -150,8 +153,8 @@ export interface AuthorityConfig {
   readonly declaredPurpose?: string;
 }
 
-/** Approval-hold mode for guarded outbound calls. */
-export type ApprovalMode = 'off' | 'on-trifecta' | 'always-outbound';
+/** Approval-hold mode for guarded calls. */
+export type ApprovalMode = 'off' | 'on-trifecta' | 'always-outbound' | 'high-impact';
 
 /** Decision returned by an approval callback. */
 export interface ApprovalDecision {
@@ -162,7 +165,7 @@ export interface ApprovalDecision {
   readonly bindingHash: string;
 }
 
-/** Payload handed to the approval callback before a held outbound call runs. */
+/** Payload handed to the approval callback before a held call runs. */
 export interface ApprovalRequest {
   readonly sessionId: string;
   readonly agentId?: string;
@@ -171,6 +174,12 @@ export interface ApprovalRequest {
   readonly turnId: string;
   readonly bindingHash: string;
   readonly nonce: string;
+  /** Epoch-ms after which this request must be treated as expired. */
+  readonly expiresAt?: number;
+  /** Facts Cerberus computed. Never the agent's explanation. */
+  readonly facts?: ApprovalFacts;
+  /** Authenticated human or host identity expected to decide, when known. */
+  readonly approverHint?: string;
 }
 
 /**
@@ -376,9 +385,26 @@ export interface CerberusConfig {
   }) => void;
 
   /**
-   * Argument-bound approval hold for outbound calls. Default: off.
+   * Argument-bound approval hold. Default under the protect preset:
+   * high-impact actions are held when a callback is configured, and
+   * denied when no callback is configured (fail closed).
    * `on-trifecta` holds a call that would otherwise interrupt.
    * `always-outbound` holds every outbound call.
+   * `high-impact` holds execute, identity, financial, write, and
+   * unauthorized outbound calls.
    */
   readonly approval?: ApprovalConfig;
+
+  /**
+   * Caller identity used by the pre-execution policy decision.
+   * Tool arguments cannot replace this identity.
+   */
+  readonly identity?: IdentityConfig;
+
+  /**
+   * Action policy. Default preset is `protect`: every tool call is
+   * decided before execution. Set `preset: 'legacy-trifecta'` to restore
+   * the 3.2 trifecta-only path during migration.
+   */
+  readonly policy?: PolicyConfig;
 }

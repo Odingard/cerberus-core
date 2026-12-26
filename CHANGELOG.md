@@ -5,7 +5,29 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Every guarded tool call is decided by a pre-execution Policy Decision Point.
+  Decisions use caller identity, permissions, tool class, arguments, and
+  session history. The Lethal Trifecta correlator remains an input.
+- Default policy preset is `protect`. Impersonation, self-grant, and dangerous
+  code patterns are denied before execution. High-impact actions that are not
+  denied are held for argument-bound approval and fail closed when no approval
+  callback is configured.
+- Delegation can only reduce a parent agent's tools.
+- `policy.preset: 'legacy-trifecta'` restores the 3.2 trifecta-only path.
+
 ### Added
+
+- Isolated code runner (`createIsolatedCodeRunner`) with honest capability
+  reporting. Linux namespaces are used when available. Filesystem isolation is
+  not claimed.
+- Host tool-execution contract for isolation claims on customer tools.
+- Expanded OWASP Agentic benchmark: shared policy for attack and benign runs,
+  variants per category, prevented-only-if-never-executed scoring, false
+  positives, and latency.
+- Migration notes in `docs/MIGRATION-POLICY.md` and the code-execution
+  contract in `docs/CODE-EXECUTION-CONTRACT.md`.
 
 - Reproducible OWASP Agentic Top 10 benchmark in `owasp-agentic-bench/`
   (`npm run owasp-bench`). Results are measured from fixed traces, including

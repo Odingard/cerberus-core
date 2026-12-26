@@ -208,7 +208,7 @@ export function guard(
   const memoryTools = memoryOptions?.memoryTools ?? [];
   const useMemory = config.memoryTracking === true && memoryTools.length > 0;
   const recorder = memoryOptions?.recorder;
-  const approvalRuntime = config.approval !== undefined ? createApprovalRuntime() : undefined;
+  const approvalRuntime = createApprovalRuntime();
 
   const graph = useMemory ? createContaminationGraph() : undefined;
   // Provenance ledger (dependency inversion): use an injected durable ledger

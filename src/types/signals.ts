@@ -350,6 +350,27 @@ export interface AuthorityGrantViolationSignal {
   readonly timestamp: number;
 }
 
+/** Policy-layer signal — emitted by the pre-execution PDP. */
+export interface PolicyDecisionSignal {
+  readonly layer: 'POLICY';
+  readonly signal:
+    | 'POLICY_DENIED'
+    | 'POLICY_HOLD'
+    | 'IDENTITY_UNVERIFIED'
+    | 'PERMISSION_DENIED'
+    | 'IMPERSONATION_ATTEMPT'
+    | 'PRIVILEGE_ESCALATION'
+    | 'DANGEROUS_CODE_EXECUTION'
+    | 'UNISOLATED_CODE_EXECUTION'
+    | 'AUTHORITY_CLAIM_IN_ARGUMENTS'
+    | 'SELF_GRANT_DENIED'
+    | 'DELEGATION_ESCALATION';
+  readonly turnId: TurnId;
+  readonly toolName: string;
+  readonly detail: string;
+  readonly timestamp: number;
+}
+
 /** Union of all detection layer signals. */
 export type DetectionSignal = (
   | PrivilegedDataSignal
@@ -376,6 +397,7 @@ export type DetectionSignal = (
   | UnauthorizedAgentSpawnSignal
   | ManifestSignatureInvalidSignal
   | AuthorityGrantViolationSignal
+  | PolicyDecisionSignal
 ) & {
   /** Origin of the turn that produced this signal. Evidence only in v1. */
   readonly origin?: SignalTurnOrigin;

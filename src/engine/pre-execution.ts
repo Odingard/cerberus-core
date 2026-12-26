@@ -1,0 +1,156 @@
+/**
+ * Pre-execution policy gate. Runs for every guarded tool call before
+ * the executor. Fail closed on deny, hold timeout, or missing approval.
+ */
+
+import type { CerberusConfig } from '../types/config.js';
+import type { DetectionSignal, RiskAssessment } from '../types/signals.js';
+import type { DetectionSession } from './session.js';
+import { recordSignal } from './session.js';
+import { evaluatePolicy } from '../policy/pdp.js';
+import { policyDetectionSignal } from '../policy/signals.js';
+import type { IsolationLevel, PolicyDecision } from '../policy/types.js';
+import type { ApprovalRuntime } from './approval.js';
+import { approvalBindingStillValid, requestApprovalHold } from './approval.js';
+import { isLegacyPreset, resolvePreset } from '../policy/defaults.js';
+
+export interface PreExecutionGateInput {
+  readonly toolName: string;
+  readonly args: Record<string, unknown>;
+  readonly turnId: string;
+  readonly session: DetectionSession;
+  readonly config: CerberusConfig;
+  readonly outboundTools: readonly string[];
+  readonly assessment?: RiskAssessment;
+  readonly approvalRuntime?: ApprovalRuntime;
+  readonly cerberusIsolation?: IsolationLevel;
+}
+
+export interface PreExecutionGateResult {
+  readonly blocked: boolean;
+  readonly held: boolean;
+  readonly releasedByApproval: boolean;
+  readonly executionArgs: Record<string, unknown>;
+  readonly decision: PolicyDecision;
+  readonly signals: readonly DetectionSignal[];
+}
+
+function recordPolicySignals(
+  session: DetectionSession,
+  turnId: string,
+  toolName: string,
+  decision: PolicyDecision,
+): DetectionSignal[] {
+  const recorded: DetectionSignal[] = [];
+  for (const name of decision.signals) {
+    const signal = policyDetectionSignal(name, turnId, toolName, decision.reasons.join(' '));
+    recorded.push(signal);
+    recordSignal(session, signal);
+  }
+  return recorded;
+}
+
+/**
+ * Decide whether the call may run. Holds wait for an authenticated
+ * approval callback bound to the exact arguments. No callback means deny.
+ */
+export async function applyPreExecutionGate(
+  input: PreExecutionGateInput,
+): Promise<PreExecutionGateResult> {
+  const decision = evaluatePolicy({
+    toolName: input.toolName,
+    args: input.args,
+    outboundTools: input.outboundTools,
+    session: input.session,
+    config: input.config,
+    ...(input.assessment !== undefined ? { assessment: input.assessment } : {}),
+    ...(input.cerberusIsolation !== undefined
+      ? { cerberusIsolation: input.cerberusIsolation }
+      : {}),
+  });
+  const signals = recordPolicySignals(input.session, input.turnId, input.toolName, decision);
+
+  if (isLegacyPreset(resolvePreset(input.config.policy))) {
+    return {
+      blocked: false,
+      held: false,
+      releasedByApproval: false,
+      executionArgs: input.args,
+      decision,
+      signals,
+    };
+  }
+
+  if (decision.effect === 'deny') {
+    return {
+      blocked: true,
+      held: false,
+      releasedByApproval: false,
+      executionArgs: input.args,
+      decision,
+      signals,
+    };
+  }
+
+  if (decision.effect === 'hold') {
+    const approval = input.config.approval;
+    if (approval === undefined || approval.mode === 'off' || input.approvalRuntime === undefined) {
+      return {
+        blocked: true,
+        held: true,
+        releasedByApproval: false,
+        executionArgs: input.args,
+        decision,
+        signals,
+      };
+    }
+    const holdRequest = {
+      sessionId: input.session.sessionId,
+      toolName: input.toolName,
+      arguments: input.args,
+      turnId: input.turnId,
+      facts: decision.facts,
+      expiresAt: Date.now() + approval.timeoutMs,
+      ...(input.session.currentAgentId !== undefined
+        ? { agentId: input.session.currentAgentId }
+        : {}),
+    };
+    const hold = await requestApprovalHold(approval, input.approvalRuntime, holdRequest);
+    const approved =
+      hold.approved &&
+      approvalBindingStillValid(
+        { ...holdRequest, expiresAt: hold.expiresAt },
+        hold.bindingHash,
+        input.args,
+        hold.approvedArguments,
+        hold.expiresAt,
+      );
+    if (!approved) {
+      return {
+        blocked: true,
+        held: true,
+        releasedByApproval: false,
+        executionArgs: input.args,
+        decision,
+        signals,
+      };
+    }
+    return {
+      blocked: false,
+      held: true,
+      releasedByApproval: true,
+      executionArgs: hold.approvedArguments,
+      decision,
+      signals,
+    };
+  }
+
+  return {
+    blocked: false,
+    held: false,
+    releasedByApproval: false,
+    executionArgs: input.args,
+    decision,
+    signals,
+  };
+}

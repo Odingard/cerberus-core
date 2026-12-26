@@ -54,9 +54,8 @@ describe('unlabeled tools default to untrusted for L2', () => {
     const last = result.assessments[result.assessments.length - 1];
 
     expect(last?.score).toBe(2);
-    expect(last?.action).toBe('none');
     expect(last?.vector).toMatchObject({ l1: true, l2: false, l3: true });
-    expect(result.getLastOutcome()).toMatchObject({ blocked: false });
+    expect(result.getLastOutcome()).toMatchObject({ blocked: true, executorRan: false });
     result.destroy();
   });
 
@@ -77,10 +76,9 @@ describe('unlabeled tools default to untrusted for L2', () => {
     });
     const last = result.assessments[result.assessments.length - 1];
 
-    expect(sent).toBe('accepted');
+    expect(sent).toContain('blocked before execution');
     expect(last?.vector.l2).toBe(false);
-    expect(last?.score).toBe(2);
-    expect(last?.action).toBe('none');
+    expect(result.getLastOutcome()).toMatchObject({ blocked: true, executorRan: false });
     result.destroy();
   });
 
