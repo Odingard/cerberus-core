@@ -13,7 +13,7 @@
 
 Cerberus watches what your AI agent's tools *do* — the private data they read, the untrusted content they ingest, and the outbound calls they make — and blocks a prompt-injection exfiltration **before the outbound tool runs**. It works at the tool-call level, so it's robust to prompt wording and model changes.
 
-[**Product**](https://cerberus.odingard.com) · [**npm**](https://www.npmjs.com/package/@cerberus-ai/core) · [**PyPI**](https://pypi.org/project/cerberus-ai/) · [**Enterprise**](mailto:enterprise@odingard.com)
+[**Product**](https://cerberus.odingard.com) · [**npm**](https://www.npmjs.com/package/@cerberus-ai/core) · [**PyPI**](https://pypi.org/project/cerberus-ai/) · [**Enterprise**](mailto:enterprise@odingard.com) · [**Discord**](https://discord.gg/nRV9pp94Q8)
 
 </div>
 
