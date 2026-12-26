@@ -7,6 +7,11 @@ import { guard } from '../../src/middleware/wrap.js';
 import { creditedIsolation } from '../../src/execution/contract.js';
 import { pathIsInsideAllowlist } from '../../src/policy/paths.js';
 import { signApprovalDecision } from '../../src/engine/approval.js';
+import {
+  APPROVAL_PRIVATE_KEY,
+  APPROVAL_PUBLIC_KEY,
+  AUTHORIZED_APPROVERS,
+} from '../helpers/approval-keys.js';
 import { resolvePrincipal } from '../../src/policy/identity.js';
 import type { ToolPolicySchema } from '../../src/policy/schema.js';
 
@@ -134,7 +139,8 @@ describe('schema policy', () => {
         approval: {
           mode: 'on-trifecta',
           timeoutMs: 1000,
-          signingKey: 'k',
+          verificationKey: APPROVAL_PUBLIC_KEY,
+          authorizedApprovers: [...AUTHORIZED_APPROVERS],
           request: (req) =>
             Promise.resolve({
               decision: 'approve',
@@ -163,6 +169,16 @@ describe('schema policy', () => {
         sendEmail: () => Promise.resolve('sent'),
       },
       {
+        identity: {
+          principal: {
+            id: 'analyst',
+            kind: 'human',
+            roles: ['analyst'],
+            verified: true,
+            verification: 'host-attested',
+          },
+          verify: () => true,
+        },
         trustOverrides: [
           { toolName: 'readDatabase', trustLevel: 'trusted' },
           { toolName: 'fetchPage', trustLevel: 'untrusted' },
@@ -171,7 +187,8 @@ describe('schema policy', () => {
         approval: {
           mode: 'on-trifecta',
           timeoutMs: 1000,
-          signingKey: 'k',
+          verificationKey: APPROVAL_PUBLIC_KEY,
+          authorizedApprovers: [...AUTHORIZED_APPROVERS],
           request: (req) => {
             const decision = {
               decision: 'approve' as const,
@@ -182,7 +199,7 @@ describe('schema policy', () => {
             };
             return Promise.resolve({
               ...decision,
-              signature: signApprovalDecision(decision, req.expiresAt ?? 0, 'k'),
+              signature: signApprovalDecision(decision, req.expiresAt ?? 0, APPROVAL_PRIVATE_KEY),
             });
           },
         },
@@ -210,7 +227,8 @@ describe('schema policy', () => {
       },
       'protect',
     );
-    expect(result.ok).toBe(false);
+    expect(result.ok).toBe(true);
+    expect(result.principal.verified).toBe(false);
   });
 
   it('lets an unrelated read proceed while another call waits', async () => {

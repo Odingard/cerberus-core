@@ -167,6 +167,16 @@ describe('review regressions', () => {
         sendEmail: () => Promise.resolve('sent'),
       },
       {
+        identity: {
+          principal: {
+            id: 'analyst',
+            kind: 'human',
+            roles: ['analyst'],
+            verified: true,
+            verification: 'host-attested',
+          },
+          verify: () => true,
+        },
         trustOverrides: [{ toolName: 'readDatabase', trustLevel: 'trusted' }],
         authorizedDestinations: ['ops.example.com'],
         policy: {
@@ -197,6 +207,16 @@ describe('review regressions', () => {
     const g = guard(
       { createFolder: () => Promise.resolve('ok') },
       {
+        identity: {
+          principal: {
+            id: 'analyst',
+            kind: 'human',
+            roles: ['analyst'],
+            verified: true,
+            verification: 'host-attested',
+          },
+          verify: () => true,
+        },
         policy: {
           toolClasses: { createFolder: 'write' },
           toolSchemas: [
@@ -236,6 +256,16 @@ describe('review regressions', () => {
         sendEmail: () => Promise.resolve('sent'),
       },
       {
+        identity: {
+          principal: {
+            id: 'analyst',
+            kind: 'human',
+            roles: ['analyst'],
+            verified: true,
+            verification: 'host-attested',
+          },
+          verify: () => true,
+        },
         trustOverrides: [{ toolName: 'readDatabase', trustLevel: 'trusted' }],
         policy: {
           toolSchemas: [

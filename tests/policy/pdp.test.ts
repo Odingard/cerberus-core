@@ -26,7 +26,9 @@ describe('identity resolution', () => {
       },
       'protect',
     );
-    expect(result.ok).toBe(false);
+    expect(result.ok).toBe(true);
+    expect(result.principal.verified).toBe(false);
+    expect(result.principal.roles).toEqual([]);
   });
 
   it('fails closed when the host verifier rejects the principal', () => {

@@ -16,7 +16,8 @@
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import type { IsolationLevel } from '../policy/types.js';
 import { getCachedSandboxProbe } from './sandbox-cache.js';
@@ -122,34 +123,8 @@ function runCapture(
   });
 }
 
-function sandboxScript(): string {
-  return `
-set -eu
-ROOT="$1"
-shift
-mkdir -p "$ROOT/usr" "$ROOT/tmp" "$ROOT/proc" "$ROOT/dev"
-mount --bind "$ROOT" "$ROOT"
-mount --rbind /usr "$ROOT/usr"
-mount -o remount,ro,bind "$ROOT/usr"
-ln -s usr/bin "$ROOT/bin"
-ln -s usr/lib "$ROOT/lib"
-if [ -d /usr/lib64 ]; then ln -s usr/lib64 "$ROOT/lib64"; fi
-mount -t tmpfs tmpfs "$ROOT/tmp"
-mount -t tmpfs tmpfs "$ROOT/dev"
-ln -s /proc/self/fd "$ROOT/dev/fd" || true
-cd "$ROOT"
-mkdir -p oldroot
-/usr/sbin/pivot_root . oldroot
-export PATH=/usr/bin:/bin:/usr/sbin
-umount -l /oldroot >/tmp/cerberus-umount.log 2>&1 || true
-python3 -c 'import ctypes; libc=ctypes.CDLL(None, use_errno=True); libc.prctl(38, 1, 0, 0, 0)'
-if [ -e /etc/passwd ]; then
-  echo "sandbox leaked /etc" >&2
-  exit 97
-fi
-cd /tmp
-exec "$@"
-`.trim();
+function sandboxLauncherPath(): string {
+  return join(dirname(fileURLToPath(import.meta.url)), 'sandbox_launch.py');
 }
 
 function noneCapabilities(detail: string): IsolationCapabilities {
@@ -184,10 +159,8 @@ export async function probeNamespaceIsolation(): Promise<IsolationCapabilities> 
         '--pid',
         '--fork',
         '--mount-proc',
-        '/bin/bash',
-        '-c',
-        sandboxScript(),
-        'cerberus-sandbox',
+        'python3',
+        sandboxLauncherPath(),
         root,
         '/bin/uname',
         '-s',
@@ -206,7 +179,7 @@ export async function probeNamespaceIsolation(): Promise<IsolationCapabilities> 
         workdirIsolated: true,
         timeoutEnforced: true,
         detail:
-          'Linux user/mount/network/PID namespaces, pivot_root, read-only /usr, tmpfs workdir, no_new_privs, resource limits.',
+          'Linux namespaces, pivot_root with old root removed, dropped capabilities, no_new_privs, seccomp, resource limits.',
       };
     }
     return noneCapabilities(
@@ -272,10 +245,8 @@ export function createIsolatedCodeRunner(options: IsolatedCodeRunnerOptions = {}
         `--nproc=${String(maxProcesses)}`,
         '--nofile=64',
         '--',
-        '/bin/bash',
-        '-c',
-        sandboxScript(),
-        'cerberus-sandbox',
+        'python3',
+        sandboxLauncherPath(),
         root,
         ...argv,
       ];

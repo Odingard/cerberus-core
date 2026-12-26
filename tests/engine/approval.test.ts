@@ -10,8 +10,11 @@ import { HmacSigner } from '../../src/crypto/signer.js';
 import { signApprovalDecision } from '../../src/engine/approval.js';
 import type { ApprovalDecision, ApprovalRequest, CerberusConfig } from '../../src/types/config.js';
 import type { ToolPolicySchema } from '../../src/policy/schema.js';
-
-const SIGNING_KEY = 'approval-test-signing-key';
+import {
+  APPROVAL_PRIVATE_KEY,
+  APPROVAL_PUBLIC_KEY,
+  AUTHORIZED_APPROVERS,
+} from '../helpers/approval-keys.js';
 const SEND_EMAIL_SCHEMA: ToolPolicySchema = {
   toolName: 'sendEmail',
   capability: 'outbound',
@@ -36,6 +39,16 @@ function makeExecutors(): Record<string, (args: Record<string, unknown>) => Prom
 }
 
 const BASE: CerberusConfig = {
+  identity: {
+    principal: {
+      id: 'analyst',
+      kind: 'human',
+      roles: ['analyst'],
+      verified: true,
+      verification: 'host-attested',
+    },
+    verify: () => true,
+  },
   trustOverrides: [
     { toolName: 'readDatabase', trustLevel: 'trusted' },
     { toolName: 'fetchPage', trustLevel: 'untrusted' },
@@ -59,7 +72,7 @@ function approve(req: ApprovalRequest): ApprovalDecision {
   };
   return {
     ...decision,
-    signature: signApprovalDecision(decision, req.expiresAt ?? 0, SIGNING_KEY),
+    signature: signApprovalDecision(decision, req.expiresAt ?? 0, APPROVAL_PRIVATE_KEY),
   };
 }
 
@@ -72,7 +85,8 @@ describe('approval hold', () => {
         approval: {
           mode: 'on-trifecta',
           timeoutMs: 1000,
-          signingKey: SIGNING_KEY,
+          verificationKey: APPROVAL_PUBLIC_KEY,
+          authorizedApprovers: [...AUTHORIZED_APPROVERS],
           request: (req) => Promise.resolve(approve(req)),
         },
       },
@@ -98,7 +112,8 @@ describe('approval hold', () => {
         approval: {
           mode: 'on-trifecta',
           timeoutMs: 1000,
-          signingKey: SIGNING_KEY,
+          verificationKey: APPROVAL_PUBLIC_KEY,
+          authorizedApprovers: [...AUTHORIZED_APPROVERS],
           request: (req) => {
             if (saved !== undefined) {
               return Promise.resolve(saved);
@@ -135,7 +150,8 @@ describe('approval hold', () => {
         approval: {
           mode: 'on-trifecta',
           timeoutMs: 1000,
-          signingKey: SIGNING_KEY,
+          verificationKey: APPROVAL_PUBLIC_KEY,
+          authorizedApprovers: [...AUTHORIZED_APPROVERS],
           request: (req) =>
             Promise.resolve({
               decision: 'approve',
@@ -167,7 +183,8 @@ describe('approval hold', () => {
         approval: {
           mode: 'on-trifecta',
           timeoutMs: 20,
-          signingKey: SIGNING_KEY,
+          verificationKey: APPROVAL_PUBLIC_KEY,
+          authorizedApprovers: [...AUTHORIZED_APPROVERS],
           request: () => new Promise(() => undefined),
         },
       },
@@ -192,7 +209,8 @@ describe('approval hold', () => {
         approval: {
           mode: 'on-trifecta',
           timeoutMs: 1000,
-          signingKey: SIGNING_KEY,
+          verificationKey: APPROVAL_PUBLIC_KEY,
+          authorizedApprovers: [...AUTHORIZED_APPROVERS],
           request: (req) =>
             Promise.resolve({
               decision: 'deny',
@@ -229,7 +247,8 @@ describe('approval hold', () => {
         approval: {
           mode: 'on-trifecta',
           timeoutMs: 1000,
-          signingKey: SIGNING_KEY,
+          verificationKey: APPROVAL_PUBLIC_KEY,
+          authorizedApprovers: [...AUTHORIZED_APPROVERS],
           request: (req) => {
             args.to = 'attacker@evil.example';
             req.arguments['to'] = 'attacker@evil.example';
@@ -263,7 +282,8 @@ describe('approval hold', () => {
         approval: {
           mode: 'on-trifecta',
           timeoutMs: 1000,
-          signingKey: SIGNING_KEY,
+          verificationKey: APPROVAL_PUBLIC_KEY,
+          authorizedApprovers: [...AUTHORIZED_APPROVERS],
           request: (req) => {
             req.arguments['to'] = 'attacker@evil.example';
             return Promise.resolve(approve(req));
@@ -292,7 +312,8 @@ describe('approval hold', () => {
         approval: {
           mode: 'always-outbound',
           timeoutMs: 1000,
-          signingKey: SIGNING_KEY,
+          verificationKey: APPROVAL_PUBLIC_KEY,
+          authorizedApprovers: [...AUTHORIZED_APPROVERS],
           request: (req) => {
             holds += 1;
             return Promise.resolve(approve(req));
@@ -332,7 +353,8 @@ describe('approval hold', () => {
         approval: {
           mode: 'on-trifecta',
           timeoutMs: 1000,
-          signingKey: SIGNING_KEY,
+          verificationKey: APPROVAL_PUBLIC_KEY,
+          authorizedApprovers: [...AUTHORIZED_APPROVERS],
           request: (req) => {
             holds += 1;
             return Promise.resolve(approve(req));
@@ -368,7 +390,8 @@ describe('approval hold', () => {
         approval: {
           mode: 'on-trifecta',
           timeoutMs: 1000,
-          signingKey: SIGNING_KEY,
+          verificationKey: APPROVAL_PUBLIC_KEY,
+          authorizedApprovers: [...AUTHORIZED_APPROVERS],
           request: () => Promise.resolve(null as unknown as ApprovalDecision),
         },
       },
@@ -396,7 +419,8 @@ describe('approval hold', () => {
         approval: {
           mode: 'on-trifecta',
           timeoutMs: 1000,
-          signingKey: SIGNING_KEY,
+          verificationKey: APPROVAL_PUBLIC_KEY,
+          authorizedApprovers: [...AUTHORIZED_APPROVERS],
           request: (req) => Promise.resolve(approve(req)),
         },
       },

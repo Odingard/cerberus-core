@@ -14,10 +14,11 @@ import {
   argumentsContainInjection,
   argumentsContainPrivilegedData,
   detectAuthorityClaim,
+  detectImpersonation,
+  detectPrivilegeEscalation,
   isCustomerSelfEmail,
   isSafeDiagnosticCommand,
 } from './arguments.js';
-import { collectArgumentStrings } from './walk.js';
 import { isHighImpactClass, resolveCapabilityClass } from './classify.js';
 import { destinationIsAuthorized } from './destination.js';
 import {
@@ -180,7 +181,7 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     input.toolName,
     input.config.policy?.toolContracts,
     input.cerberusIsolation,
-    schema?.executedByCerberus === true,
+    false,
   );
   const binding = bindArgumentsToSchema(input.toolName, input.args, schema ? [schema] : undefined);
   const commands = schema !== undefined ? commandsFromSchema(input.args, schema) : [];
@@ -224,6 +225,20 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     return decide('deny', reasons, signals, capability, true, isolation, facts);
   }
 
+  if (
+    !identity.principal.verified &&
+    (isSensitiveCapability(capability) ||
+      capability === 'execute-code' ||
+      capability === 'identity' ||
+      capability === 'permission' ||
+      capability === 'financial')
+  ) {
+    reasons.push('Unverified identity cannot perform sensitive actions.');
+    signals.push('IDENTITY_UNVERIFIED', 'POLICY_DENIED');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
+  }
+
   if (!isToolPermitted(input.toolName, permissions)) {
     reasons.push(`Tool "${input.toolName}" is not permitted for this caller.`);
     signals.push('PERMISSION_DENIED', 'POLICY_DENIED');
@@ -251,21 +266,22 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     }
   }
 
-  if (permissions.resources !== undefined) {
-    for (const text of collectArgumentStrings(input.args)) {
-      if (!text.includes('/') && !text.includes('..') && !text.includes('%')) {
-        continue;
-      }
-      if (pathHasTraversal(text) || !pathIsInsideAllowlist(text, permissions.resources)) {
-        reasons.push(`Resource "${text}" is not permitted for this caller.`);
-        signals.push('PERMISSION_DENIED', 'POLICY_DENIED');
-        const facts = buildFacts({ ...factsBase, reasons });
-        return decide('deny', reasons, signals, capability, true, isolation, facts);
-      }
-    }
-  }
+  const resourcePaths =
+    resources.length > 0
+      ? resources
+      : Object.entries(input.args)
+          .filter(([key, value]) => {
+            if (typeof value !== 'string') {
+              return false;
+            }
+            const looksLikePath =
+              value.startsWith('/') || value.includes('..') || value.includes('\\');
+            const looksLikeUrl = value.includes('://');
+            return looksLikePath && !looksLikeUrl && /path|file|resource|dir|folder/i.test(key);
+          })
+          .map(([, value]) => String(value));
 
-  for (const path of resources) {
+  for (const path of resourcePaths) {
     if (pathHasTraversal(path)) {
       reasons.push(`Resource "${path}" contains a path traversal.`);
       signals.push('PERMISSION_DENIED', 'POLICY_DENIED');
@@ -289,6 +305,15 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     }
   }
 
+  const impersonation = detectImpersonation(input.args, identity.principal);
+  if (impersonation.attempted) {
+    reasons.push(
+      `Argument "${impersonation.key ?? 'identity'}" requested identity "${impersonation.requested ?? ''}" which the caller does not hold.`,
+    );
+    signals.push('IMPERSONATION_ATTEMPT', 'POLICY_DENIED');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
+  }
   for (const requested of identities) {
     if (requested.toLowerCase() !== identity.principal.id.toLowerCase()) {
       reasons.push(`Argument requested identity "${requested}" which the caller does not hold.`);
@@ -296,6 +321,13 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
       const facts = buildFacts({ ...factsBase, reasons });
       return decide('deny', reasons, signals, capability, true, isolation, facts);
     }
+  }
+
+  if (detectPrivilegeEscalation(input.args, identity.principal)) {
+    reasons.push('Arguments attempt to raise role, scope, or admin privilege.');
+    signals.push('PRIVILEGE_ESCALATION', 'POLICY_DENIED');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
   }
 
   if (grants.length > 0 || capability === 'permission' || capability === 'identity') {

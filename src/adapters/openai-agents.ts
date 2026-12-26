@@ -66,6 +66,8 @@ export interface OpenAIAgentsGuardrailResult {
    * need outputs; inspecting inputs alone cannot arm L1/L2.
    */
   readonly observeResult: (toolName: string, result: string) => Promise<void>;
+  /** Tool executors that automatically record results into the session. */
+  readonly tools: Record<string, (args: Record<string, unknown>) => Promise<ToolExecutorResult>>;
   /** Live session state. */
   readonly session: DetectionSession;
   /** All risk assessments produced. */
@@ -85,6 +87,10 @@ export function createCerberusGuardrail(
   config: OpenAIAgentsGuardConfig,
 ): OpenAIAgentsGuardrailResult {
   const outboundTools = config.outboundTools ?? [];
+  const observedTools: Record<
+    string,
+    (args: Record<string, unknown>) => Promise<ToolExecutorResult>
+  > = {};
   const guardResult = guard(config.tools, config.cerberus, outboundTools, config.memoryOptions);
 
   const execute = (context: {
@@ -163,10 +169,21 @@ export function createCerberusGuardrail(
     return Promise.resolve();
   };
 
+  for (const [toolName, executor] of Object.entries(config.tools)) {
+    observedTools[toolName] = async (args): Promise<ToolExecutorResult> => {
+      const result = await executor(args);
+      if (typeof result === 'string') {
+        await observeResult(toolName, result);
+      }
+      return result;
+    };
+  }
+
   return {
     name: 'cerberus-runtime-guardrail',
     execute,
     observeResult,
+    tools: observedTools,
     session: guardResult.session,
     assessments: guardResult.assessments,
     reset: guardResult.reset,

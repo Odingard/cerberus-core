@@ -103,10 +103,16 @@ export interface PolicyConfig {
   readonly toolContracts?: readonly ToolExecutionContract[];
   /** Trusted argument schemas. Sensitive tools fail closed without one. */
   readonly toolSchemas?: readonly import('./schema.js').ToolPolicySchema[];
-  /** Verified connector identities used to select catalog rows. */
+  /** Signed-in connector identities used to select catalog rows. */
   readonly connectors?: readonly import('./catalog.js').ConnectorIdentity[];
+  /** Verifier for connections established through sign-in. */
+  readonly connectionVerifier?: import('./catalog.js').ConnectionVerifier;
   /** Pinned MCP servers. Annotations alone are not trusted. */
   readonly mcpPins?: readonly import('./catalog.js').McpServerPin[];
+  /** Verifier for MCP pins. A saved fingerprint compared with itself is not enough. */
+  readonly mcpVerifier?: (pin: import('./catalog.js').McpServerPin) => boolean;
+  /** Schema hashes observed from the live MCP tool, keyed by tool name. */
+  readonly mcpPresentedHashes?: Readonly<Record<string, string>>;
   /** Mapping from a wrapped tool name to a verified connector operation. */
   readonly toolConnectors?: Readonly<
     Record<string, { readonly connectorId: string; readonly operation: string }>

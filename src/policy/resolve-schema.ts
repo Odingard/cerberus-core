@@ -1,6 +1,6 @@
 /**
  * Resolve the trusted schema for a tool from explicit declarations,
- * the built-in connector catalog, or a pinned MCP server.
+ * a verified signed-in connector, or a pinned MCP server and tool.
  */
 
 import { resolveCatalogSchema } from './catalog.js';
@@ -19,20 +19,22 @@ export function resolveToolSchema(
   const mapped = policy?.toolConnectors?.[toolName];
   const connector =
     mapped !== undefined
-      ? policy?.connectors?.find(
-          (entry) => entry.verified && entry.connectorId === mapped.connectorId,
-        )
-      : policy?.connectors?.find(
-          (entry) => entry.verified && toolName.startsWith(`${entry.connectorId}.`),
-        );
-  const mcpPin = policy?.mcpPins?.find((pin) => pin.verified);
+      ? policy?.connectors?.find((entry) => entry.connectorId === mapped.connectorId)
+      : policy?.connectors?.find((entry) => toolName.startsWith(`${entry.connectorId}.`));
+  const mcpPin = policy?.mcpPins?.find((pin) => pin.toolName === toolName);
   const catalogName = mapped !== undefined ? `${mapped.connectorId}.${mapped.operation}` : toolName;
   const resolved = resolveCatalogSchema({
     toolName: catalogName,
     ...(connector !== undefined ? { connector } : {}),
+    ...(policy?.connectionVerifier !== undefined
+      ? { connectionVerifier: policy.connectionVerifier }
+      : {}),
     ...(mapped?.operation !== undefined ? { operation: mapped.operation } : {}),
     ...(mcpPin !== undefined ? { mcpPin } : {}),
-    ...(mcpPin !== undefined ? { presentedSchemaHash: mcpPin.schemaHash } : {}),
+    ...(policy?.mcpPresentedHashes?.[toolName] !== undefined
+      ? { presentedSchemaHash: policy.mcpPresentedHashes[toolName] }
+      : {}),
+    ...(policy?.mcpVerifier !== undefined ? { mcpVerifier: policy.mcpVerifier } : {}),
   });
   if (resolved === undefined) {
     return undefined;

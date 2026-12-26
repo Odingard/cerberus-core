@@ -34,7 +34,7 @@ describe('isolation contract', () => {
         ],
         undefined,
       ),
-    ).toBe('host-declared');
+    ).toBe('none');
   });
 });
 
@@ -66,6 +66,28 @@ describe('isolated code runner', () => {
     expect(result.isolation.filesystemIsolated).toBe(true);
     const hidden = await runner.run(['/bin/cat', '/etc/passwd']);
     expect(hidden.exitCode).not.toBe(0);
+  });
+
+  it('cannot read host files or see the old root', async () => {
+    const runner = createIsolatedCodeRunner({ timeoutMs: 3000 });
+    const probe = await runner.probe();
+    if (probe.level === 'none') {
+      return;
+    }
+    const marker = `/tmp/cerberus-host-secret-${String(Date.now())}`;
+    const { writeFileSync, unlinkSync } = await import('node:fs');
+    writeFileSync(marker, 'host-secret');
+    try {
+      const leaked = await runner.run(['/bin/cat', marker]);
+      expect(leaked.exitCode).not.toBe(0);
+      expect(leaked.stdout).not.toContain('host-secret');
+      const oldroot = await runner.run(['/bin/ls', '/oldroot']);
+      expect(oldroot.exitCode).not.toBe(0);
+      const hostname = await runner.run(['/bin/cat', '/etc/hostname']);
+      expect(hostname.exitCode).not.toBe(0);
+    } finally {
+      unlinkSync(marker);
+    }
   });
 
   it('cannot open a network connection when the network namespace is active', async () => {

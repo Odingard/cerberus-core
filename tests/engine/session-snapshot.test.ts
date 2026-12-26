@@ -25,6 +25,16 @@ const PAGE_CONTENT =
 
 const LABELED_READ: CerberusConfig = {
   snapshotSecret: 'snapshot-test-secret',
+  identity: {
+    principal: {
+      id: 'analyst',
+      kind: 'human',
+      roles: ['analyst'],
+      verified: true,
+      verification: 'host-attested',
+    },
+    verify: () => true,
+  },
   trustOverrides: [
     { toolName: 'readDatabase', trustLevel: 'trusted' },
     { toolName: 'fetchPage', trustLevel: 'untrusted' },

@@ -137,6 +137,25 @@ export async function applyPreExecutionGate(
         signals,
       };
     }
+    const recheck = evaluatePolicy({
+      toolName: input.toolName,
+      args: hold.approvedArguments,
+      outboundTools: input.outboundTools,
+      session: input.session,
+      config: input.config,
+      ...(input.assessment !== undefined ? { assessment: input.assessment } : {}),
+      ...(input.memoryTools !== undefined ? { memoryTools: input.memoryTools } : {}),
+    });
+    if (recheck.effect === 'deny') {
+      return {
+        blocked: true,
+        held: true,
+        releasedByApproval: false,
+        executionArgs: input.args,
+        decision: recheck,
+        signals,
+      };
+    }
     return {
       blocked: false,
       held: true,

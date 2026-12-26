@@ -152,35 +152,49 @@ export const CONNECTOR_CATALOG: readonly ConnectorCatalogEntry[] = [
 
 export interface ConnectorIdentity {
   readonly connectorId: string;
-  readonly verified: boolean;
+  readonly accountId: string;
   readonly oauthScopes?: readonly string[];
+  /** Attestation produced by the sign-in verifier. Config flags alone are not enough. */
+  readonly attestation: string;
+}
+
+export interface ConnectionVerifier {
+  readonly verify: (connection: ConnectorIdentity) => boolean;
 }
 
 export interface McpServerPin {
   readonly serverId: string;
+  readonly toolName: string;
   readonly schemaHash: string;
-  readonly verified: boolean;
+  readonly attestation: string;
 }
 
 /** Resolve a catalog schema from verified connector identity and operation. */
 export function resolveCatalogSchema(input: {
   readonly toolName: string;
   readonly connector?: ConnectorIdentity;
+  readonly connectionVerifier?: ConnectionVerifier;
   readonly operation?: string;
   readonly mcpPin?: McpServerPin;
   readonly presentedSchemaHash?: string;
+  readonly mcpVerifier?: (pin: McpServerPin) => boolean;
 }): ToolPolicySchema | undefined {
   if (input.mcpPin !== undefined) {
     if (
-      input.mcpPin.verified !== true ||
+      input.mcpVerifier?.(input.mcpPin) !== true ||
       input.presentedSchemaHash === undefined ||
-      input.presentedSchemaHash !== input.mcpPin.schemaHash
+      input.presentedSchemaHash !== input.mcpPin.schemaHash ||
+      input.mcpPin.toolName !== input.toolName
     ) {
       return undefined;
     }
   }
-  if (input.connector === undefined || input.connector.verified !== true) {
-    return CONNECTOR_CATALOG.find((entry) => entry.toolName === input.toolName);
+  if (
+    input.connector === undefined ||
+    input.connectionVerifier === undefined ||
+    input.connectionVerifier.verify(input.connector) !== true
+  ) {
+    return undefined;
   }
   const operation = input.operation ?? input.toolName.split('.').slice(1).join('.');
   const match = CONNECTOR_CATALOG.find(

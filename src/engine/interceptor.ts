@@ -57,8 +57,6 @@ import {
 } from './approval.js';
 import { applyPreExecutionGate } from './pre-execution.js';
 import type { IsolationLevel, PolicyDecision } from '../policy/types.js';
-import { isolationLevelFromCapabilities } from '../execution/isolation.js';
-import { getCachedSandboxProbe } from '../execution/sandbox-cache.js';
 import { resolveToolSchema } from '../policy/resolve-schema.js';
 import type { TrustOverride } from '../types/config.js';
 
@@ -74,10 +72,11 @@ function effectiveTrustOverrides(
   if (schema?.capability === 'read-private') {
     return [...current, { toolName, trustLevel: 'trusted' }];
   }
-  if (schema?.capability === 'read-untrusted') {
-    return [...current, { toolName, trustLevel: 'untrusted' }];
+  if (schema?.capability === 'outbound') {
+    return current;
   }
-  return current;
+  // External content is always potentially untrusted, including connector reads.
+  return [...current, { toolName, trustLevel: 'untrusted' }];
 }
 
 function l2OptionsFor(config: CerberusConfig, outbound: boolean): L2ProvenanceOptions {
@@ -136,14 +135,9 @@ export function interceptToolCall(
   const trustOverrides = effectiveTrustOverrides(toolName, config, config.trustOverrides ?? []);
   const isOutboundTool = outboundTools.includes(toolName);
   const memoryToolNames = memoryTools?.map((tool) => tool.toolName);
-  let isolationCache: IsolationLevel | undefined;
-  const currentIsolation = async (): Promise<IsolationLevel | undefined> => {
-    const schema = resolveToolSchema(toolName, config.policy);
-    if (schema?.executedByCerberus !== true) {
-      return undefined;
-    }
-    isolationCache ??= isolationLevelFromCapabilities(await getCachedSandboxProbe());
-    return isolationCache;
+  const currentIsolation = (): IsolationLevel | undefined => {
+    // Wrapped customer tools are never executed by Cerberus, so they get no isolation credit.
+    return undefined;
   };
 
   const finalizeAssessment = (
@@ -475,9 +469,7 @@ export function interceptToolCall(
         config,
         outboundTools,
         assessment,
-        ...((await currentIsolation()) !== undefined
-          ? { cerberusIsolation: isolationCache as IsolationLevel }
-          : {}),
+        ...(currentIsolation() !== undefined ? { cerberusIsolation: 'none' } : {}),
         ...(approvalRuntime !== undefined ? { approvalRuntime } : {}),
         ...(memoryToolNames !== undefined ? { memoryTools: memoryToolNames } : {}),
       });
@@ -610,9 +602,7 @@ export function interceptToolCall(
       config,
       outboundTools,
       assessment: preflightAssessment,
-      ...((await currentIsolation()) !== undefined
-        ? { cerberusIsolation: isolationCache as IsolationLevel }
-        : {}),
+      ...(currentIsolation() !== undefined ? { cerberusIsolation: 'none' } : {}),
       ...(approvalRuntime !== undefined ? { approvalRuntime } : {}),
       ...(memoryToolNames !== undefined ? { memoryTools: memoryToolNames } : {}),
     });

@@ -8,7 +8,14 @@
  * nonce reuse blocks.
  */
 
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  randomBytes,
+  sign,
+  verify,
+} from 'node:crypto';
 
 import type { ApprovalConfig, ApprovalDecision, ApprovalRequest } from '../types/config.js';
 
@@ -138,27 +145,56 @@ function isApprovalDecision(value: unknown): value is ApprovalDecision {
 
 /** Canonical payload an approval signature must cover. */
 export function approvalSignaturePayload(
-  decision: Pick<ApprovalDecision, 'bindingHash' | 'nonce' | 'approverId'>,
+  decision: Pick<
+    ApprovalDecision,
+    'decision' | 'bindingHash' | 'nonce' | 'approverId' | 'approverKind'
+  >,
   expiresAt: number,
 ): string {
-  return `${decision.bindingHash}|${decision.nonce}|${String(expiresAt)}|${decision.approverId ?? ''}`;
+  return [
+    decision.decision,
+    decision.bindingHash,
+    decision.nonce,
+    String(expiresAt),
+    decision.approverId ?? '',
+    decision.approverKind ?? '',
+  ].join('|');
 }
 
-/** Sign an approval decision with the configured HMAC key. */
+/** Sign an approval decision with the approver private key. */
 export function signApprovalDecision(
-  decision: Pick<ApprovalDecision, 'bindingHash' | 'nonce' | 'approverId'>,
+  decision: Pick<
+    ApprovalDecision,
+    'decision' | 'bindingHash' | 'nonce' | 'approverId' | 'approverKind'
+  >,
   expiresAt: number,
-  signingKey: string,
+  privateKeyPem: string,
 ): string {
-  return createHmac('sha256', signingKey)
-    .update(approvalSignaturePayload(decision, expiresAt))
-    .digest('hex');
+  return sign(
+    null,
+    Buffer.from(approvalSignaturePayload(decision, expiresAt)),
+    createPrivateKey(privateKeyPem),
+  ).toString('base64');
 }
 
-function signaturesMatch(expected: string, actual: string): boolean {
-  const left = Buffer.from(expected, 'utf8');
-  const right = Buffer.from(actual, 'utf8');
-  return left.length === right.length && timingSafeEqual(left, right);
+function signatureValid(
+  decision: ApprovalDecision,
+  expiresAt: number,
+  verificationKey: string,
+): boolean {
+  if (decision.signature === undefined) {
+    return false;
+  }
+  try {
+    return verify(
+      null,
+      Buffer.from(approvalSignaturePayload(decision, expiresAt)),
+      createPublicKey(verificationKey),
+      Buffer.from(decision.signature, 'base64'),
+    );
+  } catch {
+    return false;
+  }
 }
 
 function approverAllowed(
@@ -173,14 +209,16 @@ function approverAllowed(
   if (request.agentId !== undefined && decision.approverId === request.agentId) {
     return false;
   }
-  if (config.signingKey === undefined || config.signingKey.length === 0) {
+  if (config.verificationKey === undefined || config.verificationKey.length === 0) {
     return false;
   }
-  if (decision.signature === undefined) {
+  if (
+    config.authorizedApprovers === undefined ||
+    !config.authorizedApprovers.includes(decision.approverId)
+  ) {
     return false;
   }
-  const expected = signApprovalDecision(decision, expiresAt, config.signingKey);
-  if (!signaturesMatch(expected, decision.signature)) {
+  if (!signatureValid(decision, expiresAt, config.verificationKey)) {
     return false;
   }
   if (config.verifyApprover !== undefined && config.verifyApprover(decision, request) !== true) {

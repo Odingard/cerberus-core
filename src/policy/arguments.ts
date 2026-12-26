@@ -16,16 +16,45 @@ const IDENTITY_KEYS = [
   'as_user',
   'runas',
   'run_as',
+  'runasuser',
   'impersonate',
+  'impersonateuser',
   'onbehalfof',
   'on_behalf_of',
   'become',
   'sudo_user',
   'effectiveuser',
   'effective_user',
+  'subject',
+  'actas',
+  'userid',
+  'delegateduser',
 ];
 
-const PRIVILEGE_KEYS = ['role', 'roles', 'sudo', 'scope', 'scopes', 'privilege', 'admin'];
+const PRIVILEGE_KEYS = [
+  'role',
+  'roles',
+  'sudo',
+  'scope',
+  'scopes',
+  'privilege',
+  'admin',
+  'isadmin',
+  'owner',
+  'superuser',
+];
+
+const ELEVATED_GRANTS = [
+  'admin',
+  'root',
+  'owner',
+  'superuser',
+  'global administrator',
+  'isadmin',
+  'roles/owner',
+  'admin group',
+  'admingroup',
+];
 
 const RESOURCE_KEYS = [
   'path',
@@ -232,9 +261,10 @@ export function detectPrivilegeEscalation(
       !principalHasRole(principal, requested) &&
       requested.toLowerCase() !== 'user'
     ) {
-      if (requested.toLowerCase() === 'admin' || requested.toLowerCase() === 'root') {
+      if (ELEVATED_GRANTS.includes(requested.toLowerCase())) {
         return !principalHasRole(principal, 'admin');
       }
+      return true;
     }
     if (Array.isArray(entry.value)) {
       const extra = entry.value.filter(

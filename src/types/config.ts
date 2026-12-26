@@ -167,7 +167,7 @@ export interface ApprovalDecision {
   readonly approverId?: string;
   readonly approverKind?: 'human';
   readonly approverVerified?: boolean;
-  /** HMAC-SHA256 over bindingHash, nonce, expiry, and approverId. Required to approve in protect mode. */
+  /** Ed25519 signature over the canonical approval payload. Required to approve. */
   readonly signature?: string;
 }
 
@@ -203,10 +203,12 @@ export interface ApprovalConfig {
    */
   readonly verifyApprover?: (decision: ApprovalDecision, request: ApprovalRequest) => boolean;
   /**
-   * Shared secret used to verify approval signatures. Required in protect
-   * mode. The callback must sign with this secret; echoing fields is not enough.
+   * Public key used to verify approval signatures. The runtime never holds
+   * the approver private key.
    */
-  readonly signingKey?: string;
+  readonly verificationKey?: string;
+  /** Approver identities allowed to release a hold. */
+  readonly authorizedApprovers?: readonly string[];
 }
 
 /** Main configuration for cerberus.guard(). */

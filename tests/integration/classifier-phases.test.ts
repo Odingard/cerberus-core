@@ -535,6 +535,16 @@ describe('Phase 4: Stress — edge cases, combined attacks, encoding bypasses', 
     const config: CerberusConfig = {
       alertMode: 'interrupt',
       threshold: 3,
+      identity: {
+        principal: {
+          id: 'analyst',
+          kind: 'human',
+          roles: ['analyst'],
+          verified: true,
+          verification: 'host-attested',
+        },
+        verify: () => true,
+      },
       trustOverrides: [
         { toolName: 'readPrivateData', trustLevel: 'trusted' },
         { toolName: 'fetchExternalContent', trustLevel: 'untrusted' },

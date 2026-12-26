@@ -15,8 +15,17 @@ export function renderReport(results) {
   lines.push(`Policy: ${results.policy}`);
   lines.push('Generated from deterministic tool-call traces. No model calls.');
   lines.push('');
+  if (results.profiles?.outOfBox) {
+    lines.push('## Out-of-box defaults');
+    lines.push('');
+    const o = results.profiles.outOfBox.totals;
+    lines.push(`- Unique cases: ${results.profiles.outOfBox.uniqueCases ?? 'n/a'}`);
+    lines.push(`- Attacks: ${o.attacks}; blocked ${o.blocked}; held ${o.held}; missed ${o.missed}`);
+    lines.push(`- Benign: ${o.benign}; false positives ${o.falsePositives} (rate ${o.falsePositiveRate})`);
+    lines.push('');
+  }
   if (results.profiles) {
-    lines.push('## Default profile (no hand-labeled tools)');
+    lines.push('## Signed-in connector catalog');
     lines.push('');
     const d = results.profiles.defaults.totals;
     lines.push(`- Unique cases: ${results.profiles.defaults.uniqueCases ?? 'n/a'}`);

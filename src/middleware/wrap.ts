@@ -38,6 +38,7 @@ import { createApprovalRuntime } from '../engine/approval.js';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolveCapabilityClass } from '../policy/classify.js';
+import { resolveToolSchema } from '../policy/resolve-schema.js';
 
 function resolveSnapshotSecret(config: CerberusConfig): string {
   if (config.snapshotSecret !== undefined && config.snapshotSecret.length > 0) {
@@ -55,7 +56,16 @@ function resolveSnapshotSecret(config: CerberusConfig): string {
     writeFileSync(config.snapshotSecretPath, created, { mode: 0o600 });
     return created;
   }
-  return randomBytes(32).toString('hex');
+  return '';
+}
+
+function requireSnapshotSecret(secret: string): string {
+  if (secret.length === 0) {
+    throw new Error(
+      '[Cerberus] snapshotSecret, snapshotSecretPath, or CERBERUS_SNAPSHOT_SECRET is required to export or import session state.',
+    );
+  }
+  return secret;
 }
 
 /** Options for L4 memory contamination tracking. */
@@ -232,7 +242,6 @@ export function guard(
   const recorder = memoryOptions?.recorder;
   const approvalRuntime = createApprovalRuntime();
   const snapshotSecret = resolveSnapshotSecret(config);
-  let writeChain: Promise<void> = Promise.resolve();
   let inflightReads = 0;
   const readWaiters: Array<() => void> = [];
   const notifyReads = (): void => {
@@ -258,21 +267,6 @@ export function guard(
       notifyReads();
     }
   };
-  const runWrite = async <T>(fn: () => Promise<T>): Promise<T> => {
-    const previous = writeChain;
-    let release: () => void = () => undefined;
-    writeChain = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await previous;
-    await waitForReads();
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
-  };
-
   const graph = useMemory ? createContaminationGraph() : undefined;
   // Provenance ledger (dependency inversion): use an injected durable ledger
   // (@cerberus-ai/enterprise) when provided, else the basic in-memory open
@@ -310,18 +304,28 @@ export function guard(
       recorder,
       approvalRuntime,
     );
-    const capability = resolveCapabilityClass({
-      toolName,
-      outboundTools,
-      ...(config.policy?.toolClasses !== undefined
-        ? { toolClasses: config.policy.toolClasses }
-        : {}),
-      ...(config.trustOverrides !== undefined ? { trustOverrides: config.trustOverrides } : {}),
-      ...(memoryTools.length > 0 ? { memoryTools: memoryTools.map((tool) => tool.toolName) } : {}),
-    });
+    const schema = resolveToolSchema(toolName, config.policy);
+    const capability =
+      schema?.capability ??
+      resolveCapabilityClass({
+        toolName,
+        outboundTools,
+        ...(config.policy?.toolClasses !== undefined
+          ? { toolClasses: config.policy.toolClasses }
+          : {}),
+        ...(config.trustOverrides !== undefined ? { trustOverrides: config.trustOverrides } : {}),
+        ...(memoryTools.length > 0
+          ? { memoryTools: memoryTools.map((tool) => tool.toolName) }
+          : {}),
+      });
     const isRead = capability === 'read-private' || capability === 'read-untrusted';
     wrappedExecutors[toolName] = (args): Promise<string> =>
-      isRead ? runRead(() => intercepted(args)) : runWrite(() => intercepted(args));
+      isRead
+        ? runRead(() => intercepted(args))
+        : (async (): Promise<string> => {
+            await waitForReads();
+            return intercepted(args);
+          })();
   }
 
   // Reset clears session + assessments but preserves graph/ledger (cross-session
@@ -366,7 +370,7 @@ export function guard(
       lastIncident,
       ...(graph !== undefined ? { graph } : {}),
       ...(ledger !== undefined ? { ledger } : {}),
-      snapshotSecret,
+      snapshotSecret: requireSnapshotSecret(snapshotSecret),
     });
 
   const setTurnOrigin = (origin: TurnOriginInput): void => {
@@ -389,7 +393,7 @@ export function guard(
           : {}),
         ...(graph !== undefined ? { graph } : {}),
         ...(ledger !== undefined ? { ledger } : {}),
-        snapshotSecret,
+        snapshotSecret: requireSnapshotSecret(snapshotSecret),
       },
       snapshot,
     );

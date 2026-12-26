@@ -31,17 +31,11 @@ export function creditedIsolation(
   cerberusEnforced: IsolationLevel | undefined,
   executedByCerberus = false,
 ): IsolationLevel {
+  void toolName;
+  void contracts;
+  // Isolation is credited only when Cerberus itself ran the code.
   if (executedByCerberus && cerberusEnforced !== undefined && cerberusEnforced !== 'none') {
     return cerberusEnforced;
-  }
-  const contract = findToolContract(toolName, contracts);
-  if (contract === undefined) {
-    return 'none';
-  }
-  // Host-declared isolation is never treated as Cerberus-enforced sandboxing.
-  // A customer tool that runs in the agent process stays unisolated.
-  if (contract.isolation === 'container' && contract.isolationEvidence) {
-    return 'host-declared';
   }
   return 'none';
 }

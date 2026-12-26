@@ -1,10 +1,9 @@
 /**
  * Caller identity resolution for the PDP.
  *
- * Tool arguments never establish identity. A host-supplied principal is
- * accepted only when it is marked verified and any configured verifier
- * returns true. Missing identity binds a process-local runtime principal
- * unless `requireVerified` is set, in which case the call fails closed.
+ * Tool arguments never establish identity. Missing identity and a
+ * supplied identity without a trusted verifier both bind a least-privilege
+ * unverified principal. A verifier that rejects the principal fails closed.
  */
 
 import type { IdentityConfig, PolicyPreset, Principal } from './types.js';
@@ -14,7 +13,7 @@ export const PROCESS_LOCAL_PRINCIPAL: Principal = {
   id: 'local-runtime',
   kind: 'runtime',
   roles: [],
-  verified: true,
+  verified: false,
   verification: 'process-local',
 };
 
@@ -37,25 +36,29 @@ function principalLooksValid(principal: Principal): boolean {
   );
 }
 
+function leastPrivilege(principal: Principal, reason: string): IdentityResolution {
+  return {
+    ok: true,
+    principal: { ...principal, roles: [], verified: false },
+    reason,
+  };
+}
+
 /**
- * Resolve the caller identity. Fail closed when verification is required
- * and the principal is missing, malformed, unverified, or rejected.
+ * Resolve the caller identity. Unverified identity is least privilege,
+ * not a blanket deny of every call.
  */
 export function resolvePrincipal(
   identity: IdentityConfig | undefined,
   preset: PolicyPreset,
 ): IdentityResolution {
-  const requireVerified = identity?.requireVerified === true;
-
+  void preset;
   if (identity === undefined) {
-    if (requireVerified || preset === 'strict' || preset === 'protect') {
-      return {
-        ok: true,
-        principal: PROCESS_LOCAL_PRINCIPAL,
-        reason: 'No verified identity; least-privilege local runtime.',
-      };
-    }
-    return { ok: true, principal: PROCESS_LOCAL_PRINCIPAL };
+    return {
+      ok: true,
+      principal: PROCESS_LOCAL_PRINCIPAL,
+      reason: 'No verified identity; least-privilege local runtime.',
+    };
   }
 
   if (!principalLooksValid(identity.principal)) {
@@ -63,31 +66,6 @@ export function resolvePrincipal(
       ok: false,
       principal: PROCESS_LOCAL_PRINCIPAL,
       reason: 'Supplied identity is malformed.',
-    };
-  }
-
-  if (!identity.principal.verified) {
-    return {
-      ok: false,
-      principal: identity.principal,
-      reason: 'Supplied identity is not verified.',
-    };
-  }
-
-  if (identity.principal.verification === 'signed' && identity.verify === undefined) {
-    return {
-      ok: false,
-      principal: identity.principal,
-      reason: 'Signed identity requires a trusted verifier.',
-    };
-  }
-
-  if (preset === 'protect' && identity.verify === undefined) {
-    return {
-      ok: false,
-      principal: identity.principal,
-      reason:
-        'Protect mode requires a trusted identity verifier; a self-asserted verified flag is not enough.',
     };
   }
 
@@ -99,12 +77,15 @@ export function resolvePrincipal(
     };
   }
 
-  if (requireVerified && identity.principal.verification === 'process-local') {
-    return {
-      ok: false,
-      principal: identity.principal,
-      reason: 'Process-local identity is not accepted when verified identity is required.',
-    };
+  if (!identity.principal.verified || identity.verify === undefined) {
+    return leastPrivilege(identity.principal, 'Identity is unverified; least-privilege principal.');
+  }
+
+  if (identity.requireVerified === true && identity.principal.verification === 'process-local') {
+    return leastPrivilege(
+      identity.principal,
+      'Process-local identity is not accepted when verified identity is required.',
+    );
   }
 
   return { ok: true, principal: identity.principal };

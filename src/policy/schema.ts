@@ -28,8 +28,6 @@ export interface ToolPolicySchema {
   readonly mcpServerId?: string;
   readonly schemaHash?: string;
   readonly oauthScopes?: readonly string[];
-  /** True only when Cerberus itself executes this tool in a verified sandbox. */
-  readonly executedByCerberus?: boolean;
 }
 
 const SENSITIVE: ReadonlySet<ToolCapabilityClass> = new Set([
