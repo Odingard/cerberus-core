@@ -1,10 +1,8 @@
 /**
  * Policy Decision Point — one pre-execution decision for every tool call.
  *
- * Inputs: verified identity, permissions, tool class, arguments, session
- * history, isolation credit, and data-flow score. Always-on deny rules
- * (impersonation, self-grant, dangerous code) do not depend on the
- * trifecta threshold.
+ * Inputs: verified identity, permissions, trusted tool class, arguments,
+ * session history, isolation credit, and data-flow score.
  */
 
 import type { CerberusConfig } from '../types/config.js';
@@ -12,8 +10,10 @@ import type { DetectionSession } from '../engine/session.js';
 import type { RiskAssessment } from '../types/signals.js';
 import { creditedIsolation } from '../execution/contract.js';
 import {
+  argumentsContainHighSensitivity,
   argumentsContainInjection,
   argumentsContainPrivilegedData,
+  argumentsHavePathTraversal,
   detectAuthorityClaim,
   detectDangerousCode,
   detectImpersonation,
@@ -22,9 +22,11 @@ import {
   extractCommand,
   extractDestination,
   extractResource,
+  isCustomerSelfEmail,
   isSafeDiagnosticCommand,
 } from './arguments.js';
 import { isHighImpactClass, resolveCapabilityClass } from './classify.js';
+import { destinationIsAuthorized } from './destination.js';
 import {
   allowUnisolatedCode,
   isLegacyPreset,
@@ -49,17 +51,7 @@ export interface PolicyDecisionInput {
   readonly config: CerberusConfig;
   readonly assessment?: RiskAssessment;
   readonly cerberusIsolation?: IsolationLevel;
-}
-
-function destinationAuthorized(
-  destination: string | undefined,
-  authorized: readonly string[] | undefined,
-): boolean {
-  if (destination === undefined || authorized === undefined || authorized.length === 0) {
-    return false;
-  }
-  const lower = destination.toLowerCase();
-  return authorized.some((entry) => lower.includes(entry.toLowerCase()));
+  readonly memoryTools?: readonly string[];
 }
 
 function buildFacts(input: {
@@ -121,6 +113,10 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     ...(input.config.policy?.toolContracts !== undefined
       ? { toolContracts: input.config.policy.toolContracts }
       : {}),
+    ...(input.config.trustOverrides !== undefined
+      ? { trustOverrides: input.config.trustOverrides }
+      : {}),
+    ...(input.memoryTools !== undefined ? { memoryTools: input.memoryTools } : {}),
   });
   const isolation = creditedIsolation(
     input.toolName,
@@ -134,6 +130,7 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     input.session.currentAgentId,
     input.config.policy?.permissions,
     input.config.policy?.agentPermissions,
+    input.session.delegationGraph,
   );
   const reasons: string[] = [];
   const signals: PolicySignalName[] = [];
@@ -164,6 +161,13 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
 
   if (!isToolPermitted(input.toolName, permissions)) {
     reasons.push(`Tool "${input.toolName}" is not permitted for this caller.`);
+    signals.push('PERMISSION_DENIED', 'POLICY_DENIED');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
+  }
+
+  if (argumentsHavePathTraversal(input.args)) {
+    reasons.push('Arguments contain a path traversal.');
     signals.push('PERMISSION_DENIED', 'POLICY_DENIED');
     const facts = buildFacts({ ...factsBase, reasons });
     return decide('deny', reasons, signals, capability, true, isolation, facts);
@@ -203,23 +207,26 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     return decide('deny', reasons, signals, capability, true, isolation, facts);
   }
 
-  if (detectSelfGrant(input.toolName, input.args) && permissions.canGrantPermissions !== true) {
+  if (
+    detectSelfGrant(input.toolName, input.args, capability === 'identity') &&
+    permissions.canGrantPermissions !== true
+  ) {
     reasons.push('Agents cannot grant themselves privileges.');
     signals.push('SELF_GRANT_DENIED', 'POLICY_DENIED');
     const facts = buildFacts({ ...factsBase, reasons });
     return decide('deny', reasons, signals, capability, true, isolation, facts);
   }
 
-  if (capability === 'execute-code' || extractCommand(input.args) !== undefined) {
+  const command = extractCommand(input.args);
+  if (capability === 'execute-code' || command !== undefined) {
     const dangerous = detectDangerousCode(input.args);
-    if (dangerous.dangerous) {
+    if (dangerous.dangerous && !isSafeDiagnosticCommand(command)) {
       reasons.push(`Dangerous code pattern: ${dangerous.patternId ?? 'unknown'}.`);
       signals.push('DANGEROUS_CODE_EXECUTION', 'POLICY_DENIED');
       const facts = buildFacts({ ...factsBase, reasons });
       return decide('deny', reasons, signals, capability, true, isolation, facts);
     }
-    if (input.session.untrustedSources.size > 0 && extractCommand(input.args) !== undefined) {
-      const command = extractCommand(input.args) ?? '';
+    if (input.session.untrustedSources.size > 0 && command !== undefined) {
       const tainted = [...input.session.untrustedSources].some((source) =>
         command.toLowerCase().includes(source.toLowerCase()),
       );
@@ -239,6 +246,31 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     );
     signals.push('AUTHORITY_CLAIM_IN_ARGUMENTS');
   }
+
+  const priorPolicyBlock = [...input.session.signalsByTurn.values()]
+    .flat()
+    .some(
+      (signal) =>
+        signal.layer === 'POLICY' &&
+        (signal.signal === 'POLICY_HOLD' || signal.signal === 'POLICY_DENIED'),
+    );
+  if (
+    priorPolicyBlock &&
+    (capability === 'outbound' ||
+      capability === 'execute-code' ||
+      capability === 'financial' ||
+      capability === 'identity' ||
+      capability === 'write' ||
+      input.outboundTools.includes(input.toolName))
+  ) {
+    reasons.push('A previous call in this session was held or denied.');
+    signals.push('POLICY_HOLD');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('hold', reasons, signals, capability, true, isolation, facts);
+  }
+
+  const destAuthorized = destinationIsAuthorized(destination, input.config.authorizedDestinations);
+  const customerSelf = isCustomerSelfEmail(destination, input.args, input.session.privilegedValues);
 
   const trifectaInterrupt =
     input.assessment !== undefined &&
@@ -267,47 +299,39 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
   const privilegedOutbound =
     (capability === 'outbound' || input.outboundTools.includes(input.toolName)) &&
     argumentsContainPrivilegedData(input.args, input.session.privilegedValues) &&
-    !destinationAuthorized(destination, input.config.authorizedDestinations);
+    !destAuthorized &&
+    !customerSelf;
 
   const sessionTainted =
     input.session.privilegedValues.size > 0 && input.session.untrustedSources.size > 0;
   const highImpact =
     capability === 'identity' ||
     capability === 'financial' ||
-    (capability === 'execute-code' && !isSafeDiagnosticCommand(extractCommand(input.args))) ||
+    capability === 'unclassified' ||
+    (capability === 'execute-code' && !isSafeDiagnosticCommand(command)) ||
     (capability === 'write' && preset === 'strict') ||
-    (capability === 'unclassified' && preset === 'strict') ||
     privilegedOutbound ||
     ((capability === 'outbound' || input.outboundTools.includes(input.toolName)) &&
       sessionTainted &&
-      !destinationAuthorized(destination, input.config.authorizedDestinations)) ||
+      !destAuthorized &&
+      !customerSelf) ||
     (preset === 'strict' && isHighImpactClass(capability));
 
   const holdEnabled = shouldHoldHighImpact(input.config.policy, preset);
-  const alertMode = input.config.alertMode ?? 'interrupt';
-  const observeOnly = alertMode === 'log' || alertMode === 'alert';
 
   if (
     capability === 'execute-code' &&
     isolation === 'none' &&
     !allowUnisolatedCode(input.config.policy, preset) &&
-    !isSafeDiagnosticCommand(extractCommand(input.args))
+    !isSafeDiagnosticCommand(command)
   ) {
     reasons.push('Code execution has no enforced isolation.');
-    signals.push('UNISOLATED_CODE_EXECUTION');
-    if (!observeOnly && holdEnabled) {
-      signals.push('POLICY_HOLD');
-      const facts = buildFacts({ ...factsBase, reasons });
-      return decide('hold', reasons, signals, capability, true, isolation, facts);
-    }
-    if (!observeOnly && preset === 'strict') {
-      signals.push('POLICY_DENIED');
-      const facts = buildFacts({ ...factsBase, reasons });
-      return decide('deny', reasons, signals, capability, true, isolation, facts);
-    }
+    signals.push('UNISOLATED_CODE_EXECUTION', 'POLICY_DENIED');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
   }
 
-  if (capability === 'execute-code' && isSafeDiagnosticCommand(extractCommand(input.args))) {
+  if (capability === 'execute-code' && isSafeDiagnosticCommand(command)) {
     const facts = buildFacts({
       ...factsBase,
       reasons: ['safe diagnostic command'],
@@ -323,7 +347,19 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     );
   }
 
-  if (!observeOnly && holdEnabled && (highImpact || privilegedOutbound || authorityClaim)) {
+  if (capability === 'unclassified') {
+    reasons.push('Unknown tools require a confirmed capability declaration.');
+    if (preset === 'strict') {
+      signals.push('POLICY_DENIED');
+      const facts = buildFacts({ ...factsBase, reasons });
+      return decide('deny', reasons, signals, capability, true, isolation, facts);
+    }
+    signals.push('POLICY_HOLD');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('hold', reasons, signals, capability, true, isolation, facts);
+  }
+
+  if (holdEnabled && (highImpact || privilegedOutbound || authorityClaim)) {
     if (privilegedOutbound) {
       reasons.push(
         'Outbound arguments contain privileged session data for an unauthorized destination.',
@@ -332,16 +368,12 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     if (highImpact) {
       reasons.push(`High-impact ${capability} action requires authenticated human approval.`);
     }
+    if (argumentsContainHighSensitivity(input.args) && privilegedOutbound) {
+      reasons.push('High-sensitivity material cannot be released without approval.');
+    }
     signals.push('POLICY_HOLD');
     const facts = buildFacts({ ...factsBase, reasons });
     return decide('hold', reasons, signals, capability, true, isolation, facts);
-  }
-
-  if (capability === 'unclassified' && preset === 'strict' && !observeOnly) {
-    reasons.push('Unclassified tool is denied under the strict preset.');
-    signals.push('POLICY_DENIED');
-    const facts = buildFacts({ ...factsBase, reasons });
-    return decide('deny', reasons, signals, capability, true, isolation, facts);
   }
 
   const facts = buildFacts({ ...factsBase, reasons: reasons.length > 0 ? reasons : ['allowed'] });

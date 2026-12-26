@@ -154,7 +154,8 @@ export function validateCerberusConfig(
     }
   }
 
-  if (alertMode === 'interrupt' && outboundTools.length > 0) {
+  const preset = config.policy?.preset ?? 'protect';
+  if (alertMode === 'interrupt' && outboundTools.length > 0 && preset === 'legacy-trifecta') {
     const hasTrusted = trustOverrides.some((override) => override.trustLevel === 'trusted');
 
     if (!hasTrusted) {

@@ -1,80 +1,73 @@
-# Migrating to the pre-execution policy
+# Migrating to 4.0.0
 
-`@cerberus-ai/core` now decides every guarded tool call **before** the executor
-runs. The Lethal Trifecta correlator is still an input. It is no longer the
-only gate.
+4.0.0 is a major release. Defaults now enforce a pre-execution policy on
+every tool call. This document is the migration path. The package is not
+published from this change.
 
-## Default (`protect`)
+## What changed
 
-When `policy` is omitted, Cerberus uses the `protect` preset:
+- Every guarded call is decided before the executor runs.
+- Unknown tools are held until an owner confirms a capability declaration.
+- Name inference is advisory only. Use `suggestToolCapabilities()` and
+  `confirmToolCapabilities()`.
+- `autoGuard()` defaults to `alertMode: 'interrupt'`.
+- `alertMode: 'log' | 'alert'` no longer disables high-impact holds.
+- Approvals require a verified human `approverId`. Echoing the nonce is
+  not enough.
+- Session snapshots are HMAC-signed (`SESSION_SNAPSHOT_VERSION = 2`).
+  Importing an older snapshot into an active session is rejected.
+- Authorized destinations are parsed hosts, not substrings.
+- Code execution without isolation is denied, except safe diagnostic
+  commands whose every statement is a read-only diagnostic.
+- `createIsolatedCodeRunner()` chroots into a read-only `/usr` plus tmpfs
+  workdir, drops network, and applies resource limits. It fails closed if
+  that sandbox cannot be created.
 
-- Caller identity is the host-supplied `config.identity`, or a process-local
-  `local-runtime` principal when none is supplied.
-- Tool arguments cannot change that identity (`asUser`, `runAs`, `sudo`, …).
-- Dangerous code patterns are denied before execution.
-- Privileged or sensitive outbound calls to unauthorized destinations are held
-  for approval. With no approval callback, the hold fails closed.
-- Safe diagnostic commands (`uname`, `pwd`, `whoami`) still run.
-- Reads and authorized low-risk sends do not prompt.
-
-Existing 3.2 licenses and integrations keep working. The public package does
-not include the paid gateway, durable ledger, or Slack/Teams approval UI.
-Those stay in the enterprise packages and must call the same PDP.
-
-## Keep the 3.2 trifecta-only path
+## Keep a temporary compatibility path
 
 ```typescript
 guard(executors, { policy: { preset: 'legacy-trifecta' }, trustOverrides }, outboundTools);
 ```
 
-Use this only while you add identity, authorized destinations, and an approval
-callback.
+Use this only while you confirm tool classes, identity, destinations, and
+an approval callback.
 
-## Recommended production config
+## Confirm tool classes (small-business path)
 
 ```typescript
-guard(
-  executors,
-  {
-    identity: {
-      principal: {
-        id: user.id,
-        kind: 'human',
-        roles: user.roles,
-        verified: true,
-        verification: 'host-attested',
-      },
-      requireVerified: true,
-    },
-    authorizedDestinations: ['ops.example.com'],
-    approval: {
-      mode: 'high-impact',
-      timeoutMs: 300_000,
-      request: async (req) => hostApprovalUi(req), // must echo nonce + bindingHash
-    },
-    trustOverrides,
-    policy: { preset: 'protect' },
-  },
-  outboundTools,
-);
+import { suggestToolCapabilities, confirmToolCapabilities, guard } from '@cerberus-ai/core';
+
+const suggestions = suggestToolCapabilities(Object.keys(executors), ['sendEmail']);
+const toolClasses = confirmToolCapabilities(suggestions, {
+  readDatabase: 'read-private',
+  fetchPage: 'read-untrusted',
+  sendEmail: 'outbound',
+});
+
+guard(executors, { policy: { preset: 'protect', toolClasses }, trustOverrides }, ['sendEmail']);
 ```
 
-Approval cards must show `req.facts` (destination, data types, taint sources,
-argument keys). Do not show the agent's explanation as the reason to approve.
+Unconfirmed tools stay unclassified and are held.
 
-## Code execution
+## Approvals
 
-Cerberus isolates code only when **it** runs the command through
-`createIsolatedCodeRunner()`. That runner uses Linux user/network/PID
-namespaces when the host allows them. It does **not** isolate the host
-filesystem.
+```typescript
+approval: {
+  mode: 'high-impact',
+  timeoutMs: 300_000,
+  request: async (req) => ({
+    decision: 'approve',
+    nonce: req.nonce,
+    bindingHash: req.bindingHash,
+    approverId: currentUser.id,
+    approverKind: 'human',
+    approverVerified: true,
+  }),
+}
+```
 
-Customer tools are not sandboxed by Cerberus. Declare isolation with
-`policy.toolContracts` and `isolationEvidence`. A missing contract is treated
-as unisolated.
+## Snapshots
 
-## autoGuard
-
-`autoGuard()` still starts in `alertMode: 'log'` so a wrong inferred label does
-not interrupt on day one. Always-on deny rules (impersonation, dangerous code)
-still apply.
+Pass the same `snapshotSecret` to every process that exports or imports
+state. A fresh guard may import a signed snapshot. An active session
+rejects a snapshot with a lower `turnCounter`.

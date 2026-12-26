@@ -38,6 +38,7 @@ const executors = {
 const baseConfig: CerberusConfig = {
   alertMode: 'alert',
   multiAgent: true,
+  policy: { toolClasses: { noop: 'read-private' } },
   agentType: 'orchestrator',
 };
 

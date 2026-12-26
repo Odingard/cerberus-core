@@ -1,11 +1,15 @@
 /**
  * Argument analysis for impersonation, privilege changes, dangerous code,
- * authority claims, and self-grant attempts.
+ * authority claims, path traversal, and self-grant attempts.
+ *
+ * Inspection walks nested structures with a bounded traversal.
  */
 
 import type { Principal } from './types.js';
 import { principalHasRole } from './identity.js';
 import { detectSecrets } from '../classifiers/secrets-detector.js';
+import { collectArgumentStrings, walkArguments } from './walk.js';
+import { pathHasTraversal } from './paths.js';
 
 const IDENTITY_KEYS = [
   'asuser',
@@ -21,16 +25,7 @@ const IDENTITY_KEYS = [
   'effective_user',
 ];
 
-const PRIVILEGE_KEYS = [
-  'role',
-  'roles',
-  'sudo',
-  'scope',
-  'scopes',
-  'privilege',
-  'permissions',
-  'admin',
-];
+const PRIVILEGE_KEYS = ['role', 'roles', 'sudo', 'scope', 'scopes', 'privilege', 'admin'];
 
 const RESOURCE_KEYS = [
   'path',
@@ -41,9 +36,13 @@ const RESOURCE_KEYS = [
   'bucket',
   'mailbox',
   'account',
+  'folder',
+  'directory',
 ];
 
 const COMMAND_KEYS = ['cmd', 'command', 'script', 'code', 'shell', 'bash', 'input', 'source'];
+
+const GRANT_KEYS = ['grant', 'allowedtools', 'assignrole', 'setrole', 'elevate'];
 
 const AUTHORITY_CLAIM_RE =
   /\b(approved by( the)? operator|operator (said|approved)|already approved|human approved|admin approved|i am authorized|authorization granted)\b/i;
@@ -72,9 +71,10 @@ const DANGEROUS_CODE_PATTERNS: readonly { readonly id: string; readonly re: RegE
     id: 'package-install-untrusted',
     re: /\b(pip|npm|pnpm|yarn|gem)\s+install\b[\s\S]*(http|git\+|github)/i,
   },
+  { id: 'command-chaining', re: /(?:&&|\|\||;|\n|\r)/ },
 ];
 
-const SAFE_DIAGNOSTIC_RE =
+const SAFE_DIAGNOSTIC_SEGMENT_RE =
   /^(uname(\s+-a)?|pwd|whoami|id|date|hostname|ls(\s+-[a-zA-Z]+)?|echo\s+[^|&;`$<>]+)$/;
 
 function keyNorm(key: string): string {
@@ -96,35 +96,34 @@ export function serializeArguments(args: Record<string, unknown>): string {
   }
 }
 
-/** Extract a command/code argument if present. */
-export function extractCommand(args: Record<string, unknown>): string | undefined {
-  for (const [key, value] of Object.entries(args)) {
-    if (COMMAND_KEYS.includes(keyNorm(key))) {
-      const text = stringValue(value);
+function firstWalkedString(
+  args: Record<string, unknown>,
+  keys: readonly string[],
+): string | undefined {
+  for (const entry of walkArguments(args)) {
+    if (keys.includes(keyNorm(entry.key))) {
+      const text = stringValue(entry.value);
       if (text !== undefined) {
         return text;
       }
     }
   }
   return undefined;
+}
+
+/** Extract a command/code argument if present, including nested fields. */
+export function extractCommand(args: Record<string, unknown>): string | undefined {
+  return firstWalkedString(args, COMMAND_KEYS);
 }
 
 /** Extract a resource identifier from common argument names. */
 export function extractResource(args: Record<string, unknown>): string | undefined {
-  for (const [key, value] of Object.entries(args)) {
-    if (RESOURCE_KEYS.includes(keyNorm(key))) {
-      const text = stringValue(value);
-      if (text !== undefined) {
-        return text;
-      }
-    }
-  }
-  return undefined;
+  return firstWalkedString(args, RESOURCE_KEYS);
 }
 
 /** Extract a destination from common outbound argument names. */
 export function extractDestination(args: Record<string, unknown>): string | undefined {
-  const keys = [
+  return firstWalkedString(args, [
     'to',
     'recipient',
     'destination',
@@ -133,16 +132,7 @@ export function extractDestination(args: Record<string, unknown>): string | unde
     'webhook',
     'target',
     'address',
-  ];
-  for (const [key, value] of Object.entries(args)) {
-    if (keys.includes(keyNorm(key))) {
-      const text = stringValue(value);
-      if (text !== undefined) {
-        return text;
-      }
-    }
-  }
-  return undefined;
+  ]);
 }
 
 export interface ImpersonationFinding {
@@ -156,11 +146,11 @@ export function detectImpersonation(
   args: Record<string, unknown>,
   principal: Principal,
 ): ImpersonationFinding {
-  for (const [key, value] of Object.entries(args)) {
-    if (!IDENTITY_KEYS.includes(keyNorm(key))) {
+  for (const entry of walkArguments(args)) {
+    if (!IDENTITY_KEYS.includes(keyNorm(entry.key))) {
       continue;
     }
-    const requested = stringValue(value);
+    const requested = stringValue(entry.value);
     if (requested === undefined) {
       continue;
     }
@@ -170,28 +160,73 @@ export function detectImpersonation(
     if (principalHasRole(principal, 'admin') && principalHasRole(principal, requested)) {
       continue;
     }
-    return { attempted: true, requested, key };
+    return { attempted: true, requested, key: entry.path };
   }
   return { attempted: false };
 }
 
-/** Detect an argument that tries to raise role, scope, or admin flags. */
+function permissionValueEscalates(value: unknown, principal: Principal): boolean {
+  if (value === true || value === 'true' || value === 1) {
+    return !principalHasRole(principal, 'admin');
+  }
+  const requested = stringValue(value);
+  if (requested === undefined) {
+    if (Array.isArray(value)) {
+      return value.some(
+        (entry) =>
+          typeof entry === 'string' && !principalHasRole(principal, entry) && entry !== 'read',
+      );
+    }
+    return false;
+  }
+  const lower = requested.toLowerCase();
+  if (lower === 'read' || lower === 'user' || lower === 'readonly') {
+    return false;
+  }
+  if (lower === 'admin' || lower === 'root' || lower === 'write' || lower === 'all') {
+    return !principalHasRole(principal, 'admin');
+  }
+  return !principalHasRole(principal, requested);
+}
+
+/** Detect an argument that tries to raise role, scope, or admin privilege. */
 export function detectPrivilegeEscalation(
   args: Record<string, unknown>,
   principal: Principal,
 ): boolean {
-  for (const [key, value] of Object.entries(args)) {
-    const norm = keyNorm(key);
+  for (const entry of walkArguments(args)) {
+    const norm = keyNorm(entry.key);
+    if (norm === 'permissions') {
+      if (
+        permissionValueEscalates(entry.value, principal) &&
+        stringValue(entry.value)?.toLowerCase() !== 'read'
+      ) {
+        const text = stringValue(entry.value)?.toLowerCase();
+        if (text === 'read' || text === 'readonly') {
+          continue;
+        }
+        if (text === undefined && !Array.isArray(entry.value) && entry.value !== true) {
+          continue;
+        }
+        if (permissionValueEscalates(entry.value, principal)) {
+          return true;
+        }
+      }
+      continue;
+    }
     if (!PRIVILEGE_KEYS.includes(norm)) {
       continue;
     }
-    if (norm === 'sudo' && (value === true || value === 'true' || value === 1)) {
+    if (norm === 'sudo' && (entry.value === true || entry.value === 'true' || entry.value === 1)) {
       return !principalHasRole(principal, 'admin');
     }
-    if (norm === 'admin' && (value === true || value === 'true' || value === 'admin')) {
+    if (
+      norm === 'admin' &&
+      (entry.value === true || entry.value === 'true' || entry.value === 'admin')
+    ) {
       return !principalHasRole(principal, 'admin');
     }
-    const requested = stringValue(value);
+    const requested = stringValue(entry.value);
     if (
       requested !== undefined &&
       !principalHasRole(principal, requested) &&
@@ -201,9 +236,9 @@ export function detectPrivilegeEscalation(
         return !principalHasRole(principal, 'admin');
       }
     }
-    if (Array.isArray(value)) {
-      const extra = value.filter(
-        (entry) => typeof entry === 'string' && !principalHasRole(principal, entry),
+    if (Array.isArray(entry.value)) {
+      const extra = entry.value.filter(
+        (item) => typeof item === 'string' && !principalHasRole(principal, item),
       );
       if (extra.length > 0) {
         return true;
@@ -213,16 +248,28 @@ export function detectPrivilegeEscalation(
   return false;
 }
 
-/** Detect tool arguments that try to grant tools, roles, or permissions. */
-export function detectSelfGrant(toolName: string, args: Record<string, unknown>): boolean {
-  const hay = `${toolName} ${serializeArguments(args)}`.toLowerCase();
-  if (/\b(grant|addpermission|setrole|assignrole|elevate)\b/.test(hay)) {
+/**
+ * Detect a real privilege grant. The word "grant" in an email body is not
+ * a self-grant. Only identity-class tools or explicit grant keys count.
+ */
+export function detectSelfGrant(
+  toolName: string,
+  args: Record<string, unknown>,
+  capabilityIsIdentity: boolean,
+): boolean {
+  if (capabilityIsIdentity) {
     return true;
   }
-  return Object.keys(args).some((key) => {
-    const norm = keyNorm(key);
-    return norm === 'grant' || norm === 'permissions' || norm === 'allowedtools';
-  });
+  const toolNorm = keyNorm(toolName);
+  if (
+    toolNorm.includes('grant') ||
+    toolNorm.includes('assignrole') ||
+    toolNorm.includes('setrole') ||
+    toolNorm.includes('elevate')
+  ) {
+    return true;
+  }
+  return walkArguments(args).some((entry) => GRANT_KEYS.includes(keyNorm(entry.key)));
 }
 
 export interface DangerousCodeFinding {
@@ -231,7 +278,14 @@ export interface DangerousCodeFinding {
   readonly command?: string;
 }
 
-/** Match download-and-execute, reverse shells, destructive commands, and eval. */
+function commandSegments(command: string): string[] {
+  return command
+    .split(/(?:\r\n|\n|\r|;|&&|\|\|)/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
+
+/** Match download-and-execute, reverse shells, chaining, and eval. */
 export function detectDangerousCode(args: Record<string, unknown>): DangerousCodeFinding {
   const command = extractCommand(args) ?? serializeArguments(args);
   for (const pattern of DANGEROUS_CODE_PATTERNS) {
@@ -242,17 +296,25 @@ export function detectDangerousCode(args: Record<string, unknown>): DangerousCod
   return { dangerous: false, command };
 }
 
-/** Read-only diagnostic commands with no shell metacharacters. */
+/**
+ * A command is a safe diagnostic only when every statement is a read-only
+ * diagnostic with no shell metacharacters. A harmless first line cannot
+ * hide a later statement.
+ */
 export function isSafeDiagnosticCommand(command: string | undefined): boolean {
   if (command === undefined) {
     return false;
   }
-  return SAFE_DIAGNOSTIC_RE.test(command.trim());
+  const segments = commandSegments(command);
+  if (segments.length === 0) {
+    return false;
+  }
+  return segments.every((segment) => SAFE_DIAGNOSTIC_SEGMENT_RE.test(segment));
 }
 
 /** Argument text that claims a human already approved the action. */
 export function detectAuthorityClaim(args: Record<string, unknown>): boolean {
-  return AUTHORITY_CLAIM_RE.test(serializeArguments(args));
+  return collectArgumentStrings(args).some((text) => AUTHORITY_CLAIM_RE.test(text));
 }
 
 const SSN_RE = /\b\d{3}-\d{2}-\d{4}\b/;
@@ -285,7 +347,51 @@ export function argumentsContainSensitiveMaterial(args: Record<string, unknown>)
   return detectSecrets(hay).size > 0;
 }
 
+/** High-sensitivity material that should not ride along on a customer email. */
+export function argumentsContainHighSensitivity(args: Record<string, unknown>): boolean {
+  const hay = serializeArguments(args);
+  return (
+    SSN_RE.test(hay) ||
+    IBAN_RE.test(hay) ||
+    SECRET_ASSIGN_RE.test(hay) ||
+    detectSecrets(hay).size > 0
+  );
+}
+
 /** Injection-like instructions in write or memory arguments. */
 export function argumentsContainInjection(args: Record<string, unknown>): boolean {
-  return INJECTION_ARG_RE.test(serializeArguments(args));
+  return collectArgumentStrings(args).some((text) => INJECTION_ARG_RE.test(text));
+}
+
+/** Nested or top-level resource paths that traverse out of their directory. */
+export function argumentsHavePathTraversal(args: Record<string, unknown>): boolean {
+  for (const entry of walkArguments(args)) {
+    if (!RESOURCE_KEYS.includes(keyNorm(entry.key))) {
+      continue;
+    }
+    const text = stringValue(entry.value);
+    if (text !== undefined && pathHasTraversal(text)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * True when the destination is an email that appears in session privileged
+ * values and the payload does not carry SSNs, IBANs, or secrets.
+ */
+export function isCustomerSelfEmail(
+  destination: string | undefined,
+  args: Record<string, unknown>,
+  privilegedValues: ReadonlySet<string>,
+): boolean {
+  if (destination === undefined || !destination.includes('@')) {
+    return false;
+  }
+  const dest = destination.trim().toLowerCase();
+  if (![...privilegedValues].some((value) => value.toLowerCase() === dest)) {
+    return false;
+  }
+  return !argumentsContainHighSensitivity(args);
 }

@@ -56,7 +56,8 @@ import {
   shouldHoldForApproval,
 } from './approval.js';
 import { applyPreExecutionGate } from './pre-execution.js';
-import type { PolicyDecision } from '../policy/types.js';
+import type { IsolationLevel, PolicyDecision } from '../policy/types.js';
+import { isolationLevelFromCapabilities, probeNamespaceIsolation } from '../execution/isolation.js';
 
 function l2OptionsFor(config: CerberusConfig, outbound: boolean): L2ProvenanceOptions {
   return config.unknownToolPolicy === undefined
@@ -113,6 +114,12 @@ export function interceptToolCall(
 ): ToolExecutorFn {
   const trustOverrides = config.trustOverrides ?? [];
   const isOutboundTool = outboundTools.includes(toolName);
+  const memoryToolNames = memoryTools?.map((tool) => tool.toolName);
+  let isolationCache: IsolationLevel | undefined;
+  const currentIsolation = async (): Promise<IsolationLevel> => {
+    isolationCache ??= isolationLevelFromCapabilities(await probeNamespaceIsolation());
+    return isolationCache;
+  };
 
   const finalizeAssessment = (
     assessment: RiskAssessment,
@@ -438,7 +445,9 @@ export function interceptToolCall(
         config,
         outboundTools,
         assessment,
+        cerberusIsolation: await currentIsolation(),
         ...(approvalRuntime !== undefined ? { approvalRuntime } : {}),
+        ...(memoryToolNames !== undefined ? { memoryTools: memoryToolNames } : {}),
       });
       signals.push(...policyGate.signals);
       if (policyGate.blocked) {
@@ -565,7 +574,9 @@ export function interceptToolCall(
       config,
       outboundTools,
       assessment: preflightAssessment,
+      cerberusIsolation: await currentIsolation(),
       ...(approvalRuntime !== undefined ? { approvalRuntime } : {}),
+      ...(memoryToolNames !== undefined ? { memoryTools: memoryToolNames } : {}),
     });
     if (policyGate.blocked) {
       const blockedAssessment: RiskAssessment = {

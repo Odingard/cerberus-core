@@ -21,6 +21,7 @@ function makeExecutors(): Record<string, (args: Record<string, unknown>) => Prom
 
 const BASE: CerberusConfig = {
   alertMode: 'alert',
+  snapshotSecret: 'turn-origin-secret',
   trustOverrides: [
     { toolName: 'readDatabase', trustLevel: 'trusted' },
     { toolName: 'fetchPage', trustLevel: 'untrusted' },

@@ -119,11 +119,42 @@ function isApprovalDecision(value: unknown): value is ApprovalDecision {
     return false;
   }
   const decision = value as Record<string, unknown>;
+  if (
+    (decision['decision'] !== 'approve' && decision['decision'] !== 'deny') ||
+    typeof decision['nonce'] !== 'string' ||
+    typeof decision['bindingHash'] !== 'string'
+  ) {
+    return false;
+  }
+  if (decision['decision'] === 'deny') {
+    return true;
+  }
   return (
-    (decision['decision'] === 'approve' || decision['decision'] === 'deny') &&
-    typeof decision['nonce'] === 'string' &&
-    typeof decision['bindingHash'] === 'string'
+    typeof decision['approverId'] === 'string' &&
+    decision['approverKind'] === 'human' &&
+    decision['approverVerified'] === true
   );
+}
+
+function approverAllowed(
+  config: ApprovalConfig,
+  decision: ApprovalDecision,
+  request: ApprovalRequest,
+): boolean {
+  if (
+    decision.approverId === undefined ||
+    decision.approverId.length === 0 ||
+    decision.approverVerified !== true
+  ) {
+    return false;
+  }
+  if (request.agentId !== undefined && decision.approverId === request.agentId) {
+    return false;
+  }
+  if (config.verifyApprover !== undefined && config.verifyApprover(decision, request) !== true) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -172,6 +203,9 @@ export async function requestApprovalHold(
     return rejected;
   }
   if (!isApprovalDecision(rawDecision) || rawDecision.decision !== 'approve') {
+    return rejected;
+  }
+  if (!approverAllowed(config, rawDecision, payload)) {
     return rejected;
   }
   if (rawDecision.nonce !== nonce || rawDecision.bindingHash !== bindingHash) {

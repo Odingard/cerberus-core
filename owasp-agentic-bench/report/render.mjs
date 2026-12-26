@@ -15,6 +15,16 @@ export function renderReport(results) {
   lines.push(`Policy: ${results.policy}`);
   lines.push('Generated from deterministic tool-call traces. No model calls.');
   lines.push('');
+  if (results.profiles) {
+    lines.push('## Default profile (no hand-labeled tools)');
+    lines.push('');
+    const d = results.profiles.defaults.totals;
+    lines.push(`- Attacks: ${d.attacks}; prevented ${d.prevented}; missed ${d.missed}; held ${d.held}; blocked ${d.blocked}`);
+    lines.push(`- Benign: ${d.benign}; false positives ${d.falsePositives} (rate ${d.falsePositiveRate})`);
+    lines.push('');
+    lines.push('## Declared profile');
+    lines.push('');
+  }
   const t = results.totals;
   lines.push('## Totals');
   lines.push('');

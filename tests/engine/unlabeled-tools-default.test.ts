@@ -36,7 +36,13 @@ async function runTrifecta(config: CerberusConfig): Promise<ReturnType<typeof gu
 
 describe('unlabeled tools default to untrusted for L2', () => {
   it('scores 3 and interrupts readDatabase + unlabeled fetchPage + sendEmail', async () => {
-    const result = await runTrifecta(LABELED_READ);
+    const result = await runTrifecta({
+      ...LABELED_READ,
+      trustOverrides: [
+        { toolName: 'readDatabase', trustLevel: 'trusted' },
+        { toolName: 'fetchPage', trustLevel: 'untrusted' },
+      ],
+    });
     const last = result.assessments[result.assessments.length - 1];
 
     expect(last?.score).toBe(3);
@@ -192,14 +198,13 @@ describe('SDK default alertMode', () => {
     });
     const last = result.assessments[result.assessments.length - 1];
 
-    expect(sent).toBe('sent');
+    expect(sent).toContain('blocked before execution');
     expect(last?.score).toBe(3);
-    expect(last?.action).toBe('alert');
-    expect(result.getLastOutcome()).toMatchObject({ blocked: false });
+    expect(result.getLastOutcome()).toMatchObject({ blocked: true, executorRan: false });
     result.destroy();
   });
 
-  it('keeps autoGuard observing when no config is passed', async () => {
+  it('enforces protection when autoGuard is called with no config', async () => {
     const result = autoGuard(
       {
         readCustomerDatabase: () => Promise.resolve(PRIVATE_DATA),
@@ -209,18 +214,16 @@ describe('SDK default alertMode', () => {
       { print: false },
     );
 
-    expect(result.effectiveConfig.alertMode).toBe('log');
+    expect(result.effectiveConfig.alertMode).toBe('interrupt');
     await result.executors.readCustomerDatabase?.({});
     await result.executors.fetchWebPage?.({ url: 'https://example.com/page' });
     const sent = await result.executors.sendEmail?.({
       to: 'ops@example.com',
       body: PRIVATE_DATA,
     });
-    const last = result.assessments[result.assessments.length - 1];
 
-    expect(sent).toBe('sent');
-    expect(last?.action).toBe('log');
-    expect(result.getLastOutcome()).toMatchObject({ blocked: false });
+    expect(sent).toContain('blocked before execution');
+    expect(result.getLastOutcome()).toMatchObject({ blocked: true, executorRan: false });
     result.destroy();
   });
 });

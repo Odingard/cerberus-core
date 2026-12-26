@@ -2,10 +2,13 @@
  * Per-agent permissions and reducing-only delegation.
  *
  * A child agent's tools, resources, and actions must be a subset of the
- * parent. Agents cannot grant themselves privileges.
+ * parent. Call-time checks use the active agent's declared tools, including
+ * nested delegation.
  */
 
+import type { DelegationGraph } from '../graph/delegation.js';
 import type { AgentPermissions } from './types.js';
+import { pathIsInsideAllowlist } from './paths.js';
 
 /** Default root permissions: every wrapped tool, no self-grant. */
 export const DEFAULT_ROOT_PERMISSIONS: AgentPermissions = {
@@ -94,22 +97,33 @@ export function isResourcePermitted(
   if (resource === undefined || permissions.resources === undefined) {
     return true;
   }
-  return permissions.resources.some(
-    (allowed) =>
-      resource === allowed ||
-      resource.startsWith(`${allowed}/`) ||
-      resource.startsWith(`${allowed}.`),
-  );
+  return pathIsInsideAllowlist(resource, permissions.resources);
 }
 
-/** Resolve permissions for the current agent, falling back to the root set. */
+/**
+ * Resolve permissions for the current agent. Delegation-graph declared
+ * tools always apply at call time, including nested children.
+ */
 export function resolveAgentPermissions(
   agentId: string | undefined,
   root: AgentPermissions | undefined,
   byAgent: Readonly<Record<string, AgentPermissions>> | undefined,
+  graph?: DelegationGraph,
 ): AgentPermissions {
-  if (agentId !== undefined && byAgent?.[agentId] !== undefined) {
-    return byAgent[agentId];
+  const base =
+    agentId !== undefined && byAgent?.[agentId] !== undefined
+      ? byAgent[agentId]
+      : (root ?? DEFAULT_ROOT_PERMISSIONS);
+
+  if (agentId === undefined || graph === undefined) {
+    return base;
   }
-  return root ?? DEFAULT_ROOT_PERMISSIONS;
+  const node = graph.nodes.get(agentId);
+  if (node === undefined) {
+    return { ...base, tools: [] };
+  }
+  const declared = node.declaredTools;
+  const tools =
+    base.tools === undefined ? declared : declared.filter((tool) => base.tools?.includes(tool));
+  return { ...base, tools };
 }

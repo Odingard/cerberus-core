@@ -33,7 +33,14 @@ async function armTrifecta(result: ReturnType<typeof guard>): Promise<void> {
 }
 
 function approve(req: ApprovalRequest): ApprovalDecision {
-  return { decision: 'approve', nonce: req.nonce, bindingHash: req.bindingHash };
+  return {
+    decision: 'approve',
+    nonce: req.nonce,
+    bindingHash: req.bindingHash,
+    approverId: 'human-operator',
+    approverKind: 'human',
+    approverVerified: true,
+  };
 }
 
 describe('approval hold', () => {
@@ -111,6 +118,9 @@ describe('approval hold', () => {
               decision: 'approve',
               nonce: req.nonce,
               bindingHash: req.bindingHash.replace(/.$/, req.bindingHash.endsWith('0') ? '1' : '0'),
+              approverId: 'human-operator',
+              approverKind: 'human',
+              approverVerified: true,
             }),
         },
       },

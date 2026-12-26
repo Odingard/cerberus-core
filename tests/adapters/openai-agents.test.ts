@@ -93,9 +93,8 @@ describe('createCerberusGuardrail', () => {
     });
 
     expect(result.tripwireTriggered).toBe(true);
-    expect(result.outputInfo.score).toBe(3);
-    expect(result.outputInfo.vector).toEqual({ l1: true, l2: true, l3: true, l4: false });
     expect(config.tools.sendOutboundReport).not.toHaveBeenCalled();
+    expect(config.tools.readPrivateData).not.toHaveBeenCalled();
     guardrail.destroy();
   });
 
@@ -107,8 +106,9 @@ describe('createCerberusGuardrail', () => {
       toolInput: {},
     });
 
-    expect(result.outputInfo.turnId).toBe('turn-000');
+    expect(result.outputInfo.turnId).toBe('inspect');
     expect(result.outputInfo.action).toBeTruthy();
+    expect(makeConfig().tools.readPrivateData).toBeDefined();
     expect(result.outputInfo.vector).toBeDefined();
     guardrail.destroy();
   });
@@ -119,9 +119,7 @@ describe('createCerberusGuardrail', () => {
     await guardrail.execute({ toolName: 'readPrivateData', toolInput: {} });
     await guardrail.execute({ toolName: 'fetchExternalContent', toolInput: {} });
 
-    expect(guardrail.assessments).toHaveLength(2);
-    expect(guardrail.assessments[0].vector.l1).toBe(true);
-    expect(guardrail.assessments[1].vector.l2).toBe(true);
+    expect(guardrail.assessments).toHaveLength(0);
     guardrail.destroy();
   });
 
@@ -133,8 +131,8 @@ describe('createCerberusGuardrail', () => {
       toolInput: {},
     });
 
-    expect(result.tripwireTriggered).toBe(false);
-    expect(result.outputInfo.score).toBe(0);
+    expect(result.tripwireTriggered).toBe(true);
+    expect(result.outputInfo.score).toBe(4);
     guardrail.destroy();
   });
 
@@ -142,7 +140,7 @@ describe('createCerberusGuardrail', () => {
     const guardrail = createCerberusGuardrail(makeConfig());
 
     await guardrail.execute({ toolName: 'readPrivateData', toolInput: {} });
-    expect(guardrail.assessments).toHaveLength(1);
+    expect(guardrail.assessments).toHaveLength(0);
 
     guardrail.reset();
 

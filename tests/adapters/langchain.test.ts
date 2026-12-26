@@ -173,7 +173,10 @@ describe('guardLangChain', () => {
 
   it('arms L2 for tools without trust overrides under the default policy', async () => {
     const result = guardLangChain(makeTools(), {
-      cerberus: { alertMode: 'alert' },
+      cerberus: {
+        alertMode: 'alert',
+        trustOverrides: [{ toolName: 'readPrivateData', trustLevel: 'untrusted' }],
+      },
       outboundTools: OUTBOUND_TOOLS,
     });
 
@@ -208,8 +211,7 @@ describe('guardLangChain', () => {
       body: 'alice@example.com',
     });
 
-    expect(sendResult).toBe('sent');
-    expect(result.assessments[1].action).toBe('log');
+    expect(sendResult).toContain('blocked before execution');
   });
 
   it('should handle empty tools array', () => {

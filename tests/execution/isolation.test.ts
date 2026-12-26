@@ -41,7 +41,9 @@ describe('isolation contract', () => {
 describe('isolated code runner', () => {
   it('reports the isolation it can actually enforce', async () => {
     const probe = await probeNamespaceIsolation();
-    expect(probe.filesystemIsolated).toBe(false);
+    if (probe.level !== 'none') {
+      expect(probe.filesystemIsolated).toBe(true);
+    }
     if (process.platform === 'linux') {
       expect(probe.level === 'process-namespace' || probe.level === 'none').toBe(true);
     } else {
@@ -56,12 +58,14 @@ describe('isolated code runner', () => {
       await expect(runner.run(['uname', '-s'])).rejects.toThrow(/without isolation/);
       return;
     }
-    const result = await runner.run(['uname', '-s']);
+    const result = await runner.run(['/bin/uname', '-s']);
     expect(result.timedOut).toBe(false);
     expect(result.exitCode).toBe(0);
     expect(result.stdout.toLowerCase()).toContain('linux');
     expect(result.isolation.networkNamespace).toBe(true);
-    expect(result.isolation.filesystemIsolated).toBe(false);
+    expect(result.isolation.filesystemIsolated).toBe(true);
+    const hidden = await runner.run(['/bin/cat', '/etc/passwd']);
+    expect(hidden.exitCode).not.toBe(0);
   });
 
   it('cannot open a network connection when the network namespace is active', async () => {

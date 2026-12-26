@@ -100,9 +100,9 @@ describe('autoGuard', () => {
     );
   });
 
-  it('defaults to observe-only log mode', () => {
+  it('defaults to interrupt mode', () => {
     const result = autoGuard(executors, { print: false });
-    expect(result.effectiveConfig.alertMode).toBe('log');
+    expect(result.effectiveConfig.alertMode).toBe('interrupt');
   });
 
   it('infers outbound tools and trust overrides', () => {
@@ -118,7 +118,10 @@ describe('autoGuard', () => {
   it('lets user overrides win over inference', () => {
     const result = autoGuard(executors, {
       print: false,
-      overrides: [{ toolName: 'readDb', trustLevel: 'untrusted' }],
+      overrides: [
+        { toolName: 'readDb', trustLevel: 'untrusted' },
+        { toolName: 'fetchUrl', trustLevel: 'trusted' },
+      ],
     });
     const trust = Object.fromEntries(
       (result.effectiveConfig.trustOverrides ?? []).map((o) => [o.toolName, o.trustLevel]),

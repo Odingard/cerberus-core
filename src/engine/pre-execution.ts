@@ -24,6 +24,7 @@ export interface PreExecutionGateInput {
   readonly assessment?: RiskAssessment;
   readonly approvalRuntime?: ApprovalRuntime;
   readonly cerberusIsolation?: IsolationLevel;
+  readonly memoryTools?: readonly string[];
 }
 
 export interface PreExecutionGateResult {
@@ -67,6 +68,7 @@ export async function applyPreExecutionGate(
     ...(input.cerberusIsolation !== undefined
       ? { cerberusIsolation: input.cerberusIsolation }
       : {}),
+    ...(input.memoryTools !== undefined ? { memoryTools: input.memoryTools } : {}),
   });
   const signals = recordPolicySignals(input.session, input.turnId, input.toolName, decision);
 

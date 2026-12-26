@@ -5,7 +5,17 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.0.0]
+
 ### Changed
+
+- Major release. Default `guard()` and `autoGuard()` enforce the protect
+  preset before every tool call. Unknown tools are held until capability
+  declarations are confirmed. See `docs/MIGRATION-POLICY.md`.
+- Approvals require a verified human approver. Snapshots are signed and
+  cannot roll back an active session.
+- Isolated code execution uses a chroot sandbox with resource limits and
+  fails closed when isolation is unavailable.
 
 - Every guarded tool call is decided by a pre-execution Policy Decision Point.
   Decisions use caller identity, permissions, tool class, arguments, and

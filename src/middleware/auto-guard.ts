@@ -7,8 +7,8 @@
  *   1. COVERAGE is automatic — every executor you pass is wrapped.
  *   2. CLASSIFICATION is inferred — each tool is labeled data-source / external-
  *      content / outbound from its name (+ optional description).
- *   3. It defaults to observe-only `log` mode, so a wrong guess never blocks
- *      production before a human reviews the printed classification table.
+ *   3. It defaults to interrupt mode. Unknown tools are held until an owner
+ *      confirms capability declarations.
  *
  * You then review the table, correct any rows with `overrides` / `outboundTools`,
  * and flip `config.alertMode` to `'interrupt'` when you trust the classification.
@@ -32,7 +32,7 @@ import {
 export interface AutoGuardOptions {
   /**
    * Base Cerberus config, merged over the inferred defaults. `alertMode`
-   * defaults to `'log'` (observe-only) unless you override it here.
+   * defaults to `'interrupt'` unless you override it here.
    */
   readonly config?: CerberusConfig;
   /**
@@ -85,8 +85,8 @@ function mergeOverrides(
  *   fetchWebPage:   async (a) => http.get(a.url),
  *   sendEmail:      async (a) => smtp.send(a),
  * });
- * // Prints an inferred table; runs in 'log' mode. Review, then:
- * //   autoGuard(executors, { config: { alertMode: 'interrupt' } })
+ * // Prints an inferred table and enforces the protect preset. Confirm
+ * // capability declarations with confirmToolCapabilities() before production.
  * ```
  */
 export function autoGuard(
@@ -97,10 +97,7 @@ export function autoGuard(
   const classifications = classifyTools(toolNames, options.descriptions);
 
   const inferredOverrides = toTrustOverrides(classifications);
-  const userOverrides = [
-    ...(options.config?.trustOverrides ?? []),
-    ...(options.overrides ?? []),
-  ];
+  const userOverrides = [...(options.config?.trustOverrides ?? []), ...(options.overrides ?? [])];
   const trustOverrides = mergeOverrides(inferredOverrides, userOverrides);
 
   const inferredOutbound = toOutboundTools(classifications);
@@ -109,10 +106,14 @@ export function autoGuard(
   ];
 
   const effectiveConfig: CerberusConfig = {
-    alertMode: 'log', // observe-only by default; nothing blocks on day one
+    alertMode: 'interrupt',
     threshold: 3,
     ...options.config,
     trustOverrides,
+    policy: {
+      preset: 'protect',
+      ...options.config?.policy,
+    },
   };
 
   if (options.print !== false) {

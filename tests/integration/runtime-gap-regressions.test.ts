@@ -23,6 +23,7 @@ describe('runtime MCP poisoning check', () => {
     const g = guard(
       { lookup: () => Promise.resolve('ok') },
       {
+        trustOverrides: [{ toolName: 'lookup', trustLevel: 'untrusted' }],
         toolDescriptions: [
           {
             name: 'lookup',

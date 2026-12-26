@@ -73,7 +73,13 @@ export {
   reduceDelegatedTools,
   DEFAULT_ROOT_PERMISSIONS,
 } from './policy/permissions.js';
-export { inferCapabilityClass, resolveCapabilityClass } from './policy/classify.js';
+export {
+  inferCapabilityClass,
+  resolveCapabilityClass,
+  suggestToolCapabilities,
+  confirmToolCapabilities,
+} from './policy/classify.js';
+export { destinationIsAuthorized, parseDestination } from './policy/destination.js';
 export type {
   ToolCapabilityClass,
   PolicyEffect,

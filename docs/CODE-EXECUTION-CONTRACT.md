@@ -5,13 +5,12 @@
 `createIsolatedCodeRunner()` is the only path where Cerberus itself executes
 code. On Linux it:
 
-- probes `unshare --user --map-root-user --net --pid --fork --mount-proc`
-- refuses to run if that probe fails
-- strips the environment to `PATH`, `HOME`, `TMPDIR`, and `LANG`
-- uses a fresh temporary working directory
-- enforces a timeout
-
-It does **not** claim filesystem isolation. The host filesystem remains visible.
+- probes a user/mount/network/PID namespace sandbox
+- chroots into a tree with read-only `/usr` and a tmpfs work directory
+- hides host paths such as `/etc`
+- applies memory, CPU, process, and file-descriptor limits
+- kills the process group on timeout
+- refuses to run if the sandbox probe fails
 
 ## What Cerberus does not enforce
 

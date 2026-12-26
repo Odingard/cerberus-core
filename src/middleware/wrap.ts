@@ -35,6 +35,7 @@ import { computeCoverageReport, formatCoverageWarning } from '../engine/coverage
 import type { SessionSnapshot } from '../engine/session-snapshot.js';
 import { exportSessionSnapshot, importSessionSnapshot } from '../engine/session-snapshot.js';
 import { createApprovalRuntime } from '../engine/approval.js';
+import { randomBytes } from 'node:crypto';
 
 /** Options for L4 memory contamination tracking. */
 export interface MemoryGuardOptions {
@@ -209,6 +210,16 @@ export function guard(
   const useMemory = config.memoryTracking === true && memoryTools.length > 0;
   const recorder = memoryOptions?.recorder;
   const approvalRuntime = createApprovalRuntime();
+  const snapshotSecret = config.snapshotSecret ?? randomBytes(32).toString('hex');
+  let callQueue: Promise<void> = Promise.resolve();
+  const serializeCall = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = callQueue.then(fn, fn);
+    callQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
 
   const graph = useMemory ? createContaminationGraph() : undefined;
   // Provenance ledger (dependency inversion): use an injected durable ledger
@@ -222,7 +233,7 @@ export function guard(
   const wrappedExecutors: Record<string, ToolExecutorFn> = {};
 
   for (const [toolName, executor] of Object.entries(executors)) {
-    wrappedExecutors[toolName] = interceptToolCall(
+    const intercepted = interceptToolCall(
       toolName,
       executor,
       session,
@@ -247,6 +258,7 @@ export function guard(
       recorder,
       approvalRuntime,
     );
+    wrappedExecutors[toolName] = (args): Promise<string> => serializeCall(() => intercepted(args));
   }
 
   // Reset clears session + assessments but preserves graph/ledger (cross-session
@@ -291,6 +303,7 @@ export function guard(
       lastIncident,
       ...(graph !== undefined ? { graph } : {}),
       ...(ledger !== undefined ? { ledger } : {}),
+      snapshotSecret,
     });
 
   const setTurnOrigin = (origin: TurnOriginInput): void => {
@@ -313,6 +326,7 @@ export function guard(
           : {}),
         ...(graph !== undefined ? { graph } : {}),
         ...(ledger !== undefined ? { ledger } : {}),
+        snapshotSecret,
       },
       snapshot,
     );

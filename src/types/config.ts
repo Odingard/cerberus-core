@@ -163,6 +163,10 @@ export interface ApprovalDecision {
   readonly nonce: string;
   /** Must echo {@link ApprovalRequest.bindingHash}. */
   readonly bindingHash: string;
+  /** Authenticated human approver. Required on approve. Agents cannot approve. */
+  readonly approverId?: string;
+  readonly approverKind?: 'human';
+  readonly approverVerified?: boolean;
 }
 
 /** Payload handed to the approval callback before a held call runs. */
@@ -190,6 +194,12 @@ export interface ApprovalConfig {
   readonly mode: ApprovalMode;
   readonly timeoutMs: number;
   readonly request: (req: ApprovalRequest) => Promise<ApprovalDecision>;
+  /**
+   * Optional host verifier for the approver. A false result fails closed.
+   * When omitted, `approverVerified` must still be true and the approver
+   * must not be the acting agent.
+   */
+  readonly verifyApprover?: (decision: ApprovalDecision, request: ApprovalRequest) => boolean;
 }
 
 /** Main configuration for cerberus.guard(). */
@@ -407,4 +417,11 @@ export interface CerberusConfig {
    * the 3.2 trifecta-only path during migration.
    */
   readonly policy?: PolicyConfig;
+
+  /**
+   * HMAC secret used to sign session snapshots. When omitted, `guard()`
+   * generates a process-local secret. Cross-process restore requires the
+   * same secret.
+   */
+  readonly snapshotSecret?: string;
 }
