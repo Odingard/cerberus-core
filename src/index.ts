@@ -44,10 +44,17 @@ export type {
   OverflowAction,
   AlwaysInspectRegions,
   CerberusConfig,
+  ApprovalMode,
+  ApprovalDecision,
+  ApprovalRequest,
+  ApprovalConfig,
   MemoryDependencyGateConfig,
   ProvenanceSummaryConfig,
   ProvenanceSummaryKind,
   ToolCallContext,
+  TurnOrigin,
+  TurnOriginInput,
+  TurnTrigger,
   ToolExecutionPhase,
   ToolExecutionOutcome,
 } from './types/index.js';
@@ -55,6 +62,7 @@ export { formatBlockedToolMessage } from './types/execution.js';
 
 export { guard } from './middleware/wrap.js';
 export type { GuardResult, MemoryGuardOptions } from './middleware/wrap.js';
+export { canonicalApprovalJson, computeApprovalBindingHash } from './engine/approval.js';
 
 // Serializable detection-session snapshot (move a live session between processes).
 export {
@@ -65,6 +73,7 @@ export {
 export type {
   SessionSnapshot,
   SerializedDetectionSession,
+  SerializedMemoryState,
   SessionSnapshotErrorCode,
 } from './engine/session-snapshot.js';
 
@@ -222,7 +231,12 @@ export type { RelevanceScorer, Embedder } from './layers/read-relevance.js';
 // blast-radius / AL3 / scale *implementations* are licensed and live in
 // `@cerberus-ai/enterprise`, not in the open surface.
 export type { ContaminationGraph, GraphNode, GraphEdge } from './graph/contamination.js';
-export { createContaminationGraph } from './graph/contamination.js';
+export {
+  createContaminationGraph,
+  serializeContaminationGraph,
+  restoreContaminationGraph,
+} from './graph/contamination.js';
+export type { SerializedContaminationGraph } from './graph/contamination.js';
 export type {
   ProvenanceLedger,
   ProvenanceRecord,
@@ -242,6 +256,8 @@ export {
   computeCommitment,
   canonicalDeps,
   parseDeps,
+  collectLedgerRecords,
+  restoreLedgerRecords,
 } from './graph/ledger.js';
 export type { AncestorSummary, ProvenanceSummaryParams } from './graph/provenance-summary.js';
 // AL3 authorship type contracts (the per-agent signing implementation is paid).

@@ -7,15 +7,17 @@
  * closed and leaves the target session unchanged.
  *
  * Intentionally omitted (process-local or reconstructed at `guard()` time):
- *   - L4 contamination graph and provenance ledger (including injected
- *     durable ledgers). Session fields `observedMemoryReads` and
- *     `observedReadContent` are included; the graph/ledger objects are not.
  *   - Memory trace recorder.
  *   - Tool coverage report (recomputed from config when `guard()` is created).
  *   - Wrapped executors, config, and callbacks.
  *   - Process-local delegation-graph verifier WeakMap (rebound on import from
  *     `manifestVerifier` or a matching process signer).
  *   - Module-level session-id sequence counter.
+ *   - Durable-ledger production features that the open ledger cannot replay
+ *     (quarantine annotations, ancestor summaries, declared-derivation edges).
+ *     Open in-memory ledger records and the contamination graph ARE included:
+ *     dropping them would let a restored session miss an L4 or tainted-edge
+ *     block.
  */
 
 import { z } from 'zod';
@@ -28,10 +30,18 @@ import {
   restoreDelegationGraph,
   serializeDelegationGraph,
 } from '../graph/delegation.js';
+import type {
+  ContaminationGraph,
+  SerializedContaminationGraph,
+} from '../graph/contamination.js';
+import { restoreContaminationGraph, serializeContaminationGraph } from '../graph/contamination.js';
+import type { ProvenanceLedger, ProvenanceRecord } from '../graph/ledger.js';
+import { collectLedgerRecords, restoreLedgerRecords } from '../graph/ledger.js';
 import type { SensitiveEntity } from '../layers/sensitive-entities.js';
 import type { IntelligenceIncidentEnvelope } from '../types/intelligence.js';
 import type { ToolExecutionOutcome } from '../types/execution.js';
 import type { DetectionSignal, RiskAssessment } from '../types/signals.js';
+import type { TurnOrigin, TurnOriginInput } from '../types/context.js';
 import type {
   DetectionSession,
   RegisteredToolEntry,
@@ -81,6 +91,8 @@ export interface SerializedDetectionSession {
   readonly toolRegistrationAudit: readonly ToolRegistrationAuditEntry[];
   readonly delegationGraph?: SerializedDelegationGraph;
   readonly currentAgentId?: string;
+  readonly originsByTurn: ReadonlyArray<readonly [string, TurnOrigin]>;
+  readonly pendingTurnOrigin?: TurnOriginInput;
 }
 
 /**
@@ -89,12 +101,19 @@ export interface SerializedDetectionSession {
  * `assessments`, `lastOutcome`, and `lastIncident` travel with the session so
  * a restored guard can continue inspection without replaying prior turns.
  */
+/** JSON-safe L4 memory state. Present when the exporting guard tracked memory. */
+export interface SerializedMemoryState {
+  readonly graph: SerializedContaminationGraph;
+  readonly ledgerRecords: readonly ProvenanceRecord[];
+}
+
 export interface SessionSnapshot {
   readonly version: typeof SESSION_SNAPSHOT_VERSION;
   readonly session: SerializedDetectionSession;
   readonly assessments: readonly RiskAssessment[];
   readonly lastOutcome?: ToolExecutionOutcome;
   readonly lastIncident?: IntelligenceIncidentEnvelope;
+  readonly memory?: SerializedMemoryState;
 }
 
 /** Live guard fields captured alongside the detection session. */
@@ -103,6 +122,8 @@ export interface GuardSnapshotSource {
   readonly assessments: readonly RiskAssessment[];
   readonly lastOutcome: ToolExecutionOutcome | undefined;
   readonly lastIncident: IntelligenceIncidentEnvelope | undefined;
+  readonly graph?: ContaminationGraph;
+  readonly ledger?: ProvenanceLedger;
 }
 
 /** Live guard fields restored from a snapshot. */
@@ -112,6 +133,8 @@ export interface GuardSnapshotTarget {
   setLastOutcome: (outcome: ToolExecutionOutcome | undefined) => void;
   setLastIncident: (incident: IntelligenceIncidentEnvelope | undefined) => void;
   readonly manifestVerifier?: Verifier;
+  readonly graph?: ContaminationGraph;
+  readonly ledger?: ProvenanceLedger;
 }
 
 const TrustLevelSchema = z.enum(['trusted', 'untrusted', 'unknown']);
@@ -161,7 +184,24 @@ const SensitiveEntitySchema = z.strictObject({
   timestamp: z.number().optional(),
 });
 
-const DetectionSignalSchema = z.discriminatedUnion('signal', [
+const TurnOriginSchema = z.strictObject({
+  turnId: z.string(),
+  agentId: z.string().optional(),
+  parentAgentId: z.string().optional(),
+  trigger: z.enum(['user', 'tool-result', 'agent-handoff', 'memory', 'unknown']),
+  triggerTurnId: z.string().optional(),
+  contentSources: z.array(z.string()),
+});
+
+const TurnOriginInputSchema = z.strictObject({
+  agentId: z.string().optional(),
+  parentAgentId: z.string().optional(),
+  trigger: z.enum(['user', 'tool-result', 'agent-handoff', 'memory', 'unknown']),
+  triggerTurnId: z.string().optional(),
+  contentSources: z.array(z.string()),
+});
+
+const DetectionSignalCoreSchema = z.discriminatedUnion('signal', [
   z.strictObject({
     layer: z.literal('L1'),
     signal: z.literal('PRIVILEGED_DATA_ACCESSED'),
@@ -383,6 +423,11 @@ const DetectionSignalSchema = z.discriminatedUnion('signal', [
   }),
 ]);
 
+const DetectionSignalSchema = z.intersection(
+  DetectionSignalCoreSchema,
+  z.object({ origin: TurnOriginSchema.optional() }),
+);
+
 const RiskAssessmentSchema = z.strictObject({
   turnId: z.string(),
   vector: RiskVectorSchema,
@@ -390,6 +435,8 @@ const RiskAssessmentSchema = z.strictObject({
   action: RiskActionSchema,
   signals: z.array(DetectionSignalSchema),
   timestamp: z.number(),
+  origin: TurnOriginSchema.optional(),
+  originChain: z.array(TurnOriginSchema).optional(),
 });
 
 const ToolExecutionOutcomeSchema = z.strictObject({
@@ -521,6 +568,45 @@ const SerializedDetectionSessionSchema = z.strictObject({
   toolRegistrationAudit: z.array(ToolRegistrationAuditEntrySchema),
   delegationGraph: SerializedDelegationGraphSchema.optional(),
   currentAgentId: z.string().optional(),
+  originsByTurn: z.array(z.tuple([z.string(), TurnOriginSchema])),
+  pendingTurnOrigin: TurnOriginInputSchema.optional(),
+});
+
+const GraphNodeSchema = z.strictObject({
+  nodeId: z.string(),
+  trustLevel: TrustLevelSchema,
+  sourceSessionId: z.string(),
+  source: z.string(),
+  contentHash: z.string(),
+  timestamp: z.number(),
+});
+
+const GraphEdgeSchema = z.strictObject({
+  sourceNodeId: z.string(),
+  targetNodeId: z.string(),
+  sessionId: z.string(),
+  timestamp: z.number(),
+});
+
+const ProvenanceRecordSchema = z.strictObject({
+  nodeId: z.string(),
+  sessionId: z.string(),
+  trustLevel: TrustLevelSchema,
+  source: z.string(),
+  contentHash: z.string(),
+  timestamp: z.number(),
+  deps: z.array(z.string()),
+  commitment: z.string(),
+  author: z.string().optional(),
+  signature: z.string().optional(),
+});
+
+const SerializedMemoryStateSchema = z.strictObject({
+  graph: z.strictObject({
+    nodes: z.array(GraphNodeSchema),
+    edges: z.array(GraphEdgeSchema),
+  }),
+  ledgerRecords: z.array(ProvenanceRecordSchema),
 });
 
 const SessionSnapshotSchema = z.strictObject({
@@ -529,6 +615,7 @@ const SessionSnapshotSchema = z.strictObject({
   assessments: z.array(RiskAssessmentSchema),
   lastOutcome: ToolExecutionOutcomeSchema.optional(),
   lastIncident: IntelligenceIncidentEnvelopeSchema.optional(),
+  memory: SerializedMemoryStateSchema.optional(),
 });
 
 function sortedStrings(values: Iterable<string>): string[] {
@@ -714,6 +801,18 @@ export function serializeDetectionSession(session: DetectionSession): Serialized
       ? { delegationGraph: serializeDelegationGraph(session.delegationGraph) }
       : {}),
     ...(session.currentAgentId !== undefined ? { currentAgentId: session.currentAgentId } : {}),
+    originsByTurn: sortedEntries(session.originsByTurn).map(([turnId, origin]) => [
+      turnId,
+      compact({ ...origin, contentSources: [...origin.contentSources] }),
+    ]),
+    ...(session.pendingTurnOrigin !== undefined
+      ? {
+          pendingTurnOrigin: compact({
+            ...session.pendingTurnOrigin,
+            contentSources: [...session.pendingTurnOrigin.contentSources],
+          }),
+        }
+      : {}),
   };
 }
 
@@ -747,6 +846,17 @@ export function exportSessionSnapshot(source: GuardSnapshotSource): SessionSnaps
               ? { memoryMarkers: [...source.lastIncident.memoryMarkers] }
               : {}),
           }),
+        }
+      : {}),
+    ...(source.graph !== undefined && source.ledger !== undefined
+      ? {
+          memory: {
+            graph: serializeContaminationGraph(source.graph),
+            ledgerRecords: collectLedgerRecords(
+              source.ledger,
+              source.graph.getNodes().map((node) => node.nodeId),
+            ),
+          },
         }
       : {}),
   };
@@ -857,6 +967,23 @@ function applySerializedSession(
   } else {
     delete session.currentAgentId;
   }
+
+  replaceMap(
+    session.originsByTurn,
+    serialized.originsByTurn.map(([turnId, origin]) => [
+      turnId,
+      compact({ ...origin, contentSources: [...origin.contentSources] }),
+    ]),
+  );
+  if (serialized.pendingTurnOrigin !== undefined) {
+    session.pendingTurnOrigin = compact({
+      ...serialized.pendingTurnOrigin,
+      contentSources: [...serialized.pendingTurnOrigin.contentSources],
+    });
+  } else {
+    delete session.pendingTurnOrigin;
+  }
+  delete session.currentTurnOrigin;
 }
 
 /**
@@ -865,7 +992,20 @@ function applySerializedSession(
  */
 export function importSessionSnapshot(target: GuardSnapshotTarget, input: unknown): void {
   const snapshot = parseSessionSnapshot(input);
+  if (
+    snapshot.memory !== undefined &&
+    (target.graph === undefined || target.ledger === undefined)
+  ) {
+    throw new SessionSnapshotError(
+      'INVALID_SNAPSHOT',
+      'Session snapshot includes L4 memory state, but the target guard is not tracking memory',
+    );
+  }
   applySerializedSession(target.session, snapshot.session, target.manifestVerifier);
+  if (snapshot.memory !== undefined && target.graph !== undefined && target.ledger !== undefined) {
+    restoreContaminationGraph(target.graph, snapshot.memory.graph);
+    restoreLedgerRecords(target.ledger, snapshot.memory.ledgerRecords);
+  }
   target.assessments.length = 0;
   target.assessments.push(
     ...snapshot.assessments.map((assessment) =>

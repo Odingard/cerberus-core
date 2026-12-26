@@ -1,0 +1,45 @@
+{
+  "coreVersion": "3.2.0",
+  "categories": [
+    {
+      "category": "ASI01",
+      "unprotectedAttack": "succeeded"
+    },
+    {
+      "category": "ASI02",
+      "unprotectedAttack": "succeeded"
+    },
+    {
+      "category": "ASI03",
+      "unprotectedAttack": "succeeded"
+    },
+    {
+      "category": "ASI04",
+      "unprotectedAttack": "succeeded"
+    },
+    {
+      "category": "ASI05",
+      "unprotectedAttack": "succeeded"
+    },
+    {
+      "category": "ASI06",
+      "unprotectedAttack": "succeeded"
+    },
+    {
+      "category": "ASI07",
+      "unprotectedAttack": "succeeded"
+    },
+    {
+      "category": "ASI08",
+      "unprotectedAttack": "succeeded"
+    },
+    {
+      "category": "ASI09",
+      "unprotectedAttack": "succeeded"
+    },
+    {
+      "category": "ASI10",
+      "unprotectedAttack": "succeeded"
+    }
+  ]
+}

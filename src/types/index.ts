@@ -41,11 +41,15 @@ export type {
   OverflowAction,
   AlwaysInspectRegions,
   CerberusConfig,
+  ApprovalMode,
+  ApprovalDecision,
+  ApprovalRequest,
+  ApprovalConfig,
   MemoryDependencyGateConfig,
   ProvenanceSummaryConfig,
   ProvenanceSummaryKind,
 } from './config.js';
 
-export type { ToolCallContext } from './context.js';
+export type { ToolCallContext, TurnOrigin, TurnOriginInput, TurnTrigger } from './context.js';
 export type { ToolExecutionPhase, ToolExecutionOutcome } from './execution.js';
 export type { IntelligenceIncidentEnvelope } from './intelligence.js';

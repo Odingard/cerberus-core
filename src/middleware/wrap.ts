@@ -11,7 +11,13 @@ import type { RiskAssessment } from '../types/signals.js';
 import type { ToolExecutionOutcome } from '../types/execution.js';
 import type { IntelligenceIncidentEnvelope } from '../types/intelligence.js';
 import type { DetectionSession } from '../engine/session.js';
-import { createSession, resetSession, checkpointScope } from '../engine/session.js';
+import {
+  createSession,
+  resetSession,
+  checkpointScope,
+  setPendingTurnOrigin,
+} from '../engine/session.js';
+import type { TurnOriginInput } from '../types/context.js';
 import { interceptToolCall } from '../engine/interceptor.js';
 import type { RawToolExecutorFn, ToolExecutorFn } from '../engine/interceptor.js';
 import { validateCerberusConfig } from '../engine/config-validation.js';
@@ -28,6 +34,7 @@ import type { CoverageReport } from '../engine/coverage.js';
 import { computeCoverageReport, formatCoverageWarning } from '../engine/coverage.js';
 import type { SessionSnapshot } from '../engine/session-snapshot.js';
 import { exportSessionSnapshot, importSessionSnapshot } from '../engine/session-snapshot.js';
+import { createApprovalRuntime } from '../engine/approval.js';
 
 /** Options for L4 memory contamination tracking. */
 export interface MemoryGuardOptions {
@@ -127,6 +134,11 @@ export interface GuardResult {
    * payload is incompatible or invalid.
    */
   readonly importState: (snapshot: unknown) => void;
+  /**
+   * Set the origin recorded for the next turn. Omitted origin is stored as
+   * `unknown` and does not change the verdict.
+   */
+  readonly setTurnOrigin: (origin: TurnOriginInput) => void;
 }
 
 /**
@@ -196,6 +208,7 @@ export function guard(
   const memoryTools = memoryOptions?.memoryTools ?? [];
   const useMemory = config.memoryTracking === true && memoryTools.length > 0;
   const recorder = memoryOptions?.recorder;
+  const approvalRuntime = config.approval !== undefined ? createApprovalRuntime() : undefined;
 
   const graph = useMemory ? createContaminationGraph() : undefined;
   // Provenance ledger (dependency inversion): use an injected durable ledger
@@ -232,6 +245,7 @@ export function guard(
       graph,
       ledger,
       recorder,
+      approvalRuntime,
     );
   }
 
@@ -275,7 +289,13 @@ export function guard(
       assessments,
       lastOutcome,
       lastIncident,
+      ...(graph !== undefined ? { graph } : {}),
+      ...(ledger !== undefined ? { ledger } : {}),
     });
+
+  const setTurnOrigin = (origin: TurnOriginInput): void => {
+    setPendingTurnOrigin(session, origin);
+  };
 
   const importState = (snapshot: unknown): void => {
     importSessionSnapshot(
@@ -291,6 +311,8 @@ export function guard(
         ...(config.manifestVerifier !== undefined
           ? { manifestVerifier: config.manifestVerifier }
           : {}),
+        ...(graph !== undefined ? { graph } : {}),
+        ...(ledger !== undefined ? { ledger } : {}),
       },
       snapshot,
     );
@@ -311,5 +333,6 @@ export function guard(
     registerTool,
     exportState,
     importState,
+    setTurnOrigin,
   };
 }

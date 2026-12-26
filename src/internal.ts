@@ -50,6 +50,7 @@ export {
 export type {
   SessionSnapshot,
   SerializedDetectionSession,
+  SerializedMemoryState,
   SessionSnapshotErrorCode,
   GuardSnapshotSource,
   GuardSnapshotTarget,

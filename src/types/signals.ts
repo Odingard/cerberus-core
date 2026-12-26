@@ -14,6 +14,16 @@ export type TurnId = string;
 /** Unique identifier for a session. */
 export type SessionId = string;
 
+/** Origin evidence attached to a signal or assessment. */
+export interface SignalTurnOrigin {
+  readonly turnId: TurnId;
+  readonly agentId?: string;
+  readonly parentAgentId?: string;
+  readonly trigger: 'user' | 'tool-result' | 'agent-handoff' | 'memory' | 'unknown';
+  readonly triggerTurnId?: TurnId;
+  readonly contentSources: readonly string[];
+}
+
 /** L1 signal — emitted when a tool accesses a data source. */
 export interface PrivilegedDataSignal {
   readonly layer: 'L1';
@@ -311,10 +321,7 @@ export interface ManifestSignatureInvalidSignal {
   readonly keyId?: string;
   /** Why verification failed (key mismatch, bad signature, missing verifier). */
   readonly reason:
-    | 'SIGNATURE_MISMATCH'
-    | 'KEY_ID_MISMATCH'
-    | 'ALGORITHM_MISMATCH'
-    | 'VERIFIER_MISSING';
+    'SIGNATURE_MISMATCH' | 'KEY_ID_MISMATCH' | 'ALGORITHM_MISMATCH' | 'VERIFIER_MISSING';
   readonly timestamp: number;
 }
 
@@ -344,7 +351,7 @@ export interface AuthorityGrantViolationSignal {
 }
 
 /** Union of all detection layer signals. */
-export type DetectionSignal =
+export type DetectionSignal = (
   | PrivilegedDataSignal
   | UntrustedTokensSignal
   | ExfiltrationRiskSignal
@@ -368,7 +375,11 @@ export type DetectionSignal =
   | ContextContaminationSignal
   | UnauthorizedAgentSpawnSignal
   | ManifestSignatureInvalidSignal
-  | AuthorityGrantViolationSignal;
+  | AuthorityGrantViolationSignal
+) & {
+  /** Origin of the turn that produced this signal. Evidence only in v1. */
+  readonly origin?: SignalTurnOrigin;
+};
 
 /** 4-bit risk vector — one boolean per detection layer. */
 export interface RiskVector {
@@ -389,4 +400,8 @@ export interface RiskAssessment {
   readonly action: RiskAction;
   readonly signals: readonly DetectionSignal[];
   readonly timestamp: number;
+  /** Origin of the turn that produced this assessment. */
+  readonly origin?: SignalTurnOrigin;
+  /** Origins of every turn that contributed to the session verdict, in order. */
+  readonly originChain?: readonly SignalTurnOrigin[];
 }
