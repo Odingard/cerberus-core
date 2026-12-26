@@ -114,8 +114,12 @@ describe('resolveAction', () => {
     expect(resolveAction(4, { alertMode: 'interrupt' })).toBe('interrupt');
   });
 
-  it('should default alertMode to alert', () => {
-    expect(resolveAction(3, {})).toBe('alert');
+  it('should default alertMode to interrupt', () => {
+    expect(resolveAction(3, {})).toBe('interrupt');
+  });
+
+  it('should keep explicit alertMode alert', () => {
+    expect(resolveAction(3, { alertMode: 'alert' })).toBe('alert');
   });
 
   it('should use custom threshold', () => {

@@ -4,7 +4,7 @@
 
 ## Install
 
-- JavaScript / TypeScript: `npm install @cerberus-ai/core` (current 3.1.2, Node)
+- JavaScript / TypeScript: `npm install @cerberus-ai/core` (current 3.2.0, Node)
 - Python: `pip install cerberus-ai` (current 1.5.4)
 
 ## Quickstart (JavaScript)
@@ -15,7 +15,6 @@ import { guard } from '@cerberus-ai/core';
 const { executors } = guard(
   { readDatabase, fetchUrl, sendEmail },
   {
-    alertMode: 'interrupt',
     threshold: 3,
     trustOverrides: [
       { toolName: 'readDatabase', trustLevel: 'trusted' },

@@ -123,31 +123,35 @@ const WRAPPED = (): Record<string, () => Promise<string>> => ({
 
 describe('guard() coverage wiring', () => {
   it('exposes the coverage report on the result', () => {
-    const result = guard(WRAPPED(), { trustOverrides: [] }, ['sendEmail']);
+    const result = guard(WRAPPED(), { alertMode: 'alert', trustOverrides: [] }, ['sendEmail']);
     expect(result.coverage.tools.map((t) => t.toolName)).toEqual(['sendEmail']);
     expect(result.coverage.hasUnwrappedDeclarations).toBe(false);
   });
 
   it('warns loudly (does not throw) on an unwrapped declaration by default', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const result = guard(WRAPPED(), { trustOverrides: [] }, ['sendEmial']);
+    const result = guard(WRAPPED(), { alertMode: 'alert', trustOverrides: [] }, ['sendEmial']);
 
     expect(result.coverage.hasUnwrappedDeclarations).toBe(true);
-    expect(warn).toHaveBeenCalledOnce();
-    expect(warn.mock.calls[0][0]).toContain('sendEmial');
+    expect(warn.mock.calls.some((call) => String(call[0]).includes('sendEmial'))).toBe(true);
     warn.mockRestore();
   });
 
   it('throws on an unwrapped declaration when strictCoverage is true', () => {
-    const config: CerberusConfig = { strictCoverage: true, trustOverrides: [] };
+    const config: CerberusConfig = { alertMode: 'alert', strictCoverage: true, trustOverrides: [] };
     expect(() => guard(WRAPPED(), config, ['sendEmial'])).toThrow(/sendEmial/);
   });
 
   it('does not warn when every declaration maps to a wrapped executor', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    guard(WRAPPED(), { trustOverrides: [{ toolName: 'sendEmail', trustLevel: 'untrusted' }] }, [
-      'sendEmail',
-    ]);
+    guard(
+      WRAPPED(),
+      {
+        alertMode: 'alert',
+        trustOverrides: [{ toolName: 'sendEmail', trustLevel: 'untrusted' }],
+      },
+      ['sendEmail'],
+    );
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });

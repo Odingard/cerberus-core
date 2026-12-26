@@ -22,6 +22,9 @@ import {
 /**
  * Resolve the trust level for a tool name from config overrides.
  * Returns 'unknown' if the tool has no override.
+ * L1 fires only when this returns 'trusted'. Unlabeled tools stay
+ * 'unknown' here even when unknownToolPolicy treats them as untrusted
+ * for L2.
  */
 export function resolveTrustLevel(
   toolName: string,

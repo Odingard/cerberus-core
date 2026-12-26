@@ -14,6 +14,13 @@ import type { RelevanceScorer } from '../layers/read-relevance.js';
 /** Alert mode determines the maximum action Cerberus will take. */
 export type AlertMode = 'log' | 'alert' | 'interrupt';
 
+/**
+ * How Cerberus treats a wrapped tool that has no `trustOverrides` entry.
+ * `'untrusted'` (default) arms L2 for unlabeled non-outbound tools.
+ * `'ignore'` restores the prior behavior: unlabeled tools arm neither L1 nor L2.
+ */
+export type UnknownToolPolicy = 'untrusted' | 'ignore';
+
 /** Where Cerberus sends detection output. */
 export type LogDestination = 'console' | 'file' | 'webhook';
 
@@ -145,7 +152,7 @@ export interface AuthorityConfig {
 
 /** Main configuration for cerberus.guard(). */
 export interface CerberusConfig {
-  /** Maximum action Cerberus will take. Default: 'alert'. */
+  /** Maximum action Cerberus will take. Default: 'interrupt'. */
   readonly alertMode?: AlertMode;
 
   /** Enable Layer 4 memory contamination tracking. Default: false. */
@@ -176,6 +183,17 @@ export interface CerberusConfig {
 
   /** Custom trust overrides for specific tools. */
   readonly trustOverrides?: readonly TrustOverride[];
+
+  /**
+   * Policy for wrapped tools with no `trustOverrides` entry.
+   * Default: `'untrusted'`. Unlabeled non-outbound tools then arm L2
+   * (`UNTRUSTED_TOKENS_IN_CONTEXT`). Explicit `'trusted'` and `'untrusted'`
+   * labels always win. Unlabeled outbound tools stay governed by L3 and do
+   * not arm L2 from their own result. Set `'ignore'` to restore the prior
+   * behavior where unlabeled tools arm neither L1 nor L2.
+   * L1 still fires only for tools marked `'trusted'`.
+   */
+  readonly unknownToolPolicy?: UnknownToolPolicy;
 
   /**
    * Fail closed on tool coverage gaps. When true, guard() throws if any tool
