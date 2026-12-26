@@ -18,7 +18,8 @@ follows [Semantic Versioning](https://semver.org/).
 - Argument-bound approval hold (`config.approval`) for guarded outbound calls.
   `on-trifecta` holds a call that would otherwise interrupt; `always-outbound`
   holds every outbound call. Approve releases that exact binding once. Deny,
-  timeout, callback error, hash mismatch, or reused approval blocks.
+  timeout, callback error, hash mismatch, mutated arguments, malformed
+  decisions, or reused approval blocks. Holds apply only to outbound tools.
 
 - `guard().exportState()` / `importState()` serialize detection session state
   so a session can move between processes without losing history. The snapshot

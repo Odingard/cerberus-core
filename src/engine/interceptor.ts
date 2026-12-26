@@ -50,7 +50,11 @@ import { collectToolResult } from './streaming.js';
 // runtime-hooks.ts for the dependency-inversion seam.
 import { emitTelemetry, emitEnforcement } from './runtime-hooks.js';
 import type { ApprovalRuntime } from './approval.js';
-import { requestApprovalHold, shouldHoldForApproval } from './approval.js';
+import {
+  approvalBindingStillValid,
+  requestApprovalHold,
+  shouldHoldForApproval,
+} from './approval.js';
 
 function l2OptionsFor(config: CerberusConfig, outbound: boolean): L2ProvenanceOptions {
   return config.unknownToolPolicy === undefined
@@ -425,20 +429,24 @@ export function interceptToolCall(
       const wouldInterrupt = assessment.action === 'interrupt';
       let releasedByApproval = false;
 
-      if (shouldHoldForApproval(config.approval, wouldInterrupt)) {
-        const approved =
+      let executionArgs = args;
+      if (shouldHoldForApproval(config.approval, wouldInterrupt, isOutboundTool)) {
+        const holdRequest = {
+          sessionId: session.sessionId,
+          toolName,
+          arguments: args,
+          turnId,
+          ...(session.currentAgentId !== undefined ? { agentId: session.currentAgentId } : {}),
+        };
+        const hold =
           config.approval !== undefined && approvalRuntime !== undefined
-            ? await requestApprovalHold(config.approval, approvalRuntime, {
-                sessionId: session.sessionId,
-                toolName,
-                arguments: args,
-                turnId,
-                ...(session.currentAgentId !== undefined
-                  ? { agentId: session.currentAgentId }
-                  : {}),
-              })
-            : false;
-        if (!approved) {
+            ? await requestApprovalHold(config.approval, approvalRuntime, holdRequest)
+            : undefined;
+        const approved =
+          hold !== undefined &&
+          hold.approved &&
+          approvalBindingStillValid(holdRequest, hold.bindingHash, args, hold.approvedArguments);
+        if (!approved || hold === undefined) {
           const blockedAssessment =
             assessment.action === 'interrupt'
               ? assessment
@@ -454,6 +462,7 @@ export function interceptToolCall(
           return formatBlockedToolMessage(blockedOutcome);
         }
         releasedByApproval = true;
+        executionArgs = hold.approvedArguments;
       } else if (wouldInterrupt) {
         const blockedOutcome = finalizeAssessment(
           assessment,
@@ -466,7 +475,7 @@ export function interceptToolCall(
         return formatBlockedToolMessage(blockedOutcome);
       }
 
-      const rawResult = await executor(args);
+      const rawResult = await executor(executionArgs);
       const result = await collectToolResult(rawResult, config);
 
       const responseSignals = inspectResponse({ ...ctx, toolResult: result });
