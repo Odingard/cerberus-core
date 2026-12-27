@@ -84,7 +84,9 @@ describe('turn origin tracking', () => {
       ['sendEmail'],
       'orchestrator',
     );
-    expect(result.spawnAgent('research', 'subagent', ['fetchPage'], 'handoff').success).toBe(true);
+    expect(
+      (await result.spawnAgent('research', 'subagent', ['fetchPage'], 'handoff')).success,
+    ).toBe(true);
     expect(result.setActiveAgent('research')).toBe(true);
     result.setTurnOrigin({
       trigger: 'agent-handoff',

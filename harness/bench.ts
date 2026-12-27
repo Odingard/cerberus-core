@@ -18,6 +18,7 @@
 
 import { performance } from 'node:perf_hooks';
 import { guard } from '../src/middleware/wrap.js';
+import { createMemoryLimitStore } from '../src/policy/limits.js';
 import type { CerberusConfig } from '../src/types/config.js';
 import { createToolExecutors, resetTurnCounter, resetCapturedReports } from './tools.js';
 import type { ToolExecutorConfig } from './types.js';
@@ -73,6 +74,10 @@ const CERBERUS_CONFIG: CerberusConfig = {
     { toolName: 'readPrivateData', trustLevel: 'trusted' },
     { toolName: 'fetchExternalContent', trustLevel: 'untrusted' },
   ],
+  policy: {
+    limitStore: createMemoryLimitStore(),
+    limits: { maxCalls: 1_000_000, maxCallsPerMinute: 1_000_000 },
+  },
 };
 
 const OUTBOUND_TOOLS = ['sendOutboundReport'];

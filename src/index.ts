@@ -104,6 +104,18 @@ export type {
 export { creditedIsolation, EXTERNAL_TOOL_ISOLATION_REQUIREMENTS } from './execution/contract.js';
 export { CONNECTOR_CATALOG, groupUnknownTools, resolveCatalogSchema } from './policy/catalog.js';
 export type { ToolPolicySchema, ArgumentRole, ToolArgumentSchema } from './policy/schema.js';
+export {
+  DEFAULT_RUNTIME_LIMITS,
+  createMemoryLimitStore,
+  resolveRuntimeLimits,
+} from './policy/limits.js';
+export type {
+  RuntimeLimits,
+  RuntimeLimitStore,
+  LimitConsumeRequest,
+  LimitConsumeResult,
+  LimitCounters,
+} from './policy/limits.js';
 
 // Serializable detection-session snapshot (move a live session between processes).
 export {

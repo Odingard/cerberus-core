@@ -73,6 +73,7 @@ export interface SerializedDetectionSession {
   readonly sensitiveEntities: readonly SensitiveEntity[];
   readonly trustedSourcesAccessed: readonly string[];
   readonly trustedCustomerRecords?: readonly TrustedCustomerRecord[];
+  readonly privateValues?: readonly string[];
   readonly observedMemoryReads: readonly string[];
   readonly observedReadContent: ReadonlyArray<readonly [string, string]>;
   readonly untrustedTokenCount: number;
@@ -514,6 +515,14 @@ const DetectionSignalCoreSchema = z.discriminatedUnion('signal', [
     detail: z.string(),
     timestamp: z.number(),
   }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('LIMIT_EXCEEDED'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
 ]);
 
 const DetectionSignalSchema = z.intersection(
@@ -650,6 +659,7 @@ const SerializedDetectionSessionSchema = z.strictObject({
       }),
     )
     .optional(),
+  privateValues: z.array(z.string()).optional(),
   observedMemoryReads: z.array(z.string()),
   observedReadContent: z.array(z.tuple([z.string(), z.string()])),
   untrustedTokenCount: z.number().int().nonnegative(),
@@ -884,6 +894,7 @@ export function serializeDetectionSession(session: DetectionSession): Serialized
       email: record.email,
       values: [...record.values],
     })),
+    privateValues: sortedStrings(session.privateValues),
     observedMemoryReads: sortedStrings(session.observedMemoryReads),
     observedReadContent: sortedEntries(session.observedReadContent),
     untrustedTokenCount: session.untrustedTokenCount,
@@ -1064,6 +1075,7 @@ function applySerializedSession(
   replaceSet(session.trustedSourcesAccessed, serialized.trustedSourcesAccessed);
   session.trustedCustomerRecords.length = 0;
   session.trustedCustomerRecords.push(...(serialized.trustedCustomerRecords ?? []));
+  replaceSet(session.privateValues, serialized.privateValues ?? []);
   replaceSet(session.observedMemoryReads, serialized.observedMemoryReads);
   replaceMap(
     session.observedReadContent,

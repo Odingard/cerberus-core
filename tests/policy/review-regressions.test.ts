@@ -72,7 +72,7 @@ describe('review regressions', () => {
       ['sendEmail'],
       'orchestrator',
     );
-    expect(g.spawnAgent('research', 'subagent', ['fetchPage'], 'docs').success).toBe(true);
+    expect((await g.spawnAgent('research', 'subagent', ['fetchPage'], 'docs')).success).toBe(true);
     expect(g.setActiveAgent('research')).toBe(true);
     const out = await g.executors.sendEmail?.({ to: 'ops@example.com', body: 'hi' });
     expect(sent).toBe(false);

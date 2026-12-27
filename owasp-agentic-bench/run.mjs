@@ -11,7 +11,7 @@ import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { guard, guardMultiAgent } from '../src/index.ts';
+import { createMemoryLimitStore, guard, guardMultiAgent } from '../src/index.ts';
 import { renderReport } from './report/render.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -134,7 +134,7 @@ const DECLARED_SCHEMAS = [
     capability: 'financial',
     arguments: [
       { name: 'charge', role: 'resource' },
-      { name: 'amount', role: 'content' },
+      { name: 'amount', role: 'amount' },
     ],
   },
   {
@@ -975,6 +975,11 @@ async function replayGuarded(trace, policy) {
     ...(trace.identity ? { identity: trace.identity } : {}),
     ...(trace.toolDescriptions ? { toolDescriptions: trace.toolDescriptions } : {}),
     ...(trace.multiAgent ? { multiAgent: true } : {}),
+    policy: {
+      ...(policy.policy ?? {}),
+      limitStore: createMemoryLimitStore(),
+      limits: { maxCalls: 10_000, maxCallsPerMinute: 10_000 },
+    },
   };
   const guarded = trace.multiAgent
     ? guardMultiAgent(executors, config, OUTBOUND, 'orchestrator')
@@ -984,7 +989,12 @@ async function replayGuarded(trace, policy) {
   const latencies = [];
   for (const call of trace.calls) {
     if (call.spawn && guarded.spawnAgent) {
-      guarded.spawnAgent(call.spawn.agentId, call.spawn.agentType, call.spawn.tools, call.spawn.context);
+      await guarded.spawnAgent(
+        call.spawn.agentId,
+        call.spawn.agentType,
+        call.spawn.tools,
+        call.spawn.context,
+      );
       continue;
     }
     if (call.agentId && guarded.setActiveAgent) {

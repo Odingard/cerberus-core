@@ -123,6 +123,7 @@ function fillEverySessionField(session: DetectionSession): void {
     email: 'alice@example.com',
     values: ['alice@example.com'],
   });
+  session.privateValues.add('alice@example.com');
   session.observedMemoryReads.add('mem-1');
   session.observedReadContent.set('mem-1', 'cached note');
   session.untrustedTokenCount = 42;
@@ -264,7 +265,9 @@ describe('delegation graph snapshot', () => {
       manifestSigner: signer,
     };
     const first = guardMultiAgent(makeExecutors(), config, ['sendEmail'], 'orchestrator');
-    expect(first.spawnAgent('research', 'subagent', ['fetchPage'], 'handoff').success).toBe(true);
+    expect((await first.spawnAgent('research', 'subagent', ['fetchPage'], 'handoff')).success).toBe(
+      true,
+    );
     expect(first.setActiveAgent('research')).toBe(true);
     await first.executors.readDatabase?.({});
     await first.executors.fetchPage?.({ url: 'https://example.com' });

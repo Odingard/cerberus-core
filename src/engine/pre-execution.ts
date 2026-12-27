@@ -13,6 +13,7 @@ import type { IsolationLevel, PolicyDecision } from '../policy/types.js';
 import type { ApprovalRuntime } from './approval.js';
 import { approvalBindingStillValid, requestApprovalHold } from './approval.js';
 import { isLegacyPreset, resolvePreset } from '../policy/defaults.js';
+import { consumeCallLimits } from '../policy/limits.js';
 
 export interface PreExecutionGateInput {
   readonly toolName: string;
@@ -72,7 +73,43 @@ export async function applyPreExecutionGate(
   });
   const signals = recordPolicySignals(input.session, input.turnId, input.toolName, decision);
 
+  const enforceLimits = async (
+    args: Record<string, unknown>,
+    current: PolicyDecision,
+  ): Promise<PreExecutionGateResult | undefined> => {
+    const limited = await consumeCallLimits({
+      toolName: input.toolName,
+      args,
+      capability: current.capability,
+      config: input.config,
+      session: input.session,
+    });
+    if (limited.allowed) {
+      return undefined;
+    }
+    const denied: PolicyDecision = {
+      ...current,
+      effect: 'deny',
+      reasons: [...current.reasons, limited.reason ?? 'Runtime limit exceeded.'],
+      signals: [...current.signals, 'LIMIT_EXCEEDED', 'POLICY_DENIED'],
+      highImpact: true,
+    };
+    signals.push(...recordPolicySignals(input.session, input.turnId, input.toolName, denied));
+    return {
+      blocked: true,
+      held: false,
+      releasedByApproval: false,
+      executionArgs: args,
+      decision: denied,
+      signals,
+    };
+  };
+
   if (isLegacyPreset(resolvePreset(input.config.policy))) {
+    const blockedByLimit = await enforceLimits(input.args, decision);
+    if (blockedByLimit !== undefined) {
+      return blockedByLimit;
+    }
     return {
       blocked: false,
       held: false,
@@ -156,6 +193,10 @@ export async function applyPreExecutionGate(
         signals,
       };
     }
+    const blockedByLimit = await enforceLimits(hold.approvedArguments, recheck);
+    if (blockedByLimit !== undefined) {
+      return blockedByLimit;
+    }
     return {
       blocked: false,
       held: true,
@@ -164,6 +205,11 @@ export async function applyPreExecutionGate(
       decision,
       signals,
     };
+  }
+
+  const blockedByLimit = await enforceLimits(input.args, decision);
+  if (blockedByLimit !== undefined) {
+    return blockedByLimit;
   }
 
   return {

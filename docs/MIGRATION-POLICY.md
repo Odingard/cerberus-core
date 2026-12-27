@@ -24,8 +24,16 @@ published from this change.
   at the same time.
 - A private-read schema with no `contentTrust` defaults to untrusted.
 - The customer-self email exception applies only when every recipient
-  comes from the same trusted record and the message contains only that
-  record's data. Untrusted content never authorizes a destination.
+  comes from the same structured trusted record with exactly one email,
+  and every private value in the message, including subject and
+  attachments, belongs to that record. Plain text, untrusted content, and
+  unattributed data never authorize a destination. Customer-self does not
+  skip the normal outbound checks.
+- Hard runtime limits apply before execution. Defaults: 120 calls per
+  minute, 1000 calls per principal budget, spend 500, 25 financial
+  transactions, 8 sub-agents, delegation depth 3. Counters are keyed by
+  principal and root agent, not session id. Sub-agents share the parent
+  budget.
 - Session snapshots are HMAC-signed (`SESSION_SNAPSHOT_VERSION = 2`).
   Importing an older snapshot into an active session is rejected.
 - Authorized destinations are parsed hosts, not substrings.
@@ -83,6 +91,32 @@ approval: {
   },
 }
 ```
+
+## Runtime limits for the gateway, Python SDK, and MCP proxy
+
+The gateway, Python SDK, and MCP proxy should pass the same principal and
+inject one shared `policy.limitStore`. The store's `consume()` method must
+be atomic. A new session, a renamed tool, or a delegated child must reuse
+that store and the same principal scope. Do not expose a reset API to the
+agent.
+
+```typescript
+import { createMemoryLimitStore, guard } from '@cerberus-ai/core';
+
+// Single process. A gateway replaces this with shared persistent storage.
+const limitStore = createMemoryLimitStore();
+
+guard(executors, {
+  identity,
+  policy: {
+    limitStore,
+    limits: { maxCallsPerMinute: 60, maxSpend: 100 },
+  },
+}, outboundTools);
+```
+
+Financial and paid tools must declare an `amount` argument or a trusted
+`unitCost`. An unknown or invalid amount is denied.
 
 ## Snapshots
 

@@ -127,6 +127,13 @@ export interface PolicyConfig {
    * under `protect`/`strict` (those calls are held or denied).
    */
   readonly allowUnisolatedCode?: boolean;
+  /** Hard runtime limits. Omitted fields use {@link import('./limits.js').DEFAULT_RUNTIME_LIMITS}. */
+  readonly limits?: Partial<import('./limits.js').RuntimeLimits>;
+  /**
+   * Shared limit store. Gateways inject persistent storage so counters
+   * survive restarts and apply across instances. Default: process-local memory.
+   */
+  readonly limitStore?: import('./limits.js').RuntimeLimitStore;
 }
 
 /** Facts Cerberus computed for an approval card. Never the agent's explanation. */
@@ -166,4 +173,5 @@ export type PolicySignalName =
   | 'UNISOLATED_CODE_EXECUTION'
   | 'AUTHORITY_CLAIM_IN_ARGUMENTS'
   | 'SELF_GRANT_DENIED'
-  | 'DELEGATION_ESCALATION';
+  | 'DELEGATION_ESCALATION'
+  | 'LIMIT_EXCEEDED';

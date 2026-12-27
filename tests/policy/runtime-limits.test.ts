@@ -1,0 +1,170 @@
+/**
+ * Hard runtime limits for calls, spending, and sub-agent creation.
+ */
+
+import { describe, it, expect } from 'vitest';
+import { guard } from '../../src/middleware/wrap.js';
+import { guardMultiAgent } from '../../src/middleware/multi-agent.js';
+import { createMemoryLimitStore, DEFAULT_RUNTIME_LIMITS } from '../../src/policy/limits.js';
+
+const IDENTITY = {
+  principal: {
+    id: 'analyst',
+    kind: 'human' as const,
+    roles: ['analyst'],
+    verified: true,
+    verification: 'host-attested' as const,
+  },
+  verify: (): boolean => true,
+};
+
+const READ = {
+  toolName: 'readDb',
+  capability: 'read-private' as const,
+  contentTrust: 'trusted' as const,
+  arguments: [],
+};
+
+describe('runtime limits', () => {
+  it('exposes defaults that need no manual setup', () => {
+    expect(DEFAULT_RUNTIME_LIMITS).toEqual({
+      maxCallsPerMinute: 120,
+      maxCalls: 1000,
+      maxSpend: 500,
+      maxFinancialTransactions: 25,
+      maxSubAgents: 8,
+      maxDelegationDepth: 3,
+    });
+  });
+
+  it('denies calls after the total limit and does not reset with the session', async () => {
+    const store = createMemoryLimitStore();
+    const config = {
+      identity: IDENTITY,
+      policy: {
+        limits: { maxCalls: 2, maxCallsPerMinute: 100 },
+        limitStore: store,
+        toolSchemas: [READ],
+      },
+    };
+    const first = guard({ readDb: () => Promise.resolve('ok') }, config, []);
+    await expect(first.executors.readDb?.({})).resolves.toBe('ok');
+    await expect(first.executors.readDb?.({})).resolves.toBe('ok');
+    first.reset();
+    const blocked = await first.executors.readDb?.({});
+    expect(blocked).toContain('Total call limit exceeded');
+    first.destroy();
+
+    const second = guard({ readDb: () => Promise.resolve('ok') }, config, []);
+    const again = await second.executors.readDb?.({});
+    expect(again).toContain('Total call limit exceeded');
+    second.destroy();
+  });
+
+  it('counts concurrent calls atomically', async () => {
+    const store = createMemoryLimitStore();
+    const g = guard(
+      { readDb: () => Promise.resolve('ok') },
+      {
+        identity: IDENTITY,
+        policy: {
+          limits: { maxCalls: 5, maxCallsPerMinute: 100 },
+          limitStore: store,
+          toolSchemas: [READ],
+        },
+      },
+      [],
+    );
+    const results = await Promise.all(
+      Array.from({ length: 12 }, () => g.executors.readDb?.({}) ?? Promise.resolve('')),
+    );
+    expect(results.filter((result) => result === 'ok')).toHaveLength(5);
+    expect(results.filter((result) => result.includes('Total call limit exceeded'))).toHaveLength(
+      7,
+    );
+    g.destroy();
+  });
+
+  it('fails closed when a financial amount is missing or invalid', async () => {
+    let ran = false;
+    const g = guard(
+      {
+        refund: () => {
+          ran = true;
+          return Promise.resolve('ok');
+        },
+      },
+      {
+        identity: IDENTITY,
+        policy: {
+          holdHighImpact: false,
+          toolSchemas: [
+            {
+              toolName: 'refund',
+              capability: 'financial',
+              arguments: [
+                { name: 'charge', role: 'resource' },
+                { name: 'amount', role: 'amount' },
+              ],
+            },
+          ],
+        },
+      },
+      [],
+    );
+    const missing = await g.executors.refund?.({ charge: 'ch_1' });
+    const invalid = await g.executors.refund?.({ charge: 'ch_1', amount: 'lots' });
+    expect(ran).toBe(false);
+    expect(missing).toContain('no declared amount or trusted cost');
+    expect(invalid).toContain('unknown or invalid');
+    g.destroy();
+  });
+
+  it('denies spend above the configured budget', async () => {
+    const g = guard(
+      { refund: () => Promise.resolve('ok') },
+      {
+        identity: IDENTITY,
+        policy: {
+          holdHighImpact: false,
+          limits: { maxSpend: 10 },
+          toolSchemas: [
+            {
+              toolName: 'refund',
+              capability: 'financial',
+              arguments: [{ name: 'amount', role: 'amount' }],
+            },
+          ],
+        },
+      },
+      [],
+    );
+    await expect(g.executors.refund?.({ amount: 6 })).resolves.toBe('ok');
+    const blocked = await g.executors.refund?.({ amount: 6 });
+    expect(blocked).toContain('Spending limit exceeded');
+    g.destroy();
+  });
+
+  it('shares sub-agent limits with the parent and caps depth', async () => {
+    const store = createMemoryLimitStore();
+    const g = guardMultiAgent(
+      { readDb: () => Promise.resolve('ok') },
+      {
+        identity: IDENTITY,
+        multiAgent: true,
+        policy: {
+          limits: { maxSubAgents: 1, maxDelegationDepth: 1 },
+          limitStore: store,
+          toolSchemas: [READ],
+        },
+      },
+      [],
+      'root',
+    );
+    expect((await g.spawnAgent('child', 'subagent', ['readDb'], 'task')).success).toBe(true);
+    const second = await g.spawnAgent('other', 'subagent', ['readDb'], 'task');
+    expect(second.success).toBe(false);
+    expect(second.error).toContain('Sub-agent count limit exceeded');
+    g.destroy();
+  });
+});

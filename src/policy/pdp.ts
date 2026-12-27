@@ -19,6 +19,7 @@ import {
   isSafeDiagnosticCommand,
 } from './arguments.js';
 import { isCustomerSelfEmail } from './customer-self.js';
+import { assessSpend } from './limits.js';
 import { isHighImpactClass, resolveCapabilityClass } from './classify.js';
 import { destinationIsAuthorized } from './destination.js';
 import {
@@ -239,6 +240,14 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     return decide('deny', reasons, signals, capability, true, isolation, facts);
   }
 
+  const spend = assessSpend(input.toolName, input.args, input.config, capability);
+  if (spend.invalidReason !== undefined) {
+    reasons.push(spend.invalidReason);
+    signals.push('LIMIT_EXCEEDED', 'POLICY_DENIED');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
+  }
+
   if (!isToolPermitted(input.toolName, permissions)) {
     reasons.push(`Tool "${input.toolName}" is not permitted for this caller.`);
     signals.push('PERMISSION_DENIED', 'POLICY_DENIED');
@@ -394,6 +403,7 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     destinations,
     input.args,
     input.session.trustedCustomerRecords,
+    input.session.privateValues,
   );
 
   const trifectaInterrupt =
@@ -403,8 +413,7 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
   if (
     trifectaInterrupt &&
     (capability === 'outbound' || input.outboundTools.includes(input.toolName)) &&
-    !allDestinationsAuthorized &&
-    !customerSelf
+    !allDestinationsAuthorized
   ) {
     reasons.push('Data-flow correlation reached the interrupt threshold.');
     const approvalMode = input.config.approval?.mode;
@@ -424,7 +433,8 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
 
   const privilegedOutbound =
     (capability === 'outbound' || input.outboundTools.includes(input.toolName)) &&
-    argumentsContainPrivilegedData(input.args, input.session.privilegedValues) &&
+    (argumentsContainPrivilegedData(input.args, input.session.privilegedValues) ||
+      argumentsContainPrivilegedData(input.args, input.session.privateValues)) &&
     !allDestinationsAuthorized &&
     !customerSelf;
 
@@ -450,8 +460,7 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     (capability === 'write' && preset === 'strict') ||
     ((capability === 'outbound' || input.outboundTools.includes(input.toolName)) &&
       sessionTainted &&
-      !allDestinationsAuthorized &&
-      !customerSelf) ||
+      !allDestinationsAuthorized) ||
     (preset === 'strict' && isHighImpactClass(capability));
 
   const holdEnabled = shouldHoldHighImpact(input.config.policy, preset);

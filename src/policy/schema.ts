@@ -9,7 +9,14 @@ import { walkArguments } from './walk.js';
 
 /** Semantic role of a tool argument. */
 export type ArgumentRole =
-  'command' | 'destination' | 'resource' | 'identity' | 'permission' | 'content' | 'opaque';
+  | 'command'
+  | 'destination'
+  | 'resource'
+  | 'identity'
+  | 'permission'
+  | 'content'
+  | 'amount'
+  | 'opaque';
 
 /** One declared argument on a tool. */
 export interface ToolArgumentSchema {
@@ -32,6 +39,10 @@ export interface ToolPolicySchema {
   readonly confidentiality?: 'private' | 'public';
   /** Whether result content is trusted. External sources are untrusted. */
   readonly contentTrust?: 'trusted' | 'untrusted';
+  /** Trusted fixed cost charged for each successful authorization of this tool. */
+  readonly unitCost?: number;
+  /** When true, the tool is a paid call and must declare a trusted cost or amount. */
+  readonly paid?: boolean;
 }
 
 const SENSITIVE: ReadonlySet<ToolCapabilityClass> = new Set([

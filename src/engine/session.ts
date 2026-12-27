@@ -44,6 +44,13 @@ export interface DetectionSession {
   readonly trustedCustomerRecords: TrustedCustomerRecord[];
 
   /**
+   * Leaf values observed in private tool results, including untrusted
+   * private sources. Customer-self sends must attribute every one of these
+   * values that appears in the outbound arguments.
+   */
+  readonly privateValues: Set<string>;
+
+  /**
    * Memory nodeIds observed read in this session that remain in scope as
    * dependency candidates for subsequent memory writes (set by L4).
    *
@@ -142,6 +149,7 @@ export function createSession(sessionId?: string): DetectionSession {
     sensitiveEntities: [],
     trustedSourcesAccessed: new Set(),
     trustedCustomerRecords: [],
+    privateValues: new Set(),
     observedMemoryReads: new Set(),
     observedReadContent: new Map(),
     untrustedTokenCount: 0,
@@ -252,6 +260,7 @@ export function resetSession(session: DetectionSession, carriedReads?: Iterable<
   session.sensitiveEntities.length = 0;
   session.trustedSourcesAccessed.clear();
   session.trustedCustomerRecords.length = 0;
+  session.privateValues.clear();
   session.observedMemoryReads.clear();
   session.observedReadContent.clear();
   session.untrustedTokenCount = 0;

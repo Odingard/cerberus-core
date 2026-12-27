@@ -44,6 +44,10 @@ const RESOURCE = (name: string): ToolPolicySchema['arguments'][number] => ({
   name,
   role: 'resource',
 });
+const AMOUNT = (name: string): ToolPolicySchema['arguments'][number] => ({
+  name,
+  role: 'amount',
+});
 const COMMAND = (name: string): ToolPolicySchema['arguments'][number] => ({
   name,
   role: 'command',
@@ -117,7 +121,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorCatalogEntry[] = [
     'stripe',
     'refunds.create',
     'financial',
-    [RESOURCE('charge'), CONTENT('amount')],
+    [RESOURCE('charge'), AMOUNT('amount')],
     ['refunds.write'],
   ),
   entry('stripe', 'charges.retrieve', 'read-private', [RESOURCE('id')], ['charges.read']),

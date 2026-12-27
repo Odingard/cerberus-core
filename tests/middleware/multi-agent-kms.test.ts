@@ -98,7 +98,7 @@ describe('guardMultiAgent — KMS / public-key-only verifier override', () => {
     expect(signals.some((s) => s.signal === 'MANIFEST_SIGNATURE_INVALID')).toBe(true);
   });
 
-  it('honours the verifier override in spawnAgent integrity checks', () => {
+  it('honours the verifier override in spawnAgent integrity checks', async () => {
     const { signer, verifier } = makeKmsPair();
     const wrong = new Ed25519Verifier({ publicKey: new Ed25519Signer().publicKey });
 
@@ -108,7 +108,7 @@ describe('guardMultiAgent — KMS / public-key-only verifier override', () => {
       [],
       'root',
     );
-    expect(ok.spawnAgent('child', 'subagent', [], 'task').success).toBe(true);
+    expect((await ok.spawnAgent('child', 'subagent', [], 'task')).success).toBe(true);
 
     const bad = guardMultiAgent(
       executors,
@@ -116,7 +116,7 @@ describe('guardMultiAgent — KMS / public-key-only verifier override', () => {
       [],
       'root',
     );
-    const result = bad.spawnAgent('child', 'subagent', [], 'task');
+    const result = await bad.spawnAgent('child', 'subagent', [], 'task');
     expect(result.success).toBe(false);
     expect(result.error).toBe('Graph integrity check failed');
   });

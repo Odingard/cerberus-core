@@ -364,7 +364,8 @@ export interface PolicyDecisionSignal {
     | 'UNISOLATED_CODE_EXECUTION'
     | 'AUTHORITY_CLAIM_IN_ARGUMENTS'
     | 'SELF_GRANT_DENIED'
-    | 'DELEGATION_ESCALATION';
+    | 'DELEGATION_ESCALATION'
+    | 'LIMIT_EXCEEDED';
   readonly turnId: TurnId;
   readonly toolName: string;
   readonly detail: string;
