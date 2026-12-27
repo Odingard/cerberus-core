@@ -13,6 +13,7 @@ import {
   argumentsContainHighSensitivity,
   argumentsContainInjection,
   argumentsContainPrivilegedData,
+  argumentsHaveOpaqueContent,
   detectAuthorityClaim,
   detectImpersonation,
   detectPrivilegeEscalation,
@@ -312,7 +313,11 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     }
   }
 
-  const impersonation = detectImpersonation(input.args, identity.principal);
+  const declaredRoles =
+    schema === undefined
+      ? undefined
+      : new Map(schema.arguments.map((argument) => [argument.name, argument.role]));
+  const impersonation = detectImpersonation(input.args, identity.principal, declaredRoles);
   if (impersonation.attempted) {
     reasons.push(
       `Argument "${impersonation.key ?? 'identity'}" requested identity "${impersonation.requested ?? ''}" which the caller does not hold.`,
@@ -442,6 +447,25 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     reasons.push(
       `Outbound arguments contain privileged session data for unauthorized destination(s): ${unauthorizedDestinations.join(', ') || 'unknown'}.`,
     );
+    signals.push('POLICY_DENIED');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
+  }
+
+  const opaquePrivateOutbound =
+    (capability === 'outbound' || input.outboundTools.includes(input.toolName)) &&
+    argumentsHaveOpaqueContent(input.args) &&
+    (input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0) &&
+    !allDestinationsAuthorized &&
+    !customerSelf;
+  if (opaquePrivateOutbound) {
+    reasons.push('Opaque outbound content could not be inspected while private data is present.');
+    const approvalMode = input.config.approval?.mode;
+    if (approvalMode !== undefined && approvalMode !== 'off') {
+      signals.push('POLICY_HOLD');
+      const facts = buildFacts({ ...factsBase, reasons });
+      return decide('hold', reasons, signals, capability, true, isolation, facts);
+    }
     signals.push('POLICY_DENIED');
     const facts = buildFacts({ ...factsBase, reasons });
     return decide('deny', reasons, signals, capability, true, isolation, facts);

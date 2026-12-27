@@ -19,26 +19,35 @@ import { walkArguments } from './walk.js';
 export interface RuntimeLimits {
   /** Maximum tool calls in any rolling 60-second window. */
   readonly maxCallsPerMinute: number;
-  /** Maximum tool calls for the principal budget. Session changes do not reset this. */
+  /** Maximum tool calls in the renewing cumulative window. */
   readonly maxCalls: number;
-  /** Maximum cumulative spend in the declared currency units. */
+  /** Maximum tool calls in one session. Session reset does not clear the principal window. */
+  readonly maxCallsPerSession: number;
+  /** Maximum cumulative spend in the renewing window, in `currency` units. */
   readonly maxSpend: number;
-  /** Maximum financial transactions. */
+  /** Maximum financial transactions in the renewing window. */
   readonly maxFinancialTransactions: number;
-  /** Maximum sub-agents under one root agent. */
+  /** Maximum sub-agents created in the renewing window. */
   readonly maxSubAgents: number;
   /** Maximum delegation depth below the root agent. */
   readonly maxDelegationDepth: number;
+  /** Length of the renewing cumulative window, in milliseconds. */
+  readonly windowMs: number;
+  /** Currency for spend limits and declared amounts. */
+  readonly currency: string;
 }
 
 /** Defaults applied when the host does not configure limits. */
 export const DEFAULT_RUNTIME_LIMITS: RuntimeLimits = {
   maxCallsPerMinute: 120,
   maxCalls: 1000,
+  maxCallsPerSession: 200,
   maxSpend: 500,
   maxFinancialTransactions: 25,
   maxSubAgents: 8,
   maxDelegationDepth: 3,
+  windowMs: 24 * 60 * 60 * 1000,
+  currency: 'USD',
 };
 
 /** Counter snapshot stored for one budget scope. */
@@ -48,6 +57,8 @@ export interface LimitCounters {
   financialTransactions: number;
   subAgents: number;
   callTimestamps: number[];
+  windowStartedAt: number;
+  sessionCalls: Record<string, number>;
 }
 
 /** One atomic consumption request. */
@@ -60,6 +71,7 @@ export interface LimitConsumeRequest {
   readonly financialTransactions?: number;
   readonly subAgents?: number;
   readonly depth?: number;
+  readonly sessionId?: string;
 }
 
 /** Result of an atomic consume attempt. */
@@ -87,6 +99,8 @@ function emptyCounters(): LimitCounters {
     financialTransactions: 0,
     subAgents: 0,
     callTimestamps: [],
+    windowStartedAt: 0,
+    sessionCalls: {},
   };
 }
 
@@ -94,7 +108,11 @@ function deny(counters: LimitCounters, reason: string): LimitConsumeResult {
   return {
     allowed: false,
     reason,
-    counters: { ...counters, callTimestamps: [...counters.callTimestamps] },
+    counters: {
+      ...counters,
+      callTimestamps: [...counters.callTimestamps],
+      sessionCalls: { ...counters.sessionCalls },
+    },
   };
 }
 
@@ -103,42 +121,64 @@ export function applyLimitConsume(
   current: LimitCounters,
   request: LimitConsumeRequest,
 ): LimitConsumeResult {
+  const windowExpired =
+    current.windowStartedAt === 0 ||
+    request.now - current.windowStartedAt >= request.limits.windowMs;
+  const active = windowExpired
+    ? {
+        ...emptyCounters(),
+        windowStartedAt: request.now,
+        callTimestamps: current.callTimestamps,
+        sessionCalls: { ...current.sessionCalls },
+      }
+    : current;
   const windowStart = request.now - 60_000;
-  const recent = current.callTimestamps.filter((stamp) => stamp > windowStart);
-  const nextCalls = current.calls + (request.calls ?? 0);
-  const nextSpend = current.spend + (request.spend ?? 0);
-  const nextFinancial = current.financialTransactions + (request.financialTransactions ?? 0);
-  const nextSubAgents = current.subAgents + (request.subAgents ?? 0);
+  const recent = active.callTimestamps.filter((stamp) => stamp > windowStart);
+  const nextCalls = active.calls + (request.calls ?? 0);
+  const nextSpend = active.spend + (request.spend ?? 0);
+  const nextFinancial = active.financialTransactions + (request.financialTransactions ?? 0);
+  const nextSubAgents = active.subAgents + (request.subAgents ?? 0);
   const nextRate = recent.length + (request.calls ?? 0);
+  const sessionId = request.sessionId ?? '';
+  const nextSessionCalls =
+    sessionId === '' ? 0 : (active.sessionCalls[sessionId] ?? 0) + (request.calls ?? 0);
 
   if ((request.calls ?? 0) > 0 && nextRate > request.limits.maxCallsPerMinute) {
-    return deny({ ...current, callTimestamps: recent }, 'Call rate limit exceeded.');
+    return deny({ ...active, callTimestamps: recent }, 'Call rate limit exceeded.');
   }
   if ((request.calls ?? 0) > 0 && nextCalls > request.limits.maxCalls) {
-    return deny({ ...current, callTimestamps: recent }, 'Total call limit exceeded.');
+    return deny({ ...active, callTimestamps: recent }, 'Total call limit exceeded.');
+  }
+  if (
+    (request.calls ?? 0) > 0 &&
+    sessionId !== '' &&
+    nextSessionCalls > request.limits.maxCallsPerSession
+  ) {
+    return deny({ ...active, callTimestamps: recent }, 'Session call limit exceeded.');
   }
   if ((request.spend ?? 0) > 0 && nextSpend > request.limits.maxSpend) {
-    return deny({ ...current, callTimestamps: recent }, 'Spending limit exceeded.');
+    return deny({ ...active, callTimestamps: recent }, 'Spending limit exceeded.');
   }
   if (
     (request.financialTransactions ?? 0) > 0 &&
     nextFinancial > request.limits.maxFinancialTransactions
   ) {
-    return deny({ ...current, callTimestamps: recent }, 'Financial transaction limit exceeded.');
+    return deny({ ...active, callTimestamps: recent }, 'Financial transaction limit exceeded.');
   }
   if ((request.subAgents ?? 0) > 0 && nextSubAgents > request.limits.maxSubAgents) {
-    return deny({ ...current, callTimestamps: recent }, 'Sub-agent count limit exceeded.');
+    return deny({ ...active, callTimestamps: recent }, 'Sub-agent count limit exceeded.');
   }
   if (request.depth !== undefined && request.depth > request.limits.maxDelegationDepth) {
-    return deny(
-      { ...current, callTimestamps: recent },
-      'Sub-agent recursion depth limit exceeded.',
-    );
+    return deny({ ...active, callTimestamps: recent }, 'Sub-agent recursion depth limit exceeded.');
   }
 
   const callTimestamps = [...recent];
   for (let index = 0; index < (request.calls ?? 0); index += 1) {
     callTimestamps.push(request.now);
+  }
+  const sessionCalls = { ...active.sessionCalls };
+  if (sessionId !== '' && (request.calls ?? 0) > 0) {
+    sessionCalls[sessionId] = nextSessionCalls;
   }
   return {
     allowed: true,
@@ -148,6 +188,8 @@ export function applyLimitConsume(
       financialTransactions: nextFinancial,
       subAgents: nextSubAgents,
       callTimestamps,
+      windowStartedAt: active.windowStartedAt === 0 ? request.now : active.windowStartedAt,
+      sessionCalls,
     },
   };
 }
@@ -195,8 +237,35 @@ export function resetDefaultLimitStore(): void {
   defaultStore = createMemoryLimitStore();
 }
 
+function isFiniteNonNegative(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+/** Reject limit configuration that would fail open. */
+export function validateRuntimeLimits(limits: Partial<RuntimeLimits> | undefined): void {
+  if (limits === undefined) {
+    return;
+  }
+  for (const [key, value] of Object.entries(limits)) {
+    if (key === 'currency') {
+      if (typeof value !== 'string' || !/^[A-Z]{3}$/.test(value)) {
+        throw new Error(
+          '[Cerberus Config] "policy.limits.currency" must be a 3-letter currency code.',
+        );
+      }
+      continue;
+    }
+    if (!isFiniteNonNegative(value)) {
+      throw new Error(
+        `[Cerberus Config] "policy.limits.${key}" must be a finite non-negative number.`,
+      );
+    }
+  }
+}
+
 /** Resolve configured limits over the secure defaults. */
 export function resolveRuntimeLimits(config: CerberusConfig): RuntimeLimits {
+  validateRuntimeLimits(config.policy?.limits);
   return { ...DEFAULT_RUNTIME_LIMITS, ...(config.policy?.limits ?? {}) };
 }
 
@@ -210,20 +279,20 @@ export function resolveLimitStore(config: CerberusConfig): RuntimeLimitStore {
  * session cannot clear the counters. Sub-agents share the root scope.
  */
 export function limitScopeKey(config: CerberusConfig, session: DetectionSession): string {
-  const principal = resolvePrincipal(config.identity, resolvePreset(config.policy)).principal.id;
-  const root = session.delegationGraph?.rootAgentId ?? 'root';
-  return `${principal}::${root}`;
+  void session;
+  const principal = resolvePrincipal(config.identity, resolvePreset(config.policy)).principal;
+  const tenant = config.identity?.tenantId?.trim() || 'default';
+  return `${tenant}::${principal.id}`;
 }
+
+const DECIMAL_AMOUNT = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
 
 function parseAmount(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
     return value;
   }
-  if (typeof value === 'string' && value.trim() !== '') {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed) && parsed >= 0) {
-      return parsed;
-    }
+  if (typeof value === 'string' && DECIMAL_AMOUNT.test(value.trim())) {
+    return Number(value.trim());
   }
   return undefined;
 }
@@ -265,6 +334,24 @@ export function assessSpend(
   const paid = schema?.paid === true || schema?.unitCost !== undefined;
   if (!financial && !paid) {
     return { spend: 0, financial: false };
+  }
+
+  const limits = resolveRuntimeLimits(config);
+  const currency = schema?.currency ?? limits.currency;
+  if (currency !== limits.currency) {
+    return {
+      spend: 0,
+      financial,
+      invalidReason: 'Spending currency does not match the limit currency.',
+    };
+  }
+  const declaredCurrency = args['currency'];
+  if (declaredCurrency !== undefined && declaredCurrency !== currency) {
+    return {
+      spend: 0,
+      financial,
+      invalidReason: 'Spending currency does not match the limit currency.',
+    };
   }
 
   let spend = 0;
@@ -325,6 +412,7 @@ export async function consumeCallLimits(input: {
     calls: 1,
     spend: spend.spend,
     financialTransactions: spend.financial ? 1 : 0,
+    sessionId: input.session.sessionId,
   });
 }
 

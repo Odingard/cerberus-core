@@ -45,6 +45,8 @@ export interface Principal {
  */
 export interface IdentityConfig {
   readonly principal: Principal;
+  /** Tenant that owns this principal. Limit counters are keyed by tenant and principal. */
+  readonly tenantId?: string;
   /** Optional host verifier. A false result fails closed. */
   readonly verify?: (principal: Principal) => boolean;
   /**

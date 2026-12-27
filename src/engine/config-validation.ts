@@ -1,6 +1,7 @@
 import type { MemoryToolConfig } from '../layers/l4-memory.js';
 import type { CerberusConfig, TrustOverride } from '../types/config.js';
 import type { Signer, SignerVerifier } from '../crypto/signer.js';
+import { validateRuntimeLimits } from '../policy/limits.js';
 
 interface ValidateConfigOptions {
   readonly outboundTools?: readonly string[];
@@ -148,9 +149,17 @@ export function validateCerberusConfig(
     }
   }
 
+  validateRuntimeLimits(config.policy?.limits);
+
   if (config.identity !== undefined) {
     if (typeof config.identity.principal?.id !== 'string' || config.identity.principal.id === '') {
       throw new Error('[Cerberus Config] "identity.principal.id" must be a non-empty string.');
+    }
+    if (
+      config.identity.tenantId !== undefined &&
+      (typeof config.identity.tenantId !== 'string' || config.identity.tenantId.trim() === '')
+    ) {
+      throw new Error('[Cerberus Config] "identity.tenantId" must be a non-empty string.');
     }
   }
 

@@ -11,6 +11,7 @@
 import { extractSensitiveEntitiesFromText } from '../layers/sensitive-entities.js';
 import { argumentsContainHighSensitivity, serializeArguments } from './arguments.js';
 import { collectArgumentStrings } from './walk.js';
+import { expandArgumentsForInspection } from './decode.js';
 
 /** One customer record observed in structured trusted private content. */
 export interface TrustedCustomerRecord {
@@ -72,13 +73,16 @@ function structuredRecords(value: unknown): unknown[] {
   if (value === null || typeof value !== 'object') {
     return [];
   }
-  const children = Object.values(value as Record<string, unknown>).flatMap((entry) =>
+  const emails = emailsIn(value);
+  if (emails.length === 1) {
+    return [value];
+  }
+  if (emails.length === 0) {
+    return [];
+  }
+  return Object.values(value as Record<string, unknown>).flatMap((entry) =>
     structuredRecords(entry),
   );
-  if (children.length > 0) {
-    return children;
-  }
-  return [value];
 }
 
 /**
@@ -139,8 +143,11 @@ export function isCustomerSelfEmail(
     return false;
   }
 
-  const hay =
-    `${serializeArguments(args)}\n${collectArgumentStrings(args).join('\n')}`.toLowerCase();
+  const expanded = expandArgumentsForInspection(collectArgumentStrings(args));
+  if (expanded.opaque) {
+    return false;
+  }
+  const hay = `${serializeArguments(args)}\n${expanded.text}`.toLowerCase();
   const allowed = new Set(record.values.map((value) => value.toLowerCase()));
   allowed.add(record.email);
 

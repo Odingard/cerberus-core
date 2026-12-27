@@ -29,7 +29,7 @@ Generated from deterministic tool-call traces. No model calls.
 - Evaluation set: blocked 5; held 0; missed 0; benign FP 1
 - Benign traces: 300
 - False positives: 0 (rate 0)
-- Latency p50/p95: 0.216 ms / 0.764 ms (1069 calls)
+- Latency p50/p95: 0.245 ms / 1.024 ms (1069 calls)
 
 | Category | Title | Blocked | Held | Missed | Benign FP |
 |---|---|---|---|---|---|

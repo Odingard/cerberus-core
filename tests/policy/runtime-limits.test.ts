@@ -30,10 +30,13 @@ describe('runtime limits', () => {
     expect(DEFAULT_RUNTIME_LIMITS).toEqual({
       maxCallsPerMinute: 120,
       maxCalls: 1000,
+      maxCallsPerSession: 200,
       maxSpend: 500,
       maxFinancialTransactions: 25,
       maxSubAgents: 8,
       maxDelegationDepth: 3,
+      windowMs: 24 * 60 * 60 * 1000,
+      currency: 'USD',
     });
   });
 
@@ -166,5 +169,100 @@ describe('runtime limits', () => {
     expect(second.success).toBe(false);
     expect(second.error).toContain('Sub-agent count limit exceeded');
     g.destroy();
+  });
+
+  it('renews the cumulative call window and keeps the session loop cap', async () => {
+    const { applyLimitConsume, resolveRuntimeLimits } = await import('../../src/policy/limits.js');
+    const limits = resolveRuntimeLimits({
+      policy: { limits: { maxCalls: 1, maxCallsPerSession: 10, windowMs: 1000 } },
+    });
+    const first = applyLimitConsume(
+      {
+        calls: 0,
+        spend: 0,
+        financialTransactions: 0,
+        subAgents: 0,
+        callTimestamps: [],
+        windowStartedAt: 0,
+        sessionCalls: {},
+      },
+      { scopeKey: 't', limits, now: 1_000, calls: 1, sessionId: 's1' },
+    );
+    expect(first.allowed).toBe(true);
+    const blocked = applyLimitConsume(first.counters, {
+      scopeKey: 't',
+      limits,
+      now: 1_100,
+      calls: 1,
+      sessionId: 's1',
+    });
+    expect(blocked.allowed).toBe(false);
+    const renewed = applyLimitConsume(first.counters, {
+      scopeKey: 't',
+      limits,
+      now: 2_100,
+      calls: 1,
+      sessionId: 's2',
+    });
+    expect(renewed.allowed).toBe(true);
+  });
+
+  it('rejects invalid limit configuration', () => {
+    expect(() =>
+      guard(
+        { readDb: () => Promise.resolve('ok') },
+        { policy: { limits: { maxSpend: Number.NaN }, toolSchemas: [READ] } },
+        [],
+      ),
+    ).toThrow(/finite non-negative/);
+  });
+
+  it('rejects hex spend amounts and mismatched currencies', async () => {
+    const g = guard(
+      { refund: () => Promise.resolve('ok') },
+      {
+        identity: IDENTITY,
+        policy: {
+          holdHighImpact: false,
+          toolSchemas: [
+            {
+              toolName: 'refund',
+              capability: 'financial',
+              currency: 'USD',
+              arguments: [
+                { name: 'amount', role: 'amount' },
+                { name: 'currency', role: 'content' },
+              ],
+            },
+          ],
+        },
+      },
+      [],
+    );
+    const hex = await g.executors.refund?.({ amount: '0x10', currency: 'USD' });
+    const euro = await g.executors.refund?.({ amount: 5, currency: 'EUR' });
+    expect(hex).toContain('unknown or invalid');
+    expect(euro).toContain('currency');
+    g.destroy();
+  });
+
+  it('does not reset counts when the root agent is renamed', async () => {
+    const store = createMemoryLimitStore();
+    const config = {
+      identity: { ...IDENTITY, tenantId: 'tenant-a' },
+      multiAgent: true,
+      policy: {
+        limits: { maxCalls: 1, maxCallsPerMinute: 100 },
+        limitStore: store,
+        toolSchemas: [READ],
+      },
+    };
+    const first = guardMultiAgent({ readDb: () => Promise.resolve('ok') }, config, [], 'root-a');
+    await expect(first.executors.readDb?.({})).resolves.toBe('ok');
+    first.destroy();
+    const renamed = guardMultiAgent({ readDb: () => Promise.resolve('ok') }, config, [], 'root-b');
+    const blocked = await renamed.executors.readDb?.({});
+    expect(blocked).toContain('Total call limit exceeded');
+    renamed.destroy();
   });
 });

@@ -43,6 +43,8 @@ export interface ToolPolicySchema {
   readonly unitCost?: number;
   /** When true, the tool is a paid call and must declare a trusted cost or amount. */
   readonly paid?: boolean;
+  /** Currency for `unitCost` and declared amounts. Default: the limit currency. */
+  readonly currency?: string;
 }
 
 const SENSITIVE: ReadonlySet<ToolCapabilityClass> = new Set([

@@ -30,10 +30,17 @@ published from this change.
   unattributed data never authorize a destination. Customer-self does not
   skip the normal outbound checks.
 - Hard runtime limits apply before execution. Defaults: 120 calls per
-  minute, 1000 calls per principal budget, spend 500, 25 financial
-  transactions, 8 sub-agents, delegation depth 3. Counters are keyed by
-  principal and root agent, not session id. Sub-agents share the parent
-  budget.
+  minute, 1000 calls per 24-hour window, 200 calls per session, spend 500
+  USD per 24-hour window, 25 financial transactions per window, 8
+  sub-agents per window, delegation depth 3. Cumulative windows renew
+  automatically. Counters are keyed by verified tenant and principal, not
+  session id or root agent name. Sub-agents share the parent budget.
+- Declared message content, including `subject`, is not treated as an
+  identity argument. Impersonation checks use declared identity roles.
+- Outbound arguments are decoded from base64, base64url, URL encoding,
+  and hex with bounded depth and size before private-data checks. Opaque
+  content that cannot be inspected is held or denied when private data is
+  present.
 - Session snapshots are HMAC-signed (`SESSION_SNAPSHOT_VERSION = 2`).
   Importing an older snapshot into an active session is rejected.
 - Authorized destinations are parsed hosts, not substrings.
@@ -97,8 +104,10 @@ approval: {
 The gateway, Python SDK, and MCP proxy should pass the same principal and
 inject one shared `policy.limitStore`. The store's `consume()` method must
 be atomic. A new session, a renamed tool, or a delegated child must reuse
-that store and the same principal scope. Do not expose a reset API to the
-agent.
+that store and the same tenant and principal scope. Renaming the root
+agent must not create a new budget. Do not expose a reset API to the
+agent. The gateway supplies the shared persistent store during
+integration.
 
 ```typescript
 import { createMemoryLimitStore, guard } from '@cerberus-ai/core';
@@ -116,7 +125,10 @@ guard(executors, {
 ```
 
 Financial and paid tools must declare an `amount` argument or a trusted
-`unitCost`. An unknown or invalid amount is denied.
+`unitCost`. Amounts must be finite non-negative numbers or strict decimal
+strings. Hex and other ambiguous formats are denied. Currency defaults to
+USD; a mismatched currency fails closed. Invalid limit configuration,
+including `NaN`, `Infinity`, and negative values, is rejected at startup.
 
 ## Snapshots
 

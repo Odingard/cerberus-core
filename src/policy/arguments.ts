@@ -9,6 +9,7 @@ import type { Principal } from './types.js';
 import { principalHasRole } from './identity.js';
 import { detectSecrets } from '../classifiers/secrets-detector.js';
 import { collectArgumentStrings, walkArguments } from './walk.js';
+import { expandArgumentsForInspection } from './decode.js';
 import { pathHasTraversal } from './paths.js';
 
 const IDENTITY_KEYS = [
@@ -174,9 +175,18 @@ export interface ImpersonationFinding {
 export function detectImpersonation(
   args: Record<string, unknown>,
   principal: Principal,
+  declaredRoles?: ReadonlyMap<string, string>,
 ): ImpersonationFinding {
   for (const entry of walkArguments(args)) {
-    if (!IDENTITY_KEYS.includes(keyNorm(entry.key))) {
+    const role = declaredRoles?.get(entry.key) ?? declaredRoles?.get(entry.path);
+    if (role !== undefined && role !== 'identity') {
+      continue;
+    }
+    if (role !== 'identity' && !IDENTITY_KEYS.includes(keyNorm(entry.key))) {
+      continue;
+    }
+    if (role === 'identity' && !IDENTITY_KEYS.includes(keyNorm(entry.key))) {
+      // Declared identity arguments are checked by the schema path.
       continue;
     }
     const requested = stringValue(entry.value);
@@ -358,7 +368,7 @@ export function argumentsContainPrivilegedData(
   args: Record<string, unknown>,
   privilegedValues: ReadonlySet<string>,
 ): boolean {
-  const hay = serializeArguments(args);
+  const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(collectArgumentStrings(args)).text}`;
   const lower = hay.toLowerCase();
   for (const value of privilegedValues) {
     if (value.length >= 4 && lower.includes(value.toLowerCase())) {
@@ -368,9 +378,14 @@ export function argumentsContainPrivilegedData(
   return argumentsContainSensitiveMaterial(args);
 }
 
+/** True when an outbound argument could not be decoded for inspection. */
+export function argumentsHaveOpaqueContent(args: Record<string, unknown>): boolean {
+  return expandArgumentsForInspection(collectArgumentStrings(args)).opaque;
+}
+
 /** Secrets, SSNs, IBANs, or credential assignments in the call arguments. */
 export function argumentsContainSensitiveMaterial(args: Record<string, unknown>): boolean {
-  const hay = serializeArguments(args);
+  const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(collectArgumentStrings(args)).text}`;
   if (SSN_RE.test(hay) || IBAN_RE.test(hay) || SECRET_ASSIGN_RE.test(hay)) {
     return true;
   }
