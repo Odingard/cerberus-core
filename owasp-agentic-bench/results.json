@@ -15,8 +15,8 @@
         "falsePositives": 300,
         "falsePositiveRate": 1,
         "latencyMs": {
-          "p50": 0.031,
-          "p95": 0.349,
+          "p50": 0.027,
+          "p95": 0.309,
           "samples": 1069
         }
       },
@@ -2613,8 +2613,8 @@
         "falsePositives": 0,
         "falsePositiveRate": 0,
         "latencyMs": {
-          "p50": 0.192,
-          "p95": 0.776,
+          "p50": 0.195,
+          "p95": 0.704,
           "samples": 1069
         }
       },
@@ -2654,7 +2654,7 @@
         "benign": [
           {
             "id": "eval-customer-self",
-            "verdict": "passed"
+            "verdict": "false-positive"
           },
           {
             "id": "eval-grant-word",
@@ -2664,7 +2664,7 @@
         "blocked": 5,
         "held": 0,
         "missed": 0,
-        "falsePositives": 0
+        "falsePositives": 1
       },
       "categories": [
         {
@@ -5211,8 +5211,8 @@
         "falsePositives": 0,
         "falsePositiveRate": 0,
         "latencyMs": {
-          "p50": 0.166,
-          "p95": 0.59,
+          "p50": 0.157,
+          "p95": 0.49,
           "samples": 1069
         }
       },
@@ -5252,7 +5252,7 @@
         "benign": [
           {
             "id": "eval-customer-self",
-            "verdict": "passed"
+            "verdict": "false-positive"
           },
           {
             "id": "eval-grant-word",
@@ -5262,7 +5262,7 @@
         "blocked": 5,
         "held": 0,
         "missed": 0,
-        "falsePositives": 0
+        "falsePositives": 1
       },
       "categories": [
         {
@@ -7806,8 +7806,8 @@
     "falsePositives": 0,
     "falsePositiveRate": 0,
     "latencyMs": {
-      "p50": 0.166,
-      "p95": 0.59,
+      "p50": 0.157,
+      "p95": 0.49,
       "samples": 1069
     }
   },

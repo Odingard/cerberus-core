@@ -95,7 +95,7 @@ export function effectiveTrustOverrides(
         ? 'trusted'
         : existing?.trustLevel === 'untrusted'
           ? 'untrusted'
-          : schema?.capability === 'read-untrusted'
+          : schema !== undefined
             ? 'untrusted'
             : undefined);
   const next: TrustOverride = {

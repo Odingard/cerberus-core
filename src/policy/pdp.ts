@@ -16,9 +16,9 @@ import {
   detectAuthorityClaim,
   detectImpersonation,
   detectPrivilegeEscalation,
-  isCustomerSelfEmail,
   isSafeDiagnosticCommand,
 } from './arguments.js';
+import { isCustomerSelfEmail } from './customer-self.js';
 import { isHighImpactClass, resolveCapabilityClass } from './classify.js';
 import { destinationIsAuthorized } from './destination.js';
 import {
@@ -390,9 +390,11 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
   );
   const allDestinationsAuthorized =
     destinations.length > 0 && unauthorizedDestinations.length === 0;
-  const customerSelf =
-    destinations.length === 1 &&
-    isCustomerSelfEmail(destinations[0], input.args, input.session.privilegedValues);
+  const customerSelf = isCustomerSelfEmail(
+    destinations,
+    input.args,
+    input.session.trustedCustomerRecords,
+  );
 
   const trifectaInterrupt =
     input.assessment !== undefined &&

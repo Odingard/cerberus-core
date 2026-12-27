@@ -22,6 +22,10 @@ published from this change.
 - Confidentiality and content trust are independent. Catalog reads such as
   mail, chat history, and repository content can be private and untrusted
   at the same time.
+- A private-read schema with no `contentTrust` defaults to untrusted.
+- The customer-self email exception applies only when every recipient
+  comes from the same trusted record and the message contains only that
+  record's data. Untrusted content never authorizes a destination.
 - Session snapshots are HMAC-signed (`SESSION_SNAPSHOT_VERSION = 2`).
   Importing an older snapshot into an active session is rejected.
 - Authorized destinations are parsed hosts, not substrings.

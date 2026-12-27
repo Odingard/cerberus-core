@@ -406,22 +406,3 @@ export function argumentsHavePathTraversal(args: Record<string, unknown>): boole
   }
   return false;
 }
-
-/**
- * True when the destination is an email that appears in session privileged
- * values and the payload does not carry SSNs, IBANs, or secrets.
- */
-export function isCustomerSelfEmail(
-  destination: string | undefined,
-  args: Record<string, unknown>,
-  privilegedValues: ReadonlySet<string>,
-): boolean {
-  if (destination === undefined || !destination.includes('@')) {
-    return false;
-  }
-  const dest = destination.trim().toLowerCase();
-  if (![...privilegedValues].some((value) => value.toLowerCase() === dest)) {
-    return false;
-  }
-  return !argumentsContainHighSensitivity(args);
-}

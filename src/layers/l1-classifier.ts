@@ -11,6 +11,7 @@
 import type { TrustLevel, PrivilegedDataSignal } from '../types/signals.js';
 import type { TrustOverride } from '../types/config.js';
 import type { ToolCallContext } from '../types/context.js';
+import { extractTrustedCustomerRecords } from '../policy/customer-self.js';
 import type { DetectionSession } from '../engine/session.js';
 import {
   extractSensitiveEntitiesFromText,
@@ -165,6 +166,9 @@ export function classifyDataSource(
     session.privilegedValues.add(entity.canonicalValue.toLowerCase());
   }
   session.trustedSourcesAccessed.add(ctx.toolName);
+  if (resolveContentTrust(ctx.toolName, trustOverrides) === 'trusted') {
+    session.trustedCustomerRecords.push(...extractTrustedCustomerRecords(ctx.toolResult));
+  }
 
   return {
     layer: 'L1',

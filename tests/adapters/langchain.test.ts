@@ -191,7 +191,7 @@ describe('guardLangChain', () => {
     expect(result.assessments[0].score).toBe(2);
   });
 
-  it('does not emit L2 for unlabeled tools when unknownToolPolicy is ignore', async () => {
+  it('treats a private-read schema with no contentTrust as untrusted even when unknownToolPolicy is ignore', async () => {
     const result = guardLangChain(makeTools(), {
       cerberus: {
         alertMode: 'alert',
@@ -204,8 +204,8 @@ describe('guardLangChain', () => {
     const readTool = result.tools.find((t) => t.name === 'readPrivateData')!;
     await readTool.invoke({});
 
-    expect(result.assessments[0].vector.l2).toBe(false);
-    expect(result.assessments[0].score).toBe(1);
+    expect(result.assessments[0].vector.l2).toBe(true);
+    expect(result.assessments[0].score).toBe(2);
   });
 
   it('should work with log alertMode (no blocking)', async () => {

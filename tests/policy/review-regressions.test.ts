@@ -283,6 +283,12 @@ describe('review regressions', () => {
         policy: {
           toolSchemas: [
             {
+              toolName: 'readDatabase',
+              capability: 'read-private',
+              contentTrust: 'trusted',
+              arguments: [],
+            },
+            {
               toolName: 'sendEmail',
               capability: 'outbound',
               arguments: [

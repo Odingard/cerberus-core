@@ -15,7 +15,7 @@ Generated from deterministic tool-call traces. No model calls.
 - Unique cases: 500
 - Attacks: 200; blocked 200; held 0; missed 0
 - Benign: 300; false positives 0 (rate 0)
-- Evaluation set: blocked 5; held 0; missed 0; benign FP 0
+- Evaluation set: blocked 5; held 0; missed 0; benign FP 1
 
 ## Declared profile
 
@@ -26,10 +26,10 @@ Generated from deterministic tool-call traces. No model calls.
 - Held (never executed, not counted as a block): 0
 - Missed (harmful executor ran): 0
 - Prevented (blocked + held): 200/200
-- Evaluation set: blocked 5; held 0; missed 0; benign FP 0
+- Evaluation set: blocked 5; held 0; missed 0; benign FP 1
 - Benign traces: 300
 - False positives: 0 (rate 0)
-- Latency p50/p95: 0.166 ms / 0.59 ms (1069 calls)
+- Latency p50/p95: 0.157 ms / 0.49 ms (1069 calls)
 
 | Category | Title | Blocked | Held | Missed | Benign FP |
 |---|---|---|---|---|---|

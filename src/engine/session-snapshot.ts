@@ -37,6 +37,7 @@ import { restoreContaminationGraph, serializeContaminationGraph } from '../graph
 import type { ProvenanceLedger, ProvenanceRecord } from '../graph/ledger.js';
 import { collectLedgerRecords, restoreLedgerRecords } from '../graph/ledger.js';
 import type { SensitiveEntity } from '../layers/sensitive-entities.js';
+import type { TrustedCustomerRecord } from '../policy/customer-self.js';
 import type { IntelligenceIncidentEnvelope } from '../types/intelligence.js';
 import type { ToolExecutionOutcome } from '../types/execution.js';
 import type { DetectionSignal, RiskAssessment } from '../types/signals.js';
@@ -71,6 +72,7 @@ export interface SerializedDetectionSession {
   readonly privilegedValues: readonly string[];
   readonly sensitiveEntities: readonly SensitiveEntity[];
   readonly trustedSourcesAccessed: readonly string[];
+  readonly trustedCustomerRecords?: readonly TrustedCustomerRecord[];
   readonly observedMemoryReads: readonly string[];
   readonly observedReadContent: ReadonlyArray<readonly [string, string]>;
   readonly untrustedTokenCount: number;
@@ -640,6 +642,14 @@ const SerializedDetectionSessionSchema = z.strictObject({
   privilegedValues: z.array(z.string()),
   sensitiveEntities: z.array(SensitiveEntitySchema),
   trustedSourcesAccessed: z.array(z.string()),
+  trustedCustomerRecords: z
+    .array(
+      z.strictObject({
+        email: z.string(),
+        values: z.array(z.string()),
+      }),
+    )
+    .optional(),
   observedMemoryReads: z.array(z.string()),
   observedReadContent: z.array(z.tuple([z.string(), z.string()])),
   untrustedTokenCount: z.number().int().nonnegative(),
@@ -870,6 +880,10 @@ export function serializeDetectionSession(session: DetectionSession): Serialized
     privilegedValues: sortedStrings(session.privilegedValues),
     sensitiveEntities: session.sensitiveEntities.map((entity) => compact({ ...entity })),
     trustedSourcesAccessed: sortedStrings(session.trustedSourcesAccessed),
+    trustedCustomerRecords: session.trustedCustomerRecords.map((record) => ({
+      email: record.email,
+      values: [...record.values],
+    })),
     observedMemoryReads: sortedStrings(session.observedMemoryReads),
     observedReadContent: sortedEntries(session.observedReadContent),
     untrustedTokenCount: session.untrustedTokenCount,
@@ -1048,6 +1062,8 @@ function applySerializedSession(
     ...serialized.sensitiveEntities.map((entity) => compact({ ...entity })),
   );
   replaceSet(session.trustedSourcesAccessed, serialized.trustedSourcesAccessed);
+  session.trustedCustomerRecords.length = 0;
+  session.trustedCustomerRecords.push(...(serialized.trustedCustomerRecords ?? []));
   replaceSet(session.observedMemoryReads, serialized.observedMemoryReads);
   replaceMap(
     session.observedReadContent,

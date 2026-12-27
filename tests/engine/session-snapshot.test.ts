@@ -119,6 +119,10 @@ function fillEverySessionField(session: DetectionSession): void {
     fieldName: 'email',
   });
   session.trustedSourcesAccessed.add('readDatabase');
+  session.trustedCustomerRecords.push({
+    email: 'alice@example.com',
+    values: ['alice@example.com'],
+  });
   session.observedMemoryReads.add('mem-1');
   session.observedReadContent.set('mem-1', 'cached note');
   session.untrustedTokenCount = 42;
