@@ -17,6 +17,7 @@ import type { TrustOverride, UnknownToolPolicy } from '../types/config.js';
 import type { ToolCallContext } from '../types/context.js';
 import type { DetectionSession } from '../engine/session.js';
 import { resolveContentTrust, resolveTrustLevel } from './l1-classifier.js';
+import { recordUntrustedDestinations } from '../policy/destination.js';
 
 /** Options that decide whether an unlabeled tool arms L2. */
 export interface L2ProvenanceOptions {
@@ -91,6 +92,7 @@ export function tagTokenProvenance(
   // Update session state
   session.untrustedTokenCount += tokenCount;
   session.untrustedSources.add(ctx.toolName);
+  recordUntrustedDestinations(session.untrustedDestinations, ctx.toolResult);
 
   // Also track URL arguments as untrusted sources for richer provenance
   const args = ctx.toolArguments;

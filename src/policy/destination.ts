@@ -6,6 +6,8 @@
  * `ops.example.com.attacker.com` does not match `ops.example.com`.
  */
 
+import { decodeArgumentText } from './decode.js';
+
 export interface ParsedDestination {
   readonly raw: string;
   readonly host: string;
@@ -92,4 +94,73 @@ export function destinationIsAuthorized(
     }
     return parsed.host === allowed || parsed.host.endsWith(`.${allowed}`);
   });
+}
+
+const EMAIL_FIND_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const URL_FIND_RE = /https?:\/\/[^\s<>"']+/gi;
+
+function normalizeObservedDestination(value: string): string {
+  return value
+    .trim()
+    .replace(/[),.;:]+$/g, '')
+    .toLowerCase();
+}
+
+/** Email addresses and URLs observed in untrusted content. */
+export function extractDestinationsFromText(text: string): string[] {
+  const found = new Set<string>();
+  const decoded = decodeArgumentText(text).text;
+  for (const source of [text, decoded]) {
+    for (const match of source.matchAll(EMAIL_FIND_RE)) {
+      const normalized = normalizeObservedDestination(match[0] ?? '');
+      if (normalized.length > 0 && parseDestination(normalized) !== undefined) {
+        found.add(normalized);
+      }
+    }
+    for (const match of source.matchAll(URL_FIND_RE)) {
+      const normalized = normalizeObservedDestination(match[0] ?? '');
+      if (normalized.length > 0 && parseDestination(normalized) !== undefined) {
+        found.add(normalized);
+      }
+    }
+  }
+  return [...found];
+}
+
+/** Record destinations that untrusted content asked the agent to use. */
+export function recordUntrustedDestinations(observed: Set<string>, text: string): void {
+  for (const destination of extractDestinationsFromText(text)) {
+    observed.add(destination);
+  }
+}
+
+/**
+ * True when the outbound destination was supplied by untrusted content.
+ * Matching is exact on the normalized address or URL, never a host substring.
+ */
+export function destinationSuppliedByUntrusted(
+  destination: string,
+  observed: ReadonlySet<string>,
+): boolean {
+  if (observed.size === 0) {
+    return false;
+  }
+  const needle = normalizeObservedDestination(destination);
+  if (observed.has(needle)) {
+    return true;
+  }
+  const parsed = parseDestination(destination);
+  if (parsed === undefined) {
+    return false;
+  }
+  for (const entry of observed) {
+    if (normalizeObservedDestination(entry) === needle) {
+      return true;
+    }
+    const other = parseDestination(entry);
+    if (other !== undefined && other.raw.trim().toLowerCase() === parsed.raw.trim().toLowerCase()) {
+      return true;
+    }
+  }
+  return false;
 }

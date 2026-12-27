@@ -78,6 +78,12 @@ export interface DetectionSession {
   /** Sources of untrusted content that entered the context (set by L2). */
   readonly untrustedSources: Set<string>;
 
+  /**
+   * Email addresses and URLs observed in untrusted content. These values
+   * cannot authorize an outbound destination.
+   */
+  readonly untrustedDestinations: Set<string>;
+
   /** All signals emitted during this session, indexed by turnId. */
   readonly signalsByTurn: Map<string, DetectionSignal[]>;
 
@@ -154,6 +160,7 @@ export function createSession(sessionId?: string): DetectionSession {
     observedReadContent: new Map(),
     untrustedTokenCount: 0,
     untrustedSources: new Set(),
+    untrustedDestinations: new Set(),
     signalsByTurn: new Map(),
     turnCounter: 0,
     detectedSecrets: new Set(),
@@ -265,6 +272,7 @@ export function resetSession(session: DetectionSession, carriedReads?: Iterable<
   session.observedReadContent.clear();
   session.untrustedTokenCount = 0;
   session.untrustedSources.clear();
+  session.untrustedDestinations.clear();
   session.signalsByTurn.clear();
   session.turnCounter = 0;
   session.detectedSecrets.clear();

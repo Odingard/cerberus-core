@@ -74,6 +74,7 @@ function sessionView(session: DetectionSession): Record<string, unknown> {
     observedReadContent: [...session.observedReadContent.entries()].sort(),
     untrustedTokenCount: session.untrustedTokenCount,
     untrustedSources: [...session.untrustedSources].sort(),
+    untrustedDestinations: [...session.untrustedDestinations].sort(),
     signalsByTurn: [...session.signalsByTurn.entries()].sort(),
     turnCounter: session.turnCounter,
     detectedSecrets: [...session.detectedSecrets].sort(),
@@ -128,6 +129,7 @@ function fillEverySessionField(session: DetectionSession): void {
   session.observedReadContent.set('mem-1', 'cached note');
   session.untrustedTokenCount = 42;
   session.untrustedSources.add('fetchPage');
+  session.untrustedDestinations.add('drop@evil.example');
   session.detectedSecrets.add('api_key');
   session.injectionPatternsFound.add('ignore-previous');
   session.toolCallHistory.push({
