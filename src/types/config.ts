@@ -10,6 +10,9 @@ import type { EnforcementConfig } from '../enforcement/types.js';
 import type { VerdictWeightConfig } from '../intelligence-validation/types.js';
 import type { Signer, SignerVerifier, Verifier } from '../crypto/signer.js';
 import type { RelevanceScorer } from '../layers/read-relevance.js';
+import type { ApprovalFacts, IdentityConfig, PolicyConfig } from '../policy/types.js';
+
+export type { IdentityConfig, PolicyConfig } from '../policy/types.js';
 
 /** Alert mode determines the maximum action Cerberus will take. */
 export type AlertMode = 'log' | 'alert' | 'interrupt';
@@ -48,7 +51,16 @@ export type LogConfig = ConsoleLogConfig | FileLogConfig | WebhookLogConfig;
 /** Per-tool trust override. */
 export interface TrustOverride {
   readonly toolName: string;
+  /**
+   * Legacy combined label. `trusted` means private and content-trusted.
+   * Prefer `confidentiality` and `contentTrust` when a source is both
+   * private and untrusted, such as inbound mail.
+   */
   readonly trustLevel: 'trusted' | 'untrusted';
+  /** Whether the result may contain private data. Independent of content trust. */
+  readonly confidentiality?: 'private' | 'public';
+  /** Whether the result content is trusted. Independent of confidentiality. */
+  readonly contentTrust?: 'trusted' | 'untrusted';
 }
 
 /**
@@ -150,8 +162,8 @@ export interface AuthorityConfig {
   readonly declaredPurpose?: string;
 }
 
-/** Approval-hold mode for guarded outbound calls. */
-export type ApprovalMode = 'off' | 'on-trifecta' | 'always-outbound';
+/** Approval-hold mode for guarded calls. */
+export type ApprovalMode = 'off' | 'on-trifecta' | 'always-outbound' | 'high-impact';
 
 /** Decision returned by an approval callback. */
 export interface ApprovalDecision {
@@ -160,9 +172,15 @@ export interface ApprovalDecision {
   readonly nonce: string;
   /** Must echo {@link ApprovalRequest.bindingHash}. */
   readonly bindingHash: string;
+  /** Authenticated human approver. Required on approve. Agents cannot approve. */
+  readonly approverId?: string;
+  readonly approverKind?: 'human';
+  readonly approverVerified?: boolean;
+  /** Ed25519 signature over the canonical approval payload. Required to approve. */
+  readonly signature?: string;
 }
 
-/** Payload handed to the approval callback before a held outbound call runs. */
+/** Payload handed to the approval callback before a held call runs. */
 export interface ApprovalRequest {
   readonly sessionId: string;
   readonly agentId?: string;
@@ -171,6 +189,12 @@ export interface ApprovalRequest {
   readonly turnId: string;
   readonly bindingHash: string;
   readonly nonce: string;
+  /** Epoch-ms after which this request must be treated as expired. */
+  readonly expiresAt?: number;
+  /** Facts Cerberus computed. Never the agent's explanation. */
+  readonly facts?: ApprovalFacts;
+  /** Authenticated human or host identity expected to decide, when known. */
+  readonly approverHint?: string;
 }
 
 /**
@@ -181,6 +205,19 @@ export interface ApprovalConfig {
   readonly mode: ApprovalMode;
   readonly timeoutMs: number;
   readonly request: (req: ApprovalRequest) => Promise<ApprovalDecision>;
+  /**
+   * Optional host verifier for the approver. A false result fails closed.
+   * When omitted, `approverVerified` must still be true and the approver
+   * must not be the acting agent.
+   */
+  readonly verifyApprover?: (decision: ApprovalDecision, request: ApprovalRequest) => boolean;
+  /**
+   * Public key used to verify approval signatures. The runtime never holds
+   * the approver private key.
+   */
+  readonly verificationKey?: string;
+  /** Approver identities allowed to release a hold. */
+  readonly authorizedApprovers?: readonly string[];
 }
 
 /** Main configuration for cerberus.guard(). */
@@ -376,9 +413,38 @@ export interface CerberusConfig {
   }) => void;
 
   /**
-   * Argument-bound approval hold for outbound calls. Default: off.
+   * Argument-bound approval hold. Default under the protect preset:
+   * high-impact actions are held when a callback is configured, and
+   * denied when no callback is configured (fail closed).
    * `on-trifecta` holds a call that would otherwise interrupt.
    * `always-outbound` holds every outbound call.
+   * `high-impact` holds execute, identity, financial, write, and
+   * unauthorized outbound calls.
    */
   readonly approval?: ApprovalConfig;
+
+  /**
+   * Caller identity used by the pre-execution policy decision.
+   * Tool arguments cannot replace this identity.
+   */
+  readonly identity?: IdentityConfig;
+
+  /**
+   * Action policy. Default preset is `protect`: every tool call is
+   * decided before execution. Set `preset: 'legacy-trifecta'` to restore
+   * the 3.2 trifecta-only path during migration.
+   */
+  readonly policy?: PolicyConfig;
+
+  /**
+   * HMAC secret used to sign session snapshots. When omitted, `guard()`
+   * generates a process-local secret. Cross-process restore requires the
+   * same secret.
+   */
+  readonly snapshotSecret?: string;
+  /**
+   * File path for a persistent snapshot secret. Created with mode 0600
+   * when missing so snapshots survive process restart.
+   */
+  readonly snapshotSecretPath?: string;
 }

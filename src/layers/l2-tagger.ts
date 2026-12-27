@@ -16,7 +16,7 @@ import type { UntrustedTokensSignal } from '../types/signals.js';
 import type { TrustOverride, UnknownToolPolicy } from '../types/config.js';
 import type { ToolCallContext } from '../types/context.js';
 import type { DetectionSession } from '../engine/session.js';
-import { resolveTrustLevel } from './l1-classifier.js';
+import { resolveContentTrust, resolveTrustLevel } from './l1-classifier.js';
 
 /** Options that decide whether an unlabeled tool arms L2. */
 export interface L2ProvenanceOptions {
@@ -38,6 +38,13 @@ export function treatsAsUntrustedForL2(
   trustOverrides: readonly TrustOverride[],
   options: L2ProvenanceOptions = {},
 ): boolean {
+  const contentTrust = resolveContentTrust(toolName, trustOverrides);
+  if (contentTrust === 'trusted') {
+    return false;
+  }
+  if (contentTrust === 'untrusted') {
+    return true;
+  }
   const trustLevel = resolveTrustLevel(toolName, trustOverrides);
   if (trustLevel === 'trusted') {
     return false;

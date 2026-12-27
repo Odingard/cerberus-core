@@ -48,6 +48,8 @@ export type {
   ApprovalDecision,
   ApprovalRequest,
   ApprovalConfig,
+  IdentityConfig,
+  PolicyConfig,
   MemoryDependencyGateConfig,
   ProvenanceSummaryConfig,
   ProvenanceSummaryKind,
@@ -62,7 +64,59 @@ export { formatBlockedToolMessage } from './types/execution.js';
 
 export { guard } from './middleware/wrap.js';
 export type { GuardResult, MemoryGuardOptions } from './middleware/wrap.js';
-export { canonicalApprovalJson, computeApprovalBindingHash } from './engine/approval.js';
+export {
+  canonicalApprovalJson,
+  computeApprovalBindingHash,
+  signApprovalDecision,
+} from './engine/approval.js';
+
+export { evaluatePolicy } from './policy/pdp.js';
+export { resolvePrincipal, PROCESS_LOCAL_PRINCIPAL } from './policy/identity.js';
+export {
+  isPermissionSubset,
+  reduceDelegatedTools,
+  DEFAULT_ROOT_PERMISSIONS,
+} from './policy/permissions.js';
+export {
+  inferCapabilityClass,
+  resolveCapabilityClass,
+  suggestToolCapabilities,
+  confirmToolCapabilities,
+} from './policy/classify.js';
+export { destinationIsAuthorized, parseDestination } from './policy/destination.js';
+export type {
+  ToolCapabilityClass,
+  PolicyEffect,
+  PolicyPreset,
+  Principal,
+  AgentPermissions,
+  IsolationLevel,
+  ToolExecutionContract,
+  ApprovalFacts,
+  PolicyDecision,
+} from './policy/types.js';
+export { createIsolatedCodeRunner, probeNamespaceIsolation } from './execution/isolation.js';
+export type {
+  IsolationCapabilities,
+  IsolatedRunResult,
+  IsolatedCodeRunnerOptions,
+} from './execution/isolation.js';
+export { creditedIsolation, EXTERNAL_TOOL_ISOLATION_REQUIREMENTS } from './execution/contract.js';
+export { CONNECTOR_CATALOG, groupUnknownTools, resolveCatalogSchema } from './policy/catalog.js';
+export { DEFAULT_CUSTOMER_VISIBLE_FIELDS } from './policy/customer-self.js';
+export type { ToolPolicySchema, ArgumentRole, ToolArgumentSchema } from './policy/schema.js';
+export {
+  DEFAULT_RUNTIME_LIMITS,
+  createMemoryLimitStore,
+  resolveRuntimeLimits,
+} from './policy/limits.js';
+export type {
+  RuntimeLimits,
+  RuntimeLimitStore,
+  LimitConsumeRequest,
+  LimitConsumeResult,
+  LimitCounters,
+} from './policy/limits.js';
 
 // Serializable detection-session snapshot (move a live session between processes).
 export {

@@ -19,6 +19,7 @@ import { guard } from './wrap.js';
 import type { GuardResult } from './wrap.js';
 import { computeCoverageCommitment } from '../engine/coverage.js';
 import { deriveEnforcementPosture } from '../graph/enforcement-posture.js';
+import { agentDepth, consumeSpawnLimits } from '../policy/limits.js';
 
 /** Result of spawning a sub-agent. */
 export interface SpawnAgentResult {
@@ -44,7 +45,7 @@ export interface MultiAgentGuardResult extends GuardResult {
     tools: readonly string[],
     context: string,
     parentAgentId?: string,
-  ) => SpawnAgentResult;
+  ) => Promise<SpawnAgentResult>;
 
   /** Get the current delegation graph. */
   readonly getDelegationGraph: () => DelegationGraph;
@@ -130,13 +131,13 @@ export function guardMultiAgent(
 
   const liveGraph = (): DelegationGraph => session.delegationGraph ?? delegationGraph;
 
-  const spawnAgent = (
+  const spawnAgent = async (
     agentId: string,
     spawnAgentType: AgentType,
     tools: readonly string[],
     context: string,
     parentAgentId?: string,
-  ): SpawnAgentResult => {
+  ): Promise<SpawnAgentResult> => {
     const graph = liveGraph();
     const parentId = parentAgentId ?? rootAgentId;
 
@@ -151,12 +152,32 @@ export function guardMultiAgent(
       return { success: false, error: `Agent '${agentId}' already exists in the graph` };
     }
 
+    const parentNode = graph.nodes.get(parentId);
+    const parentTools = parentNode?.declaredTools ?? [];
+    const reducedTools = tools.filter((tool) => parentTools.includes(tool));
+    if (reducedTools.length !== tools.length) {
+      return {
+        success: false,
+        error:
+          'Delegation can only reduce permissions: child tools must be a subset of the parent.',
+      };
+    }
+
+    const limited = await consumeSpawnLimits({
+      config,
+      session,
+      depth: agentDepth(session, parentId) + 1,
+    });
+    if (!limited.allowed) {
+      return { success: false, error: limited.reason ?? 'Sub-agent limit exceeded.' };
+    }
+
     const added = addAgent(
       graph,
       {
         agentId,
         agentType: spawnAgentType,
-        declaredTools: tools,
+        declaredTools: reducedTools,
         riskState: { l1: false, l2: false, l3: false },
       },
       parentId,

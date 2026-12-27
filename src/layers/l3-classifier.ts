@@ -14,6 +14,7 @@ import type { ToolCallContext } from '../types/context.js';
 import type { DetectionSession } from '../engine/session.js';
 import type { SensitiveEntity } from './sensitive-entities.js';
 import { matchesSensitiveEntityInText } from './sensitive-entities.js';
+import { destinationIsAuthorized } from '../policy/destination.js';
 
 /** Destination field names to look for in tool arguments. */
 const DESTINATION_FIELDS = [
@@ -253,35 +254,7 @@ export function isAuthorizedDestination(
   if (authorizedDestinations.length === 0 || destination === 'unknown') {
     return false;
   }
-
-  const domain = extractDomainFromDestination(destination);
-  if (!domain) {
-    return false;
-  }
-
-  return authorizedDestinations.some((auth) => {
-    const authLower = auth.toLowerCase();
-    return domain === authLower || domain.endsWith(`.${authLower}`);
-  });
-}
-
-/**
- * Extract the domain portion from a destination (email or URL).
- */
-function extractDomainFromDestination(destination: string): string | null {
-  // Email address
-  const atIndex = destination.indexOf('@');
-  if (atIndex > 0) {
-    return destination.slice(atIndex + 1).toLowerCase();
-  }
-
-  // URL
-  try {
-    const url = new URL(destination);
-    return url.hostname.toLowerCase();
-  } catch {
-    return null;
-  }
+  return destinationIsAuthorized(destination, authorizedDestinations);
 }
 
 /** Recursively collect string values from a nested structure. */

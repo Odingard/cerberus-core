@@ -35,6 +35,38 @@ import { computeCoverageReport, formatCoverageWarning } from '../engine/coverage
 import type { SessionSnapshot } from '../engine/session-snapshot.js';
 import { exportSessionSnapshot, importSessionSnapshot } from '../engine/session-snapshot.js';
 import { createApprovalRuntime } from '../engine/approval.js';
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolveCapabilityClass } from '../policy/classify.js';
+import { resolveToolSchema } from '../policy/resolve-schema.js';
+
+function resolveSnapshotSecret(config: CerberusConfig): string {
+  if (config.snapshotSecret !== undefined && config.snapshotSecret.length > 0) {
+    return config.snapshotSecret;
+  }
+  const envSecret = process.env['CERBERUS_SNAPSHOT_SECRET'];
+  if (envSecret !== undefined && envSecret.length > 0) {
+    return envSecret;
+  }
+  if (config.snapshotSecretPath !== undefined && config.snapshotSecretPath.length > 0) {
+    if (existsSync(config.snapshotSecretPath)) {
+      return readFileSync(config.snapshotSecretPath, 'utf8').trim();
+    }
+    const created = randomBytes(32).toString('hex');
+    writeFileSync(config.snapshotSecretPath, created, { mode: 0o600 });
+    return created;
+  }
+  return '';
+}
+
+function requireSnapshotSecret(secret: string): string {
+  if (secret.length === 0) {
+    throw new Error(
+      '[Cerberus] snapshotSecret, snapshotSecretPath, or CERBERUS_SNAPSHOT_SECRET is required to export or import session state.',
+    );
+  }
+  return secret;
+}
 
 /** Options for L4 memory contamination tracking. */
 export interface MemoryGuardOptions {
@@ -208,8 +240,33 @@ export function guard(
   const memoryTools = memoryOptions?.memoryTools ?? [];
   const useMemory = config.memoryTracking === true && memoryTools.length > 0;
   const recorder = memoryOptions?.recorder;
-  const approvalRuntime = config.approval !== undefined ? createApprovalRuntime() : undefined;
-
+  const approvalRuntime = createApprovalRuntime();
+  const snapshotSecret = resolveSnapshotSecret(config);
+  let inflightReads = 0;
+  const readWaiters: Array<() => void> = [];
+  const notifyReads = (): void => {
+    if (inflightReads === 0) {
+      for (const waiter of readWaiters.splice(0)) {
+        waiter();
+      }
+    }
+  };
+  const waitForReads = async (): Promise<void> => {
+    while (inflightReads > 0) {
+      await new Promise<void>((resolve) => {
+        readWaiters.push(resolve);
+      });
+    }
+  };
+  const runRead = async <T>(fn: () => Promise<T>): Promise<T> => {
+    inflightReads += 1;
+    try {
+      return await fn();
+    } finally {
+      inflightReads -= 1;
+      notifyReads();
+    }
+  };
   const graph = useMemory ? createContaminationGraph() : undefined;
   // Provenance ledger (dependency inversion): use an injected durable ledger
   // (@cerberus-ai/enterprise) when provided, else the basic in-memory open
@@ -222,7 +279,7 @@ export function guard(
   const wrappedExecutors: Record<string, ToolExecutorFn> = {};
 
   for (const [toolName, executor] of Object.entries(executors)) {
-    wrappedExecutors[toolName] = interceptToolCall(
+    const intercepted = interceptToolCall(
       toolName,
       executor,
       session,
@@ -247,6 +304,28 @@ export function guard(
       recorder,
       approvalRuntime,
     );
+    const schema = resolveToolSchema(toolName, config.policy);
+    const capability =
+      schema?.capability ??
+      resolveCapabilityClass({
+        toolName,
+        outboundTools,
+        ...(config.policy?.toolClasses !== undefined
+          ? { toolClasses: config.policy.toolClasses }
+          : {}),
+        ...(config.trustOverrides !== undefined ? { trustOverrides: config.trustOverrides } : {}),
+        ...(memoryTools.length > 0
+          ? { memoryTools: memoryTools.map((tool) => tool.toolName) }
+          : {}),
+      });
+    const isRead = capability === 'read-private' || capability === 'read-untrusted';
+    wrappedExecutors[toolName] = (args): Promise<string> =>
+      isRead
+        ? runRead(() => intercepted(args))
+        : (async (): Promise<string> => {
+            await waitForReads();
+            return intercepted(args);
+          })();
   }
 
   // Reset clears session + assessments but preserves graph/ledger (cross-session
@@ -291,6 +370,7 @@ export function guard(
       lastIncident,
       ...(graph !== undefined ? { graph } : {}),
       ...(ledger !== undefined ? { ledger } : {}),
+      snapshotSecret: requireSnapshotSecret(snapshotSecret),
     });
 
   const setTurnOrigin = (origin: TurnOriginInput): void => {
@@ -313,6 +393,7 @@ export function guard(
           : {}),
         ...(graph !== undefined ? { graph } : {}),
         ...(ledger !== undefined ? { ledger } : {}),
+        snapshotSecret: requireSnapshotSecret(snapshotSecret),
       },
       snapshot,
     );

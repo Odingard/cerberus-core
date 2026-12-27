@@ -14,6 +14,7 @@ import { verifyGraphIntegrity } from '../../src/graph/delegation.js';
 import { guardMultiAgent } from '../../src/middleware/multi-agent.js';
 import { guard } from '../../src/middleware/wrap.js';
 import type { CerberusConfig } from '../../src/types/config.js';
+import { COMMON_TEST_SCHEMAS } from '../helpers/schemas.js';
 
 /**
  * Build a sign-only adapter (no `verify()` — the typical KMS/HSM shape) plus
@@ -38,6 +39,7 @@ const executors = {
 const baseConfig: CerberusConfig = {
   alertMode: 'alert',
   multiAgent: true,
+  policy: { toolClasses: { noop: 'read-private' }, toolSchemas: COMMON_TEST_SCHEMAS },
   agentType: 'orchestrator',
 };
 
@@ -96,7 +98,7 @@ describe('guardMultiAgent — KMS / public-key-only verifier override', () => {
     expect(signals.some((s) => s.signal === 'MANIFEST_SIGNATURE_INVALID')).toBe(true);
   });
 
-  it('honours the verifier override in spawnAgent integrity checks', () => {
+  it('honours the verifier override in spawnAgent integrity checks', async () => {
     const { signer, verifier } = makeKmsPair();
     const wrong = new Ed25519Verifier({ publicKey: new Ed25519Signer().publicKey });
 
@@ -106,7 +108,7 @@ describe('guardMultiAgent — KMS / public-key-only verifier override', () => {
       [],
       'root',
     );
-    expect(ok.spawnAgent('child', 'subagent', [], 'task').success).toBe(true);
+    expect((await ok.spawnAgent('child', 'subagent', [], 'task')).success).toBe(true);
 
     const bad = guardMultiAgent(
       executors,
@@ -114,7 +116,7 @@ describe('guardMultiAgent — KMS / public-key-only verifier override', () => {
       [],
       'root',
     );
-    const result = bad.spawnAgent('child', 'subagent', [], 'task');
+    const result = await bad.spawnAgent('child', 'subagent', [], 'task');
     expect(result.success).toBe(false);
     expect(result.error).toBe('Graph integrity check failed');
   });

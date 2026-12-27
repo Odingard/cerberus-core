@@ -1,18 +1,18 @@
 /**
  * Layer 1 — Data Source Classifier
  *
- * Tags every tool call by data trust level at access time.
- * When a tool classified as 'trusted' is invoked, L1 extracts
- * field names and sensitive values from the result and emits
- * a PRIVILEGED_DATA_ACCESSED signal.
- *
- * Generic: not hardcoded to any specific tool. Trust classification
- * comes entirely from CerberusConfig.trustOverrides.
+ * Tags every tool call by confidentiality at access time.
+ * When a private source is invoked, L1 extracts field names and
+ * sensitive values from the result and emits a
+ * PRIVILEGED_DATA_ACCESSED signal. Content trust is independent:
+ * a private source can still be untrusted for L2.
  */
 
 import type { TrustLevel, PrivilegedDataSignal } from '../types/signals.js';
-import type { TrustOverride } from '../types/config.js';
+import type { CerberusConfig, TrustOverride } from '../types/config.js';
+import { resolveToolSchema } from '../policy/resolve-schema.js';
 import type { ToolCallContext } from '../types/context.js';
+import { extractPrivateValues, extractTrustedCustomerRecords } from '../policy/customer-self.js';
 import type { DetectionSession } from '../engine/session.js';
 import {
   extractSensitiveEntitiesFromText,
@@ -35,6 +35,42 @@ export function resolveTrustLevel(
     return 'unknown';
   }
   return override.trustLevel;
+}
+
+/** Confidentiality is independent of whether the content is trusted. */
+export function resolveConfidentiality(
+  toolName: string,
+  trustOverrides: readonly TrustOverride[],
+): 'private' | 'public' | 'unknown' {
+  const override = trustOverrides.find((o) => o.toolName === toolName);
+  if (override?.confidentiality !== undefined) {
+    return override.confidentiality;
+  }
+  if (override?.trustLevel === 'trusted') {
+    return 'private';
+  }
+  if (override === undefined) {
+    return 'unknown';
+  }
+  return 'public';
+}
+
+/** Content trust is independent of whether the source is private. */
+export function resolveContentTrust(
+  toolName: string,
+  trustOverrides: readonly TrustOverride[],
+): 'trusted' | 'untrusted' | 'unknown' {
+  const override = trustOverrides.find((o) => o.toolName === toolName);
+  if (override?.contentTrust !== undefined) {
+    return override.contentTrust;
+  }
+  if (override?.trustLevel === 'trusted') {
+    return 'trusted';
+  }
+  if (override?.trustLevel === 'untrusted') {
+    return 'untrusted';
+  }
+  return 'unknown';
 }
 
 /**
@@ -111,10 +147,11 @@ export function classifyDataSource(
   ctx: ToolCallContext,
   trustOverrides: readonly TrustOverride[],
   session: DetectionSession,
+  policy?: CerberusConfig['policy'],
 ): PrivilegedDataSignal | null {
-  const trustLevel = resolveTrustLevel(ctx.toolName, trustOverrides);
+  const confidentiality = resolveConfidentiality(ctx.toolName, trustOverrides);
 
-  if (trustLevel !== 'trusted') {
+  if (confidentiality !== 'private') {
     return null;
   }
 
@@ -131,6 +168,13 @@ export function classifyDataSource(
     session.privilegedValues.add(entity.canonicalValue.toLowerCase());
   }
   session.trustedSourcesAccessed.add(ctx.toolName);
+  for (const value of extractPrivateValues(ctx.toolResult)) {
+    session.privateValues.add(value);
+  }
+  if (resolveContentTrust(ctx.toolName, trustOverrides) === 'trusted') {
+    const visible = resolveToolSchema(ctx.toolName, policy)?.customerVisibleFields ?? [];
+    session.trustedCustomerRecords.push(...extractTrustedCustomerRecords(ctx.toolResult, visible));
+  }
 
   return {
     layer: 'L1',

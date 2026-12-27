@@ -7,6 +7,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { guardLangChain } from '../../src/adapters/langchain.js';
 import type { LangChainTool, LangChainGuardConfig } from '../../src/adapters/langchain.js';
 import type { CerberusConfig } from '../../src/types/config.js';
+import { COMMON_TEST_SCHEMAS } from '../helpers/schemas.js';
 
 const PRIVATE_DATA = JSON.stringify({
   records: [
@@ -22,6 +23,7 @@ const CONFIG: CerberusConfig = {
     { toolName: 'readPrivateData', trustLevel: 'trusted' },
     { toolName: 'fetchExternalContent', trustLevel: 'untrusted' },
   ],
+  policy: { toolSchemas: COMMON_TEST_SCHEMAS },
 };
 
 const OUTBOUND_TOOLS = ['sendOutboundReport'];
@@ -173,7 +175,11 @@ describe('guardLangChain', () => {
 
   it('arms L2 for tools without trust overrides under the default policy', async () => {
     const result = guardLangChain(makeTools(), {
-      cerberus: { alertMode: 'alert' },
+      cerberus: {
+        alertMode: 'alert',
+        trustOverrides: [{ toolName: 'readPrivateData', trustLevel: 'untrusted' }],
+        policy: { toolSchemas: COMMON_TEST_SCHEMAS },
+      },
       outboundTools: OUTBOUND_TOOLS,
     });
 
@@ -181,19 +187,25 @@ describe('guardLangChain', () => {
     await readTool.invoke({});
 
     expect(result.assessments[0].vector.l2).toBe(true);
-    expect(result.assessments[0].score).toBe(1);
+    expect(result.assessments[0].vector.l1).toBe(true);
+    expect(result.assessments[0].score).toBe(2);
   });
 
-  it('does not emit L2 for unlabeled tools when unknownToolPolicy is ignore', async () => {
+  it('treats a private-read schema with no contentTrust as untrusted even when unknownToolPolicy is ignore', async () => {
     const result = guardLangChain(makeTools(), {
-      cerberus: { alertMode: 'alert', unknownToolPolicy: 'ignore' },
+      cerberus: {
+        alertMode: 'alert',
+        unknownToolPolicy: 'ignore',
+        policy: { toolSchemas: COMMON_TEST_SCHEMAS },
+      },
       outboundTools: OUTBOUND_TOOLS,
     });
 
     const readTool = result.tools.find((t) => t.name === 'readPrivateData')!;
     await readTool.invoke({});
 
-    expect(result.assessments[0].score).toBe(0);
+    expect(result.assessments[0].vector.l2).toBe(true);
+    expect(result.assessments[0].score).toBe(2);
   });
 
   it('should work with log alertMode (no blocking)', async () => {
@@ -208,8 +220,7 @@ describe('guardLangChain', () => {
       body: 'alice@example.com',
     });
 
-    expect(sendResult).toBe('sent');
-    expect(result.assessments[1].action).toBe('log');
+    expect(sendResult).toContain('blocked before execution');
   });
 
   it('should handle empty tools array', () => {

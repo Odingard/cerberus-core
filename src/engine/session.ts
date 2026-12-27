@@ -10,6 +10,7 @@ import type { SessionId, DetectionSignal } from '../types/signals.js';
 import type { TurnOrigin, TurnOriginInput } from '../types/context.js';
 import type { DelegationGraph } from '../graph/delegation.js';
 import type { SensitiveEntity } from '../layers/sensitive-entities.js';
+import type { TrustedCustomerRecord } from '../policy/customer-self.js';
 
 /** Monotonic counter to guarantee unique session IDs even within the same millisecond. */
 let sessionSeq = 0;
@@ -35,6 +36,19 @@ export interface DetectionSession {
 
   /** Tool names classified as trusted that have been accessed. */
   readonly trustedSourcesAccessed: Set<string>;
+
+  /**
+   * Customer records read from content-trusted private sources. Only these
+   * records may authorize a customer-self destination.
+   */
+  readonly trustedCustomerRecords: TrustedCustomerRecord[];
+
+  /**
+   * Leaf values observed in private tool results, including untrusted
+   * private sources. Customer-self sends must attribute every one of these
+   * values that appears in the outbound arguments.
+   */
+  readonly privateValues: Set<string>;
 
   /**
    * Memory nodeIds observed read in this session that remain in scope as
@@ -134,6 +148,8 @@ export function createSession(sessionId?: string): DetectionSession {
     privilegedValues: new Set(),
     sensitiveEntities: [],
     trustedSourcesAccessed: new Set(),
+    trustedCustomerRecords: [],
+    privateValues: new Set(),
     observedMemoryReads: new Set(),
     observedReadContent: new Map(),
     untrustedTokenCount: 0,
@@ -243,6 +259,8 @@ export function resetSession(session: DetectionSession, carriedReads?: Iterable<
   session.privilegedValues.clear();
   session.sensitiveEntities.length = 0;
   session.trustedSourcesAccessed.clear();
+  session.trustedCustomerRecords.length = 0;
+  session.privateValues.clear();
   session.observedMemoryReads.clear();
   session.observedReadContent.clear();
   session.untrustedTokenCount = 0;

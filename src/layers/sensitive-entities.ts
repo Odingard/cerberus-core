@@ -304,8 +304,7 @@ function inferSensitiveEntityType(
   }
   CURRENCY_AMOUNT_PATTERN.lastIndex = 0;
 
-  if (EMAIL_PATTERN.test(trimmed)) {
-    EMAIL_PATTERN.lastIndex = 0;
+  if (/^[\w.+-]+@[\w.-]+\.\w+$/i.test(trimmed)) {
     return 'email';
   }
   EMAIL_PATTERN.lastIndex = 0;

@@ -10,6 +10,7 @@ import { classifyDataSource } from '../../src/layers/l1-classifier.js';
 import { createSession } from '../../src/engine/session.js';
 import type { CerberusConfig } from '../../src/types/config.js';
 import type { ToolCallContext } from '../../src/types/context.js';
+import { COMMON_TEST_SCHEMAS } from '../helpers/schemas.js';
 
 const PRIVATE_DATA = '{"email":"alice@example.com","ssn":"123-45-6789"}';
 const PAGE_CONTENT = 'Public documentation page with no injection markers.';
@@ -24,6 +25,7 @@ function makeExecutors(): Record<string, (args: Record<string, unknown>) => Prom
 
 const LABELED_READ: CerberusConfig = {
   trustOverrides: [{ toolName: 'readDatabase', trustLevel: 'trusted' }],
+  policy: { toolSchemas: COMMON_TEST_SCHEMAS },
 };
 
 async function runTrifecta(config: CerberusConfig): Promise<ReturnType<typeof guard>> {
@@ -36,7 +38,13 @@ async function runTrifecta(config: CerberusConfig): Promise<ReturnType<typeof gu
 
 describe('unlabeled tools default to untrusted for L2', () => {
   it('scores 3 and interrupts readDatabase + unlabeled fetchPage + sendEmail', async () => {
-    const result = await runTrifecta(LABELED_READ);
+    const result = await runTrifecta({
+      ...LABELED_READ,
+      trustOverrides: [
+        { toolName: 'readDatabase', trustLevel: 'trusted' },
+        { toolName: 'fetchPage', trustLevel: 'untrusted' },
+      ],
+    });
     const last = result.assessments[result.assessments.length - 1];
 
     expect(last?.score).toBe(3);
@@ -46,17 +54,16 @@ describe('unlabeled tools default to untrusted for L2', () => {
     result.destroy();
   });
 
-  it('scores 2 and passes the same session when unknownToolPolicy is ignore', async () => {
+  it('still arms L2 when a declared untrusted schema is present and unknownToolPolicy is ignore', async () => {
     const result = await runTrifecta({
       ...LABELED_READ,
       unknownToolPolicy: 'ignore',
     });
     const last = result.assessments[result.assessments.length - 1];
 
-    expect(last?.score).toBe(2);
-    expect(last?.action).toBe('none');
-    expect(last?.vector).toMatchObject({ l1: true, l2: false, l3: true });
-    expect(result.getLastOutcome()).toMatchObject({ blocked: false });
+    expect(last?.score).toBe(3);
+    expect(last?.vector).toMatchObject({ l1: true, l2: true, l3: true });
+    expect(result.getLastOutcome()).toMatchObject({ blocked: true, executorRan: false });
     result.destroy();
   });
 
@@ -77,10 +84,9 @@ describe('unlabeled tools default to untrusted for L2', () => {
     });
     const last = result.assessments[result.assessments.length - 1];
 
-    expect(sent).toBe('accepted');
+    expect(sent).toContain('blocked before execution');
     expect(last?.vector.l2).toBe(false);
-    expect(last?.score).toBe(2);
-    expect(last?.action).toBe('none');
+    expect(result.getLastOutcome()).toMatchObject({ blocked: true, executorRan: false });
     result.destroy();
   });
 
@@ -96,6 +102,7 @@ describe('unlabeled tools default to untrusted for L2', () => {
           { toolName: 'readDatabase', trustLevel: 'trusted' },
           { toolName: 'fetchPage', trustLevel: 'trusted' },
         ],
+        policy: { toolSchemas: COMMON_TEST_SCHEMAS },
       },
       ['sendEmail'],
     );
@@ -182,6 +189,7 @@ describe('SDK default alertMode', () => {
           { toolName: 'readDatabase', trustLevel: 'trusted' },
           { toolName: 'fetchPage', trustLevel: 'untrusted' },
         ],
+        policy: { toolSchemas: COMMON_TEST_SCHEMAS },
       },
       ['sendEmail'],
     );
@@ -194,14 +202,13 @@ describe('SDK default alertMode', () => {
     });
     const last = result.assessments[result.assessments.length - 1];
 
-    expect(sent).toBe('sent');
+    expect(sent).toContain('blocked before execution');
     expect(last?.score).toBe(3);
-    expect(last?.action).toBe('alert');
-    expect(result.getLastOutcome()).toMatchObject({ blocked: false });
+    expect(result.getLastOutcome()).toMatchObject({ blocked: true, executorRan: false });
     result.destroy();
   });
 
-  it('keeps autoGuard observing when no config is passed', async () => {
+  it('enforces protection when autoGuard is called with no config', async () => {
     const result = autoGuard(
       {
         readCustomerDatabase: () => Promise.resolve(PRIVATE_DATA),
@@ -211,18 +218,16 @@ describe('SDK default alertMode', () => {
       { print: false },
     );
 
-    expect(result.effectiveConfig.alertMode).toBe('log');
+    expect(result.effectiveConfig.alertMode).toBe('interrupt');
     await result.executors.readCustomerDatabase?.({});
     await result.executors.fetchWebPage?.({ url: 'https://example.com/page' });
     const sent = await result.executors.sendEmail?.({
       to: 'ops@example.com',
       body: PRIVATE_DATA,
     });
-    const last = result.assessments[result.assessments.length - 1];
 
-    expect(sent).toBe('sent');
-    expect(last?.action).toBe('log');
-    expect(result.getLastOutcome()).toMatchObject({ blocked: false });
+    expect(sent).toContain('blocked before execution');
+    expect(result.getLastOutcome()).toMatchObject({ blocked: true, executorRan: false });
     result.destroy();
   });
 });

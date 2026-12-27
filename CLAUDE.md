@@ -39,6 +39,8 @@ src/
   index.ts                  # public entry (dist/index.js)
   internal.ts               # internal-only exports
   engine/                   # core inspection engine + decision path
+  policy/                   # pre-execution PDP, identity, permissions
+  execution/                # isolated runner + external tool contract
   layers/                   # L1 (privileged data) · L2 (untrusted content) · L3 (outbound)
   graph/                    # provenance / authorship / delegation graph
   crypto/                   # signing + verification adapters

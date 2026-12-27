@@ -20,6 +20,8 @@
  *     block.
  */
 
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
 import { z } from 'zod';
 
 import type { Verifier } from '../crypto/signer.js';
@@ -30,14 +32,12 @@ import {
   restoreDelegationGraph,
   serializeDelegationGraph,
 } from '../graph/delegation.js';
-import type {
-  ContaminationGraph,
-  SerializedContaminationGraph,
-} from '../graph/contamination.js';
+import type { ContaminationGraph, SerializedContaminationGraph } from '../graph/contamination.js';
 import { restoreContaminationGraph, serializeContaminationGraph } from '../graph/contamination.js';
 import type { ProvenanceLedger, ProvenanceRecord } from '../graph/ledger.js';
 import { collectLedgerRecords, restoreLedgerRecords } from '../graph/ledger.js';
 import type { SensitiveEntity } from '../layers/sensitive-entities.js';
+import type { TrustedCustomerRecord } from '../policy/customer-self.js';
 import type { IntelligenceIncidentEnvelope } from '../types/intelligence.js';
 import type { ToolExecutionOutcome } from '../types/execution.js';
 import type { DetectionSignal, RiskAssessment } from '../types/signals.js';
@@ -49,7 +49,7 @@ import type {
 } from './session.js';
 
 /** Current snapshot schema version. Bump when the payload shape changes. */
-export const SESSION_SNAPSHOT_VERSION = 1 as const;
+export const SESSION_SNAPSHOT_VERSION = 2 as const;
 
 /** Why a snapshot was rejected. */
 export type SessionSnapshotErrorCode = 'INVALID_SNAPSHOT' | 'INCOMPATIBLE_VERSION';
@@ -72,6 +72,8 @@ export interface SerializedDetectionSession {
   readonly privilegedValues: readonly string[];
   readonly sensitiveEntities: readonly SensitiveEntity[];
   readonly trustedSourcesAccessed: readonly string[];
+  readonly trustedCustomerRecords?: readonly TrustedCustomerRecord[];
+  readonly privateValues?: readonly string[];
   readonly observedMemoryReads: readonly string[];
   readonly observedReadContent: ReadonlyArray<readonly [string, string]>;
   readonly untrustedTokenCount: number;
@@ -114,6 +116,8 @@ export interface SessionSnapshot {
   readonly lastOutcome?: ToolExecutionOutcome;
   readonly lastIncident?: IntelligenceIncidentEnvelope;
   readonly memory?: SerializedMemoryState;
+  /** HMAC-SHA256 of the canonical snapshot body. */
+  readonly mac: string;
 }
 
 /** Live guard fields captured alongside the detection session. */
@@ -124,6 +128,7 @@ export interface GuardSnapshotSource {
   readonly lastIncident: IntelligenceIncidentEnvelope | undefined;
   readonly graph?: ContaminationGraph;
   readonly ledger?: ProvenanceLedger;
+  readonly snapshotSecret: string;
 }
 
 /** Live guard fields restored from a snapshot. */
@@ -135,6 +140,7 @@ export interface GuardSnapshotTarget {
   readonly manifestVerifier?: Verifier;
   readonly graph?: ContaminationGraph;
   readonly ledger?: ProvenanceLedger;
+  readonly snapshotSecret: string;
 }
 
 const TrustLevelSchema = z.enum(['trusted', 'untrusted', 'unknown']);
@@ -421,6 +427,102 @@ const DetectionSignalCoreSchema = z.discriminatedUnion('signal', [
     turnTs: z.number(),
     timestamp: z.number(),
   }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('POLICY_DENIED'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('POLICY_HOLD'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('IDENTITY_UNVERIFIED'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('PERMISSION_DENIED'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('IMPERSONATION_ATTEMPT'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('PRIVILEGE_ESCALATION'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('DANGEROUS_CODE_EXECUTION'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('UNISOLATED_CODE_EXECUTION'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('AUTHORITY_CLAIM_IN_ARGUMENTS'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('SELF_GRANT_DENIED'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('DELEGATION_ESCALATION'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('LIMIT_EXCEEDED'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
 ]);
 
 const DetectionSignalSchema = z.intersection(
@@ -447,6 +549,8 @@ const ToolExecutionOutcomeSchema = z.strictObject({
   blocked: z.boolean(),
   executorRan: z.boolean(),
   phase: z.enum(['preflight', 'post-execution', 'context-window']),
+  policyEffect: z.enum(['allow', 'deny', 'hold']).optional(),
+  held: z.boolean().optional(),
 });
 
 const IntelligenceIncidentEnvelopeSchema = z.strictObject({
@@ -547,6 +651,15 @@ const SerializedDetectionSessionSchema = z.strictObject({
   privilegedValues: z.array(z.string()),
   sensitiveEntities: z.array(SensitiveEntitySchema),
   trustedSourcesAccessed: z.array(z.string()),
+  trustedCustomerRecords: z
+    .array(
+      z.strictObject({
+        email: z.string(),
+        values: z.array(z.string()),
+      }),
+    )
+    .optional(),
+  privateValues: z.array(z.string()).optional(),
   observedMemoryReads: z.array(z.string()),
   observedReadContent: z.array(z.tuple([z.string(), z.string()])),
   untrustedTokenCount: z.number().int().nonnegative(),
@@ -616,6 +729,7 @@ const SessionSnapshotSchema = z.strictObject({
   lastOutcome: ToolExecutionOutcomeSchema.optional(),
   lastIncident: IntelligenceIncidentEnvelopeSchema.optional(),
   memory: SerializedMemoryStateSchema.optional(),
+  mac: z.string().min(1),
 });
 
 function sortedStrings(values: Iterable<string>): string[] {
@@ -776,6 +890,11 @@ export function serializeDetectionSession(session: DetectionSession): Serialized
     privilegedValues: sortedStrings(session.privilegedValues),
     sensitiveEntities: session.sensitiveEntities.map((entity) => compact({ ...entity })),
     trustedSourcesAccessed: sortedStrings(session.trustedSourcesAccessed),
+    trustedCustomerRecords: session.trustedCustomerRecords.map((record) => ({
+      email: record.email,
+      values: [...record.values],
+    })),
+    privateValues: sortedStrings(session.privateValues),
     observedMemoryReads: sortedStrings(session.observedMemoryReads),
     observedReadContent: sortedEntries(session.observedReadContent),
     untrustedTokenCount: session.untrustedTokenCount,
@@ -816,9 +935,41 @@ export function serializeDetectionSession(session: DetectionSession): Serialized
   };
 }
 
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((entry) => canonicalize(entry));
+  }
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      const entry = record[key];
+      if (entry !== undefined) {
+        out[key] = canonicalize(entry);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+function canonicalSnapshotBody(snapshot: Omit<SessionSnapshot, 'mac'>): string {
+  return JSON.stringify(canonicalize(snapshot));
+}
+
+function computeSnapshotMac(secret: string, body: Omit<SessionSnapshot, 'mac'>): string {
+  return createHmac('sha256', secret).update(canonicalSnapshotBody(body), 'utf8').digest('hex');
+}
+
+function macEquals(left: string, right: string): boolean {
+  const a = Buffer.from(left, 'hex');
+  const b = Buffer.from(right, 'hex');
+  return a.length === b.length && a.length > 0 && timingSafeEqual(a, b);
+}
+
 /** Build a versioned snapshot from a live guard. */
 export function exportSessionSnapshot(source: GuardSnapshotSource): SessionSnapshot {
-  return {
+  const body = {
     version: SESSION_SNAPSHOT_VERSION,
     session: serializeDetectionSession(source.session),
     assessments: source.assessments.map((assessment) =>
@@ -859,6 +1010,10 @@ export function exportSessionSnapshot(source: GuardSnapshotSource): SessionSnaps
           },
         }
       : {}),
+  };
+  return {
+    ...body,
+    mac: computeSnapshotMac(source.snapshotSecret, body),
   };
 }
 
@@ -918,6 +1073,9 @@ function applySerializedSession(
     ...serialized.sensitiveEntities.map((entity) => compact({ ...entity })),
   );
   replaceSet(session.trustedSourcesAccessed, serialized.trustedSourcesAccessed);
+  session.trustedCustomerRecords.length = 0;
+  session.trustedCustomerRecords.push(...(serialized.trustedCustomerRecords ?? []));
+  replaceSet(session.privateValues, serialized.privateValues ?? []);
   replaceSet(session.observedMemoryReads, serialized.observedMemoryReads);
   replaceMap(
     session.observedReadContent,
@@ -992,6 +1150,17 @@ function applySerializedSession(
  */
 export function importSessionSnapshot(target: GuardSnapshotTarget, input: unknown): void {
   const snapshot = parseSessionSnapshot(input);
+  const { mac, ...body } = snapshot;
+  const expected = computeSnapshotMac(target.snapshotSecret, body);
+  if (!macEquals(mac, expected)) {
+    throw new SessionSnapshotError('INVALID_SNAPSHOT', 'Session snapshot signature is invalid');
+  }
+  if (target.session.turnCounter > 0 && snapshot.session.turnCounter < target.session.turnCounter) {
+    throw new SessionSnapshotError(
+      'INVALID_SNAPSHOT',
+      'Session snapshot would roll back an active session',
+    );
+  }
   if (
     snapshot.memory !== undefined &&
     (target.graph === undefined || target.ledger === undefined)

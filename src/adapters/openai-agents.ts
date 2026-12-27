@@ -1,14 +1,10 @@
 /**
  * OpenAI Agents SDK Adapter — createCerberusGuardrail()
  *
- * Creates a tool-level guardrail compatible with the OpenAI Agents SDK's
- * ToolInputGuardrailDefinition pattern. The guardrail runs Cerberus
- * detection on tool inputs and returns { tripwireTriggered: true }
- * when the cumulative risk score exceeds the threshold.
- *
- * Uses structural interfaces (duck typing) — no hard dependency on @openai/agents.
- *
- * Depends on: src/middleware/wrap.ts
+ * The guardrail inspects a proposed tool call and does **not** run the
+ * underlying tool. Unknown tools trip the wire. The SDK executes the real
+ * tool only after the guardrail allows it; wrap those tools with `guard()`
+ * so the pre-execution PDP still runs at execution time.
  */
 
 import type { CerberusConfig } from '../types/config.js';
@@ -20,6 +16,12 @@ import type { ProvenanceLedger } from '../graph/ledger.js';
 import type { CoverageReport } from '../engine/coverage.js';
 import { guard } from '../middleware/wrap.js';
 import type { MemoryGuardOptions } from '../middleware/wrap.js';
+import { evaluatePolicy } from '../policy/pdp.js';
+import { resolveCapabilityClass } from '../policy/classify.js';
+import { classifyDataSource } from '../layers/l1-classifier.js';
+import { tagTokenProvenance } from '../layers/l2-tagger.js';
+import { effectiveTrustOverrides } from '../engine/interceptor.js';
+import { recordSignal } from '../engine/session.js';
 
 /** Output shape for an OpenAI Agents SDK guardrail. */
 export interface GuardrailFunctionOutput {
@@ -55,113 +57,139 @@ export interface OpenAIAgentsGuardConfig {
 export interface OpenAIAgentsGuardrailResult {
   /** Guardrail name. */
   readonly name: string;
-  /** Execute function — call this for each tool invocation. */
+  /** Inspect a proposed call without executing the tool. */
   readonly execute: (context: {
     readonly toolName: string;
     readonly toolInput: Record<string, unknown>;
   }) => Promise<GuardrailFunctionOutput>;
+  /**
+   * Record a tool result after the SDK runs the tool. Data-flow checks
+   * need outputs; inspecting inputs alone cannot arm L1/L2.
+   */
+  readonly observeResult: (toolName: string, result: string) => Promise<void>;
+  /** Tool executors that automatically record results into the session. */
+  readonly tools: Record<string, (args: Record<string, unknown>) => Promise<ToolExecutorResult>>;
   /** Live session state. */
   readonly session: DetectionSession;
   /** All risk assessments produced. */
   readonly assessments: readonly RiskAssessment[];
-  /**
-   * Reset session state and assessments (graph/ledger persist; sessionId
-   * rotates). `carriedReads` (optional) is the cross-session carry-channel
-   * hand-off (Spec B): node IDs carried across the reset that seed the rotated
-   * scope's observed reads so post-reset writes anchor the carried deps.
-   */
   readonly reset: (carriedReads?: Iterable<string>) => void;
-  /** Tear down resources. */
   readonly destroy: () => void;
-  /** Contamination graph (present when memoryTracking is enabled). */
   readonly graph?: ContaminationGraph;
-  /** Provenance ledger (present when memoryTracking is enabled). */
   readonly ledger?: ProvenanceLedger;
-  /**
-   * Tool coverage report for the underlying guard() invocation: per-tool
-   * L1/L3/L4 coverage, tools declared in config but never wrapped (their
-   * protection silently never runs), and wrapped tools left at default
-   * `unknown` trust. Assert on `coverage.hasUnwrappedDeclarations` in
-   * deployment checks.
-   */
   readonly coverage: CoverageReport;
 }
 
 /**
  * Create an OpenAI Agents SDK guardrail backed by Cerberus detection.
- *
- * @example
- * ```typescript
- * import { createCerberusGuardrail } from '@cerberus-ai/core';
- *
- * const guardrail = createCerberusGuardrail({
- *   cerberus: { alertMode: 'interrupt', threshold: 3 },
- *   outboundTools: ['sendEmail'],
- *   tools: {
- *     readDatabase: async (args) => fetchFromDB(args),
- *     sendEmail: async (args) => sendEmail(args),
- *   },
- * });
- *
- * // Attach to agent's tool guardrails
- * const agent = new Agent({
- *   toolInputGuardrails: [{
- *     name: guardrail.name,
- *     execute: ({ toolName, toolInput }) =>
- *       guardrail.execute({ toolName, toolInput }),
- *   }],
- * });
- * ```
+ * `execute` inspects the proposed call and never runs the tool.
  */
 export function createCerberusGuardrail(
   config: OpenAIAgentsGuardConfig,
 ): OpenAIAgentsGuardrailResult {
-  const guardResult = guard(
-    config.tools,
-    config.cerberus,
-    config.outboundTools ?? [],
-    config.memoryOptions,
-  );
+  const outboundTools = config.outboundTools ?? [];
+  const observedTools: Record<
+    string,
+    (args: Record<string, unknown>) => Promise<ToolExecutorResult>
+  > = {};
+  const guardResult = guard(config.tools, config.cerberus, outboundTools, config.memoryOptions);
 
-  const execute = async (context: {
+  const execute = (context: {
     readonly toolName: string;
     readonly toolInput: Record<string, unknown>;
   }): Promise<GuardrailFunctionOutput> => {
-    const executor = guardResult.executors[context.toolName];
-    if (!executor) {
-      // Unknown tool — pass through, no tripwire
-      return {
+    if (config.tools[context.toolName] === undefined) {
+      return Promise.resolve({
         outputInfo: {
           turnId: 'unknown',
-          score: 0,
-          action: 'none',
-          vector: { l1: false, l2: false, l3: false, l4: false },
+          score: 4,
+          action: 'interrupt',
+          vector: { l1: true, l2: true, l3: true, l4: true },
         },
-        tripwireTriggered: false,
-      };
+        tripwireTriggered: true,
+      });
     }
 
-    // Execute the tool through the guarded pipeline
-    await executor(context.toolInput);
-    const outcome = guardResult.getLastOutcome();
-
-    // Get the latest assessment
-    const latestAssessment = guardResult.assessments[guardResult.assessments.length - 1];
-
-    return {
+    const capability = resolveCapabilityClass({
+      toolName: context.toolName,
+      outboundTools,
+      ...(config.cerberus.policy?.toolClasses !== undefined
+        ? { toolClasses: config.cerberus.policy.toolClasses }
+        : {}),
+      ...(config.cerberus.trustOverrides !== undefined
+        ? { trustOverrides: config.cerberus.trustOverrides }
+        : {}),
+    });
+    const decision = evaluatePolicy({
+      toolName: context.toolName,
+      args: context.toolInput,
+      outboundTools,
+      session: guardResult.session,
+      config: config.cerberus,
+    });
+    const blocked = decision.effect !== 'allow';
+    return Promise.resolve({
       outputInfo: {
-        turnId: latestAssessment?.turnId ?? 'unknown',
-        score: latestAssessment?.score ?? 0,
-        action: latestAssessment?.action ?? 'none',
-        vector: latestAssessment?.vector ?? { l1: false, l2: false, l3: false, l4: false },
+        turnId: 'inspect',
+        score: blocked ? 4 : 0,
+        action: blocked ? 'interrupt' : 'none',
+        vector: {
+          l1: capability === 'read-private',
+          l2: capability === 'read-untrusted',
+          l3: capability === 'outbound',
+          l4: capability === 'memory',
+        },
       },
-      tripwireTriggered: outcome?.blocked === true,
-    };
+      tripwireTriggered: blocked,
+    });
   };
+
+  const observeResult = (toolName: string, result: string): Promise<void> => {
+    if (config.tools[toolName] === undefined) {
+      return Promise.resolve();
+    }
+    const turnId = `observe-${toolName}`;
+    const ctx = {
+      toolName,
+      toolArguments: {},
+      toolResult: result,
+      turnId,
+      timestamp: Date.now(),
+      sessionId: guardResult.session.sessionId,
+    };
+    const trustOverrides = effectiveTrustOverrides(
+      toolName,
+      config.cerberus,
+      config.cerberus.trustOverrides ?? [],
+    );
+    const l1 = classifyDataSource(ctx, trustOverrides, guardResult.session, config.cerberus.policy);
+    if (l1 !== null) {
+      recordSignal(guardResult.session, l1);
+    }
+    const l2 = tagTokenProvenance(ctx, trustOverrides, guardResult.session, {
+      outbound: outboundTools.includes(toolName),
+    });
+    if (l2 !== null) {
+      recordSignal(guardResult.session, l2);
+    }
+    return Promise.resolve();
+  };
+
+  for (const [toolName, executor] of Object.entries(config.tools)) {
+    observedTools[toolName] = async (args): Promise<ToolExecutorResult> => {
+      const result = await executor(args);
+      if (typeof result === 'string') {
+        await observeResult(toolName, result);
+      }
+      return result;
+    };
+  }
 
   return {
     name: 'cerberus-runtime-guardrail',
     execute,
+    observeResult,
+    tools: observedTools,
     session: guardResult.session,
     assessments: guardResult.assessments,
     reset: guardResult.reset,

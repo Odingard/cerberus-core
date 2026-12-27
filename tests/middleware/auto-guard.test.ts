@@ -17,6 +17,7 @@ import {
   formatClassificationTable,
 } from '../../src/middleware/auto-classify.js';
 import { autoGuard } from '../../src/middleware/auto-guard.js';
+import { COMMON_TEST_SCHEMAS } from '../helpers/schemas.js';
 
 describe('classifyTool', () => {
   it('classifies an outbound sender as outbound (L3 surface)', () => {
@@ -95,14 +96,12 @@ describe('autoGuard', () => {
 
   it('wraps every executor (automatic coverage)', () => {
     const result = autoGuard(executors, { print: false });
-    expect(Object.keys(result.executors).sort()).toEqual(
-      ['fetchUrl', 'readDb', 'sendEmail'],
-    );
+    expect(Object.keys(result.executors).sort()).toEqual(['fetchUrl', 'readDb', 'sendEmail']);
   });
 
-  it('defaults to observe-only log mode', () => {
+  it('defaults to interrupt mode', () => {
     const result = autoGuard(executors, { print: false });
-    expect(result.effectiveConfig.alertMode).toBe('log');
+    expect(result.effectiveConfig.alertMode).toBe('interrupt');
   });
 
   it('infers outbound tools and trust overrides', () => {
@@ -118,7 +117,10 @@ describe('autoGuard', () => {
   it('lets user overrides win over inference', () => {
     const result = autoGuard(executors, {
       print: false,
-      overrides: [{ toolName: 'readDb', trustLevel: 'untrusted' }],
+      overrides: [
+        { toolName: 'readDb', trustLevel: 'untrusted' },
+        { toolName: 'fetchUrl', trustLevel: 'trusted' },
+      ],
     });
     const trust = Object.fromEntries(
       (result.effectiveConfig.trustOverrides ?? []).map((o) => [o.toolName, o.trustLevel]),
@@ -155,7 +157,10 @@ describe('autoGuard', () => {
   });
 
   it('returns a working guarded executor', async () => {
-    const result = autoGuard(executors, { print: false });
+    const result = autoGuard(executors, {
+      print: false,
+      config: { policy: { toolSchemas: COMMON_TEST_SCHEMAS } },
+    });
     await expect(result.executors.readDb({})).resolves.toBe('ok');
     result.destroy();
   });

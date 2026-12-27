@@ -8,7 +8,14 @@
  * nonce reuse blocks.
  */
 
-import { createHash, randomBytes } from 'node:crypto';
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  randomBytes,
+  sign,
+  verify,
+} from 'node:crypto';
 
 import type { ApprovalConfig, ApprovalDecision, ApprovalRequest } from '../types/config.js';
 
@@ -22,6 +29,7 @@ export interface ApprovalHoldResult {
   readonly approved: boolean;
   readonly bindingHash: string;
   readonly approvedArguments: Record<string, unknown>;
+  readonly expiresAt: number;
 }
 
 /** Create a fresh approval runtime for one guard() invocation. */
@@ -59,6 +67,7 @@ export function computeApprovalBindingHash(input: {
   readonly toolName: string;
   readonly arguments: Record<string, unknown>;
   readonly turnId: string;
+  readonly expiresAt?: number;
 }): string {
   return createHash('sha256')
     .update(
@@ -68,6 +77,7 @@ export function computeApprovalBindingHash(input: {
         toolName: input.toolName,
         arguments: input.arguments,
         turnId: input.turnId,
+        expiresAt: input.expiresAt ?? null,
       }),
       'utf8',
     )
@@ -116,11 +126,105 @@ function isApprovalDecision(value: unknown): value is ApprovalDecision {
     return false;
   }
   const decision = value as Record<string, unknown>;
+  if (
+    (decision['decision'] !== 'approve' && decision['decision'] !== 'deny') ||
+    typeof decision['nonce'] !== 'string' ||
+    typeof decision['bindingHash'] !== 'string'
+  ) {
+    return false;
+  }
+  if (decision['decision'] === 'deny') {
+    return true;
+  }
   return (
-    (decision['decision'] === 'approve' || decision['decision'] === 'deny') &&
-    typeof decision['nonce'] === 'string' &&
-    typeof decision['bindingHash'] === 'string'
+    typeof decision['approverId'] === 'string' &&
+    decision['approverKind'] === 'human' &&
+    typeof decision['signature'] === 'string'
   );
+}
+
+/** Canonical payload an approval signature must cover. */
+export function approvalSignaturePayload(
+  decision: Pick<
+    ApprovalDecision,
+    'decision' | 'bindingHash' | 'nonce' | 'approverId' | 'approverKind'
+  >,
+  expiresAt: number,
+): string {
+  return [
+    decision.decision,
+    decision.bindingHash,
+    decision.nonce,
+    String(expiresAt),
+    decision.approverId ?? '',
+    decision.approverKind ?? '',
+  ].join('|');
+}
+
+/** Sign an approval decision with the approver private key. */
+export function signApprovalDecision(
+  decision: Pick<
+    ApprovalDecision,
+    'decision' | 'bindingHash' | 'nonce' | 'approverId' | 'approverKind'
+  >,
+  expiresAt: number,
+  privateKeyPem: string,
+): string {
+  return sign(
+    null,
+    Buffer.from(approvalSignaturePayload(decision, expiresAt)),
+    createPrivateKey(privateKeyPem),
+  ).toString('base64');
+}
+
+function signatureValid(
+  decision: ApprovalDecision,
+  expiresAt: number,
+  verificationKey: string,
+): boolean {
+  if (decision.signature === undefined) {
+    return false;
+  }
+  try {
+    return verify(
+      null,
+      Buffer.from(approvalSignaturePayload(decision, expiresAt)),
+      createPublicKey(verificationKey),
+      Buffer.from(decision.signature, 'base64'),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function approverAllowed(
+  config: ApprovalConfig,
+  decision: ApprovalDecision,
+  request: ApprovalRequest,
+  expiresAt: number,
+): boolean {
+  if (decision.approverId === undefined || decision.approverId.length === 0) {
+    return false;
+  }
+  if (request.agentId !== undefined && decision.approverId === request.agentId) {
+    return false;
+  }
+  if (config.verificationKey === undefined || config.verificationKey.length === 0) {
+    return false;
+  }
+  if (
+    config.authorizedApprovers === undefined ||
+    !config.authorizedApprovers.includes(decision.approverId)
+  ) {
+    return false;
+  }
+  if (!signatureValid(decision, expiresAt, config.verificationKey)) {
+    return false;
+  }
+  if (config.verifyApprover !== undefined && config.verifyApprover(decision, request) !== true) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -137,21 +241,25 @@ export async function requestApprovalHold(
 ): Promise<ApprovalHoldResult> {
   const approvedArguments = freezeDeep(cloneApprovalArguments(request.arguments));
   const nonce = randomNonce();
+  const expiresAt = request.expiresAt ?? Date.now() + config.timeoutMs;
   const bindingHash = computeApprovalBindingHash({
     ...request,
     arguments: approvedArguments,
+    expiresAt,
   });
   const payload: ApprovalRequest = {
     ...request,
     arguments: cloneApprovalArguments(approvedArguments),
     bindingHash,
     nonce,
+    expiresAt,
   };
 
   const rejected: ApprovalHoldResult = {
     approved: false,
     bindingHash,
     approvedArguments,
+    expiresAt,
   };
 
   let rawDecision: unknown;
@@ -161,7 +269,13 @@ export async function requestApprovalHold(
     return rejected;
   }
 
+  if (Date.now() > expiresAt) {
+    return rejected;
+  }
   if (!isApprovalDecision(rawDecision) || rawDecision.decision !== 'approve') {
+    return rejected;
+  }
+  if (!approverAllowed(config, rawDecision, payload, expiresAt)) {
     return rejected;
   }
   if (rawDecision.nonce !== nonce || rawDecision.bindingHash !== bindingHash) {
@@ -175,6 +289,7 @@ export async function requestApprovalHold(
     approved: true,
     bindingHash,
     approvedArguments,
+    expiresAt,
   };
 }
 
@@ -187,29 +302,46 @@ export function approvalBindingStillValid(
   expectedHash: string,
   liveArguments: Record<string, unknown>,
   approvedArguments: Record<string, unknown>,
+  expiresAt?: number,
 ): boolean {
+  const boundExpiry = expiresAt ?? request.expiresAt;
+  if (boundExpiry !== undefined && Date.now() > boundExpiry) {
+    return false;
+  }
   const liveHash = computeApprovalBindingHash({
     ...request,
     arguments: liveArguments,
+    ...(boundExpiry !== undefined ? { expiresAt: boundExpiry } : {}),
   });
   const frozenHash = computeApprovalBindingHash({
     ...request,
     arguments: approvedArguments,
+    ...(boundExpiry !== undefined ? { expiresAt: boundExpiry } : {}),
   });
   return liveHash === expectedHash && frozenHash === expectedHash;
 }
 
-/** Whether this call should enter the approval hold. Holds apply only to outbound tools. */
+/** Whether this call should enter the approval hold. */
 export function shouldHoldForApproval(
   config: ApprovalConfig | undefined,
   wouldInterrupt: boolean,
   isOutboundTool: boolean,
+  highImpact = false,
 ): boolean {
-  if (!isOutboundTool || config === undefined || config.mode === 'off') {
+  if (config === undefined || config.mode === 'off') {
     return false;
   }
   if (config.mode === 'always-outbound') {
-    return true;
+    return isOutboundTool;
+  }
+  if (config.mode === 'high-impact') {
+    return highImpact;
+  }
+  if (!isOutboundTool) {
+    return false;
   }
   return wouldInterrupt;
 }
+
+/** Default approval timeout for the protect preset (5 minutes). */
+export const DEFAULT_APPROVAL_TIMEOUT_MS = 300_000;

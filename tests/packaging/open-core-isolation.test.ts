@@ -52,9 +52,7 @@ describe('open-core isolation', () => {
       const body = readFileSync(file, 'utf8');
       // Strip line + block comments so a documentation reference to the
       // enterprise package (which is expected and encouraged) does not trip us.
-      const codeOnly = body
-        .replace(/\/\*[\s\S]*?\*\//g, '')
-        .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+      const codeOnly = body.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
       if (ENTERPRISE_IMPORT.test(codeOnly)) {
         offenders.push(file.slice(SRC.length + 1));
       }

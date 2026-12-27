@@ -1,6 +1,7 @@
 import type { MemoryToolConfig } from '../layers/l4-memory.js';
 import type { CerberusConfig, TrustOverride } from '../types/config.js';
 import type { Signer, SignerVerifier } from '../crypto/signer.js';
+import { validateRuntimeLimits } from '../policy/limits.js';
 
 interface ValidateConfigOptions {
   readonly outboundTools?: readonly string[];
@@ -62,10 +63,11 @@ export function validateCerberusConfig(
     if (
       approval.mode !== 'off' &&
       approval.mode !== 'on-trifecta' &&
-      approval.mode !== 'always-outbound'
+      approval.mode !== 'always-outbound' &&
+      approval.mode !== 'high-impact'
     ) {
       throw new Error(
-        '[Cerberus Config] "approval.mode" must be "off", "on-trifecta", or "always-outbound".',
+        '[Cerberus Config] "approval.mode" must be "off", "on-trifecta", "always-outbound", or "high-impact".',
       );
     }
     if (!Number.isFinite(approval.timeoutMs) || approval.timeoutMs <= 0) {
@@ -133,7 +135,36 @@ export function validateCerberusConfig(
     );
   }
 
-  if (alertMode === 'interrupt' && outboundTools.length > 0) {
+  if (config.policy?.preset !== undefined) {
+    const preset = config.policy.preset;
+    if (
+      preset !== 'protect' &&
+      preset !== 'strict' &&
+      preset !== 'developer' &&
+      preset !== 'legacy-trifecta'
+    ) {
+      throw new Error(
+        '[Cerberus Config] "policy.preset" must be "protect", "strict", "developer", or "legacy-trifecta".',
+      );
+    }
+  }
+
+  validateRuntimeLimits(config.policy?.limits);
+
+  if (config.identity !== undefined) {
+    if (typeof config.identity.principal?.id !== 'string' || config.identity.principal.id === '') {
+      throw new Error('[Cerberus Config] "identity.principal.id" must be a non-empty string.');
+    }
+    if (
+      config.identity.tenantId !== undefined &&
+      (typeof config.identity.tenantId !== 'string' || config.identity.tenantId.trim() === '')
+    ) {
+      throw new Error('[Cerberus Config] "identity.tenantId" must be a non-empty string.');
+    }
+  }
+
+  const preset = config.policy?.preset ?? 'protect';
+  if (alertMode === 'interrupt' && outboundTools.length > 0 && preset === 'legacy-trifecta') {
     const hasTrusted = trustOverrides.some((override) => override.trustLevel === 'trusted');
 
     if (!hasTrusted) {

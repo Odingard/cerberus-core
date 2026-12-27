@@ -1,6 +1,8 @@
 export {
   classifyDataSource,
   resolveTrustLevel,
+  resolveConfidentiality,
+  resolveContentTrust,
   extractFieldNames,
   extractSensitiveValues,
 } from './l1-classifier.js';
