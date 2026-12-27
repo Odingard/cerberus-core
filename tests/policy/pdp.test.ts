@@ -9,6 +9,7 @@ import { createSession } from '../../src/engine/session.js';
 import { isPermissionSubset, reduceDelegatedTools } from '../../src/policy/permissions.js';
 import { resolvePrincipal } from '../../src/policy/identity.js';
 import type { Principal } from '../../src/policy/types.js';
+import { COMMON_TEST_SCHEMAS } from '../helpers/schemas.js';
 
 const ANALYST: Principal = {
   id: 'analyst',
@@ -193,7 +194,10 @@ describe('guard pre-execution policy', () => {
   it('allows a low-risk read without an approval prompt', async () => {
     const result = guard(
       { readDatabase: () => Promise.resolve('ok') },
-      { trustOverrides: [{ toolName: 'readDatabase', trustLevel: 'trusted' }] },
+      {
+        trustOverrides: [{ toolName: 'readDatabase', trustLevel: 'trusted' }],
+        policy: { toolSchemas: COMMON_TEST_SCHEMAS },
+      },
       [],
     );
     await expect(result.executors.readDatabase?.({})).resolves.toBe('ok');

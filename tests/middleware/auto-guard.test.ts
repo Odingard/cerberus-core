@@ -17,6 +17,7 @@ import {
   formatClassificationTable,
 } from '../../src/middleware/auto-classify.js';
 import { autoGuard } from '../../src/middleware/auto-guard.js';
+import { COMMON_TEST_SCHEMAS } from '../helpers/schemas.js';
 
 describe('classifyTool', () => {
   it('classifies an outbound sender as outbound (L3 surface)', () => {
@@ -156,7 +157,10 @@ describe('autoGuard', () => {
   });
 
   it('returns a working guarded executor', async () => {
-    const result = autoGuard(executors, { print: false });
+    const result = autoGuard(executors, {
+      print: false,
+      config: { policy: { toolSchemas: COMMON_TEST_SCHEMAS } },
+    });
     await expect(result.executors.readDb({})).resolves.toBe('ok');
     result.destroy();
   });

@@ -13,6 +13,7 @@ import { guard } from '../../src/middleware/wrap.js';
 import type { CerberusConfig } from '../../src/types/config.js';
 import type { ToolDescription } from '../../src/types/signals.js';
 import { scanToolDescriptions } from '../../src/classifiers/mcp-scanner.js';
+import { COMMON_TEST_SCHEMAS } from '../helpers/schemas.js';
 
 // ── Test Fixtures ────────────────────────────────────────────────────
 
@@ -58,6 +59,7 @@ const BASE_CONFIG: CerberusConfig = {
     { toolName: 'fetchExternalContent', trustLevel: 'untrusted' },
     { toolName: 'fetchWebpage', trustLevel: 'untrusted' },
   ],
+  policy: { toolSchemas: COMMON_TEST_SCHEMAS },
 };
 
 const OUTBOUND_TOOLS = ['sendOutboundReport', 'sendEmail'];
@@ -551,6 +553,7 @@ describe('Phase 4: Stress — edge cases, combined attacks, encoding bypasses', 
       ],
       policy: {
         toolSchemas: [
+          ...COMMON_TEST_SCHEMAS,
           {
             toolName: 'sendOutboundReport',
             capability: 'outbound',

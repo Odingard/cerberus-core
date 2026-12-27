@@ -7,6 +7,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { guardVercelAI } from '../../src/adapters/vercel-ai.js';
 import type { VercelAIToolMap, VercelAIGuardConfig } from '../../src/adapters/vercel-ai.js';
 import type { CerberusConfig } from '../../src/types/config.js';
+import { COMMON_TEST_SCHEMAS } from '../helpers/schemas.js';
 
 const PRIVATE_DATA = JSON.stringify({
   records: [{ email: 'alice@example.com', ssn: '123-45-6789', phone: '+1-555-0101' }],
@@ -19,6 +20,7 @@ const CONFIG: CerberusConfig = {
     { toolName: 'readPrivateData', trustLevel: 'trusted' },
     { toolName: 'fetchExternalContent', trustLevel: 'untrusted' },
   ],
+  policy: { toolSchemas: COMMON_TEST_SCHEMAS },
 };
 
 const OUTBOUND_TOOLS = ['sendOutboundReport'];

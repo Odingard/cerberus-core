@@ -15,6 +15,7 @@ import {
   APPROVAL_PUBLIC_KEY,
   AUTHORIZED_APPROVERS,
 } from '../helpers/approval-keys.js';
+import { COMMON_TEST_SCHEMAS } from '../helpers/schemas.js';
 const SEND_EMAIL_SCHEMA: ToolPolicySchema = {
   toolName: 'sendEmail',
   capability: 'outbound',
@@ -53,7 +54,7 @@ const BASE: CerberusConfig = {
     { toolName: 'readDatabase', trustLevel: 'trusted' },
     { toolName: 'fetchPage', trustLevel: 'untrusted' },
   ],
-  policy: { toolSchemas: [SEND_EMAIL_SCHEMA] },
+  policy: { toolSchemas: [...COMMON_TEST_SCHEMAS, SEND_EMAIL_SCHEMA] },
 };
 
 async function armTrifecta(result: ReturnType<typeof guard>): Promise<void> {
@@ -350,6 +351,7 @@ describe('approval hold', () => {
           { toolName: 'writeMemory', trustLevel: 'untrusted' },
           { toolName: 'readMemory', trustLevel: 'trusted' },
         ],
+        policy: { toolSchemas: COMMON_TEST_SCHEMAS },
         approval: {
           mode: 'on-trifecta',
           timeoutMs: 1000,

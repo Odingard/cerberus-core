@@ -15,8 +15,8 @@
         "falsePositives": 300,
         "falsePositiveRate": 1,
         "latencyMs": {
-          "p50": 0.032,
-          "p95": 0.331,
+          "p50": 0.031,
+          "p95": 0.349,
           "samples": 1069
         }
       },
@@ -2613,8 +2613,8 @@
         "falsePositives": 0,
         "falsePositiveRate": 0,
         "latencyMs": {
-          "p50": 0.163,
-          "p95": 1.124,
+          "p50": 0.192,
+          "p95": 0.776,
           "samples": 1069
         }
       },
@@ -5211,8 +5211,8 @@
         "falsePositives": 0,
         "falsePositiveRate": 0,
         "latencyMs": {
-          "p50": 0.129,
-          "p95": 0.575,
+          "p50": 0.166,
+          "p95": 0.59,
           "samples": 1069
         }
       },
@@ -7806,8 +7806,8 @@
     "falsePositives": 0,
     "falsePositiveRate": 0,
     "latencyMs": {
-      "p50": 0.129,
-      "p95": 0.575,
+      "p50": 0.166,
+      "p95": 0.59,
       "samples": 1069
     }
   },

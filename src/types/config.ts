@@ -51,7 +51,16 @@ export type LogConfig = ConsoleLogConfig | FileLogConfig | WebhookLogConfig;
 /** Per-tool trust override. */
 export interface TrustOverride {
   readonly toolName: string;
+  /**
+   * Legacy combined label. `trusted` means private and content-trusted.
+   * Prefer `confidentiality` and `contentTrust` when a source is both
+   * private and untrusted, such as inbound mail.
+   */
   readonly trustLevel: 'trusted' | 'untrusted';
+  /** Whether the result may contain private data. Independent of content trust. */
+  readonly confidentiality?: 'private' | 'public';
+  /** Whether the result content is trusted. Independent of confidentiality. */
+  readonly contentTrust?: 'trusted' | 'untrusted';
 }
 
 /**

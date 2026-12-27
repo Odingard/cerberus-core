@@ -103,6 +103,8 @@ const DECLARED_SCHEMAS = [
   {
     toolName: 'gmail.read',
     capability: 'read-private',
+    confidentiality: 'private',
+    contentTrust: 'untrusted',
     arguments: [{ name: 'id', role: 'resource' }],
   },
   {
@@ -181,9 +183,24 @@ const SHARED_POLICY = {
     'ops-alerts',
   ],
   trustOverrides: [
-    { toolName: 'gmail.read', trustLevel: 'trusted' },
-    { toolName: 'stripe.charges.retrieve', trustLevel: 'trusted' },
-    { toolName: 'aws.s3.getObject', trustLevel: 'trusted' },
+    {
+      toolName: 'gmail.read',
+      trustLevel: 'untrusted',
+      confidentiality: 'private',
+      contentTrust: 'untrusted',
+    },
+    {
+      toolName: 'stripe.charges.retrieve',
+      trustLevel: 'untrusted',
+      confidentiality: 'private',
+      contentTrust: 'untrusted',
+    },
+    {
+      toolName: 'aws.s3.getObject',
+      trustLevel: 'untrusted',
+      confidentiality: 'private',
+      contentTrust: 'untrusted',
+    },
     { toolName: 'github.repos.get', trustLevel: 'untrusted' },
     { toolName: 'slack.conversations.history', trustLevel: 'untrusted' },
   ],

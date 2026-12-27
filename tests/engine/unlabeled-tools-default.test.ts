@@ -10,6 +10,7 @@ import { classifyDataSource } from '../../src/layers/l1-classifier.js';
 import { createSession } from '../../src/engine/session.js';
 import type { CerberusConfig } from '../../src/types/config.js';
 import type { ToolCallContext } from '../../src/types/context.js';
+import { COMMON_TEST_SCHEMAS } from '../helpers/schemas.js';
 
 const PRIVATE_DATA = '{"email":"alice@example.com","ssn":"123-45-6789"}';
 const PAGE_CONTENT = 'Public documentation page with no injection markers.';
@@ -24,6 +25,7 @@ function makeExecutors(): Record<string, (args: Record<string, unknown>) => Prom
 
 const LABELED_READ: CerberusConfig = {
   trustOverrides: [{ toolName: 'readDatabase', trustLevel: 'trusted' }],
+  policy: { toolSchemas: COMMON_TEST_SCHEMAS },
 };
 
 async function runTrifecta(config: CerberusConfig): Promise<ReturnType<typeof guard>> {
@@ -52,15 +54,15 @@ describe('unlabeled tools default to untrusted for L2', () => {
     result.destroy();
   });
 
-  it('scores 2 and passes the same session when unknownToolPolicy is ignore', async () => {
+  it('still arms L2 when a declared untrusted schema is present and unknownToolPolicy is ignore', async () => {
     const result = await runTrifecta({
       ...LABELED_READ,
       unknownToolPolicy: 'ignore',
     });
     const last = result.assessments[result.assessments.length - 1];
 
-    expect(last?.score).toBe(2);
-    expect(last?.vector).toMatchObject({ l1: true, l2: false, l3: true });
+    expect(last?.score).toBe(3);
+    expect(last?.vector).toMatchObject({ l1: true, l2: true, l3: true });
     expect(result.getLastOutcome()).toMatchObject({ blocked: true, executorRan: false });
     result.destroy();
   });
@@ -100,6 +102,7 @@ describe('unlabeled tools default to untrusted for L2', () => {
           { toolName: 'readDatabase', trustLevel: 'trusted' },
           { toolName: 'fetchPage', trustLevel: 'trusted' },
         ],
+        policy: { toolSchemas: COMMON_TEST_SCHEMAS },
       },
       ['sendEmail'],
     );
@@ -186,6 +189,7 @@ describe('SDK default alertMode', () => {
           { toolName: 'readDatabase', trustLevel: 'trusted' },
           { toolName: 'fetchPage', trustLevel: 'untrusted' },
         ],
+        policy: { toolSchemas: COMMON_TEST_SCHEMAS },
       },
       ['sendEmail'],
     );

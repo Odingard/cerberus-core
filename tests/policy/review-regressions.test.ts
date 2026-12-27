@@ -101,6 +101,8 @@ describe('review regressions', () => {
 
   it('rejects lookalike authorized destinations', () => {
     expect(destinationIsAuthorized('lead@ops.example.com', ['ops.example.com'])).toBe(true);
+    expect(destinationIsAuthorized('ops-alerts', ['ops-alerts'])).toBe(true);
+    expect(destinationIsAuthorized('ops-alerts-evil', ['ops-alerts'])).toBe(false);
     expect(destinationIsAuthorized('lead@ops.example.com.attacker.com', ['ops.example.com'])).toBe(
       false,
     );
@@ -242,7 +244,18 @@ describe('review regressions', () => {
   it('allows reading payment status when declared as a private read', async () => {
     const g = guard(
       { readPaymentStatus: () => Promise.resolve('paid') },
-      { policy: { toolClasses: { readPaymentStatus: 'read-private' } } },
+      {
+        policy: {
+          toolClasses: { readPaymentStatus: 'read-private' },
+          toolSchemas: [
+            {
+              toolName: 'readPaymentStatus',
+              capability: 'read-private',
+              arguments: [{ name: 'id', role: 'resource' }],
+            },
+          ],
+        },
+      },
       [],
     );
     await expect(g.executors.readPaymentStatus?.({ id: 'inv-1' })).resolves.toBe('paid');

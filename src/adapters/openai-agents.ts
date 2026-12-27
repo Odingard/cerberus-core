@@ -20,6 +20,7 @@ import { evaluatePolicy } from '../policy/pdp.js';
 import { resolveCapabilityClass } from '../policy/classify.js';
 import { classifyDataSource } from '../layers/l1-classifier.js';
 import { tagTokenProvenance } from '../layers/l2-tagger.js';
+import { effectiveTrustOverrides } from '../engine/interceptor.js';
 import { recordSignal } from '../engine/session.js';
 
 /** Output shape for an OpenAI Agents SDK guardrail. */
@@ -156,11 +157,16 @@ export function createCerberusGuardrail(
       timestamp: Date.now(),
       sessionId: guardResult.session.sessionId,
     };
-    const l1 = classifyDataSource(ctx, config.cerberus.trustOverrides ?? [], guardResult.session);
+    const trustOverrides = effectiveTrustOverrides(
+      toolName,
+      config.cerberus,
+      config.cerberus.trustOverrides ?? [],
+    );
+    const l1 = classifyDataSource(ctx, trustOverrides, guardResult.session);
     if (l1 !== null) {
       recordSignal(guardResult.session, l1);
     }
-    const l2 = tagTokenProvenance(ctx, config.cerberus.trustOverrides ?? [], guardResult.session, {
+    const l2 = tagTokenProvenance(ctx, trustOverrides, guardResult.session, {
       outbound: outboundTools.includes(toolName),
     });
     if (l2 !== null) {

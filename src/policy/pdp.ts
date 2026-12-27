@@ -246,24 +246,22 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     return decide('deny', reasons, signals, capability, true, isolation, facts);
   }
 
-  if (schema === undefined && isSensitiveCapability(capability)) {
+  if ((preset === 'protect' || preset === 'strict') && schema === undefined) {
     reasons.push(
       `Tool "${input.toolName}" has no trusted argument schema. Confirm the connector or declare argument roles.`,
     );
-    signals.push('POLICY_HOLD');
+    signals.push('POLICY_DENIED');
     const facts = buildFacts({ ...factsBase, reasons });
-    return decide('hold', reasons, signals, capability, true, isolation, facts);
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
   }
 
-  if (schema !== undefined) {
-    if (binding.undeclared.length > 0 || binding.ambiguous.length > 0) {
-      reasons.push(
-        `Undeclared or ambiguous arguments: ${[...binding.undeclared, ...binding.ambiguous].join(', ')}.`,
-      );
-      signals.push('POLICY_DENIED');
-      const facts = buildFacts({ ...factsBase, reasons });
-      return decide('deny', reasons, signals, capability, true, isolation, facts);
-    }
+  if (schema !== undefined && (binding.undeclared.length > 0 || binding.ambiguous.length > 0)) {
+    reasons.push(
+      `Undeclared or ambiguous arguments: ${[...binding.undeclared, ...binding.ambiguous].join(', ')}.`,
+    );
+    signals.push('POLICY_DENIED');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
   }
 
   const resourcePaths =
@@ -402,7 +400,9 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     (input.config.alertMode ?? 'interrupt') === 'interrupt';
   if (
     trifectaInterrupt &&
-    (capability === 'outbound' || input.outboundTools.includes(input.toolName))
+    (capability === 'outbound' || input.outboundTools.includes(input.toolName)) &&
+    !allDestinationsAuthorized &&
+    !customerSelf
   ) {
     reasons.push('Data-flow correlation reached the interrupt threshold.');
     const approvalMode = input.config.approval?.mode;

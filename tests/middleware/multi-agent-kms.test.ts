@@ -14,6 +14,7 @@ import { verifyGraphIntegrity } from '../../src/graph/delegation.js';
 import { guardMultiAgent } from '../../src/middleware/multi-agent.js';
 import { guard } from '../../src/middleware/wrap.js';
 import type { CerberusConfig } from '../../src/types/config.js';
+import { COMMON_TEST_SCHEMAS } from '../helpers/schemas.js';
 
 /**
  * Build a sign-only adapter (no `verify()` — the typical KMS/HSM shape) plus
@@ -38,7 +39,7 @@ const executors = {
 const baseConfig: CerberusConfig = {
   alertMode: 'alert',
   multiAgent: true,
-  policy: { toolClasses: { noop: 'read-private' } },
+  policy: { toolClasses: { noop: 'read-private' }, toolSchemas: COMMON_TEST_SCHEMAS },
   agentType: 'orchestrator',
 };
 

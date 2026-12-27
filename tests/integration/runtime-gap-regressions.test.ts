@@ -1,6 +1,7 @@
 /** Regressions: outbound poisoning, outbound response scan, parameter poisoning, gateway sessions. */
 import { describe, it, expect } from 'vitest';
 import { guard } from '../../src/middleware/wrap.js';
+import { COMMON_TEST_SCHEMAS } from '../helpers/schemas.js';
 
 const signalsOf = (g: ReturnType<typeof guard>): string[] =>
   g.assessments.flatMap((a) => a.signals.map((s) => s.signal));
@@ -24,6 +25,7 @@ describe('runtime MCP poisoning check', () => {
       { lookup: () => Promise.resolve('ok') },
       {
         trustOverrides: [{ toolName: 'lookup', trustLevel: 'untrusted' }],
+        policy: { toolSchemas: COMMON_TEST_SCHEMAS },
         toolDescriptions: [
           {
             name: 'lookup',

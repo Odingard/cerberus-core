@@ -77,6 +77,10 @@ export function destinationIsAuthorized(
   if (destination === undefined || authorized === undefined || authorized.length === 0) {
     return false;
   }
+  const needle = destination.trim().toLowerCase();
+  if (authorized.some((entry) => entry.trim().toLowerCase() === needle)) {
+    return true;
+  }
   const parsed = parseDestination(destination);
   if (parsed === undefined) {
     return false;

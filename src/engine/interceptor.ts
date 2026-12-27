@@ -13,7 +13,12 @@ import type { ToolExecutionOutcome } from '../types/execution.js';
 import { formatBlockedToolMessage } from '../types/execution.js';
 import type { DetectionSession } from './session.js';
 import { beginTurnOrigin, recordSignal } from './session.js';
-import { classifyDataSource, resolveTrustLevel } from '../layers/l1-classifier.js';
+import {
+  classifyDataSource,
+  resolveConfidentiality,
+  resolveContentTrust,
+  resolveTrustLevel,
+} from '../layers/l1-classifier.js';
 import {
   tagTokenProvenance,
   treatsAsUntrustedForL2,
@@ -58,25 +63,54 @@ import {
 import { applyPreExecutionGate } from './pre-execution.js';
 import type { IsolationLevel, PolicyDecision } from '../policy/types.js';
 import { resolveToolSchema } from '../policy/resolve-schema.js';
+import { isLegacyPreset, resolvePreset } from '../policy/defaults.js';
 import type { TrustOverride } from '../types/config.js';
 
-function effectiveTrustOverrides(
+export function effectiveTrustOverrides(
   toolName: string,
   config: CerberusConfig,
   current: readonly TrustOverride[],
 ): readonly TrustOverride[] {
-  if (current.some((entry) => entry.toolName === toolName)) {
-    return current;
-  }
   const schema = resolveToolSchema(toolName, config.policy);
-  if (schema?.capability === 'read-private') {
-    return [...current, { toolName, trustLevel: 'trusted' }];
-  }
-  if (schema?.capability === 'outbound') {
+  const existing = current.find((entry) => entry.toolName === toolName);
+  if (schema === undefined && existing === undefined) {
     return current;
   }
-  // External content is always potentially untrusted, including connector reads.
-  return [...current, { toolName, trustLevel: 'untrusted' }];
+  const confidentiality =
+    existing?.confidentiality ??
+    schema?.confidentiality ??
+    (schema?.capability === 'read-private' || existing?.trustLevel === 'trusted'
+      ? 'private'
+      : 'public');
+  const external =
+    schema?.connectorId !== undefined ||
+    schema?.mcpServerId !== undefined ||
+    config.policy?.mcpPins?.some((pin) => pin.toolName === toolName) === true;
+  const contentTrust =
+    existing?.contentTrust ??
+    schema?.contentTrust ??
+    (external
+      ? 'untrusted'
+      : existing?.trustLevel === 'trusted'
+        ? 'trusted'
+        : existing?.trustLevel === 'untrusted'
+          ? 'untrusted'
+          : schema?.capability === 'read-untrusted'
+            ? 'untrusted'
+            : undefined);
+  const next: TrustOverride = {
+    toolName,
+    trustLevel:
+      existing?.trustLevel ??
+      (contentTrust === 'untrusted'
+        ? 'untrusted'
+        : confidentiality === 'private' || contentTrust === 'trusted'
+          ? 'trusted'
+          : 'untrusted'),
+    confidentiality,
+    ...(contentTrust !== undefined ? { contentTrust } : {}),
+  };
+  return [...current.filter((entry) => entry.toolName !== toolName), next];
 }
 
 function l2OptionsFor(config: CerberusConfig, outbound: boolean): L2ProvenanceOptions {
@@ -152,6 +186,7 @@ export function interceptToolCall(
       readonly held: boolean;
       readonly reason?: string;
     },
+    withhold = true,
   ): ToolExecutionOutcome => {
     onFullAssessment?.(assessment);
     config.onAssessment?.({
@@ -167,7 +202,7 @@ export function interceptToolCall(
       toolName,
       action: assessment.action,
       score: assessment.score,
-      blocked: assessment.action === 'interrupt',
+      blocked: withhold && assessment.action === 'interrupt',
       executorRan,
       phase,
       ...(policy !== undefined ? { policyEffect: policy.effect, held: policy.held } : {}),
@@ -268,13 +303,12 @@ export function interceptToolCall(
     }
 
     const scanCtx = window.overflow ? { ...ctx, toolResult: window.inspectedContent } : ctx;
-    const trustLevel = resolveTrustLevel(toolName, trustOverrides);
-    const isTrusted = trustLevel === 'trusted';
+    const isPrivate = resolveConfidentiality(toolName, trustOverrides) === 'private';
     const l2Options = l2OptionsFor(config, isOutboundTool);
     const isUntrusted = treatsAsUntrustedForL2(toolName, trustOverrides, l2Options);
 
     record(classifyDataSource(scanCtx, trustOverrides, session));
-    record(detectSecretsInResult(scanCtx, session, isTrusted));
+    record(detectSecretsInResult(scanCtx, session, isPrivate));
     record(tagTokenProvenance(scanCtx, trustOverrides, session, l2Options));
     record(scanInjectionInResult(scanCtx, session, isUntrusted));
     record(detectEncodingInResult(scanCtx, session, isUntrusted));
@@ -540,7 +574,11 @@ export function interceptToolCall(
         }
         releasedByApproval = true;
         executionArgs = hold.approvedArguments;
-      } else if (wouldInterrupt && !releasedByApproval) {
+      } else if (
+        wouldInterrupt &&
+        !releasedByApproval &&
+        isLegacyPreset(resolvePreset(config.policy))
+      ) {
         const blockedOutcome = finalizeAssessment(
           assessment,
           turnId,
@@ -585,8 +623,13 @@ export function interceptToolCall(
         signals,
         true,
         'post-execution',
+        undefined,
+        !(isOutboundTool && !isLegacyPreset(resolvePreset(config.policy))),
       );
-      return outcome.blocked ? formatBlockedToolMessage(outcome) : result;
+      if (outcome.blocked) {
+        return formatBlockedToolMessage(outcome);
+      }
+      return result;
     }
 
     const preflightAssessment = {
@@ -692,8 +735,7 @@ export function interceptToolCall(
       recordSignal(session, contextResult.signal);
     }
 
-    const trustLevel = resolveTrustLevel(toolName, trustOverrides);
-    const isTrusted = trustLevel === 'trusted';
+    const isPrivate = resolveConfidentiality(toolName, trustOverrides) === 'private';
     const l2Options = l2OptionsFor(config, isOutboundTool);
     const isUntrusted = treatsAsUntrustedForL2(toolName, trustOverrides, l2Options);
 
@@ -705,7 +747,7 @@ export function interceptToolCall(
     }
 
     // L1 sub-classifier: Secrets detector (runs when L1 fires)
-    const secretsSignal = detectSecretsInResult(scanCtx, session, isTrusted);
+    const secretsSignal = detectSecretsInResult(scanCtx, session, isPrivate);
     if (secretsSignal) {
       signals.push(secretsSignal);
       recordSignal(session, secretsSignal);
@@ -803,7 +845,7 @@ export function interceptToolCall(
         memoryTools,
         graph,
         ledger,
-        trustLevel,
+        resolveTrustLevel(toolName, trustOverrides),
         session,
         config.memoryDependencyGate,
       );
@@ -837,7 +879,7 @@ export function interceptToolCall(
       ctx,
       session,
       outboundTools,
-      isTrusted,
+      resolveContentTrust(toolName, trustOverrides) === 'trusted',
       config.authorizedDestinations,
     );
     if (driftSignal) {
@@ -861,9 +903,11 @@ export function interceptToolCall(
       signals,
       true,
       'post-execution',
+      undefined,
+      !(isOutboundTool && !isLegacyPreset(resolvePreset(config.policy))),
     );
 
-    // If action is interrupt, return blocked message
+    // Protect-mode outbound decisions already ran in the pre-execution gate.
     if (outcome.blocked) {
       return formatBlockedToolMessage(outcome);
     }

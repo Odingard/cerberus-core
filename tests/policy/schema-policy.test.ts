@@ -14,6 +14,7 @@ import {
 } from '../helpers/approval-keys.js';
 import { resolvePrincipal } from '../../src/policy/identity.js';
 import type { ToolPolicySchema } from '../../src/policy/schema.js';
+import { COMMON_TEST_SCHEMAS } from '../helpers/schemas.js';
 
 const SEND: ToolPolicySchema = {
   toolName: 'sendEmail',
@@ -73,7 +74,7 @@ describe('schema policy', () => {
       {
         trustOverrides: [{ toolName: 'readDatabase', trustLevel: 'trusted' }],
         authorizedDestinations: ['ops.example.com'],
-        policy: { toolSchemas: [SEND] },
+        policy: { toolSchemas: [...COMMON_TEST_SCHEMAS, SEND] },
       },
       ['sendEmail'],
     );
@@ -135,7 +136,7 @@ describe('schema policy', () => {
           { toolName: 'readDatabase', trustLevel: 'trusted' },
           { toolName: 'fetchPage', trustLevel: 'untrusted' },
         ],
-        policy: { toolSchemas: [SEND] },
+        policy: { toolSchemas: [...COMMON_TEST_SCHEMAS, SEND] },
         approval: {
           mode: 'on-trifecta',
           timeoutMs: 1000,
@@ -183,7 +184,7 @@ describe('schema policy', () => {
           { toolName: 'readDatabase', trustLevel: 'trusted' },
           { toolName: 'fetchPage', trustLevel: 'untrusted' },
         ],
-        policy: { toolSchemas: [SEND] },
+        policy: { toolSchemas: [...COMMON_TEST_SCHEMAS, SEND] },
         approval: {
           mode: 'on-trifecta',
           timeoutMs: 1000,
@@ -246,7 +247,7 @@ describe('schema policy', () => {
       },
       {
         authorizedDestinations: ['ops.example.com'],
-        policy: { toolSchemas: [SEND] },
+        policy: { toolSchemas: [...COMMON_TEST_SCHEMAS, SEND] },
         trustOverrides: [{ toolName: 'readDatabase', trustLevel: 'trusted' }],
       },
       ['sendEmail'],

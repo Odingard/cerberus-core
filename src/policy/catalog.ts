@@ -27,6 +27,8 @@ function entry(
     capability,
     arguments: args,
     oauthScopes,
+    confidentiality: capability === 'read-private' ? 'private' : 'public',
+    contentTrust: 'untrusted',
   };
 }
 
@@ -110,7 +112,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorCatalogEntry[] = [
     [RESOURCE('repo'), CONTENT('title'), CONTENT('body')],
     ['repo'],
   ),
-  entry('github', 'repos.get', 'read-untrusted', [RESOURCE('repo')], ['repo']),
+  entry('github', 'repos.get', 'read-private', [RESOURCE('repo')], ['repo']),
   entry(
     'stripe',
     'refunds.create',

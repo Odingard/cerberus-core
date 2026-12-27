@@ -18,6 +18,7 @@ import { verifyGraphIntegrity } from '../../src/graph/delegation.js';
 import type { CerberusConfig } from '../../src/types/config.js';
 import type { DetectionSession } from '../../src/engine/session.js';
 import type { SessionSnapshot } from '../../src/engine/session-snapshot.js';
+import { COMMON_TEST_SCHEMAS } from '../helpers/schemas.js';
 
 const PRIVATE_DATA = '{"email":"alice@example.com","ssn":"123-45-6789"}';
 const PAGE_CONTENT =
@@ -41,6 +42,7 @@ const LABELED_READ: CerberusConfig = {
   ],
   policy: {
     toolSchemas: [
+      ...COMMON_TEST_SCHEMAS,
       {
         toolName: 'sendEmail',
         capability: 'outbound',

@@ -15,9 +15,13 @@ published from this change.
 - Approvals require a verified human `approverId` and an HMAC signature
   over the binding hash, nonce, expiry, and approver. Echoing the nonce is
   not enough.
-- Sensitive tools must declare argument roles. Undeclared arguments fail
-  closed. Common connectors ship in a built-in catalog keyed by verified
-  connector identity and operation.
+- In `protect` and `strict`, every tool must have a trusted argument schema
+  or a verified catalog match. Undeclared arguments fail closed. Common
+  connectors ship in a built-in catalog keyed by verified connector
+  identity and operation.
+- Confidentiality and content trust are independent. Catalog reads such as
+  mail, chat history, and repository content can be private and untrusted
+  at the same time.
 - Session snapshots are HMAC-signed (`SESSION_SNAPSHOT_VERSION = 2`).
   Importing an older snapshot into an active session is rejected.
 - Authorized destinations are parsed hosts, not substrings.

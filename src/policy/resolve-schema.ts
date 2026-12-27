@@ -13,9 +13,6 @@ export function resolveToolSchema(
   policy: PolicyConfig | undefined,
 ): ToolPolicySchema | undefined {
   const explicit = findToolSchema(toolName, policy?.toolSchemas);
-  if (explicit !== undefined) {
-    return explicit;
-  }
   const mapped = policy?.toolConnectors?.[toolName];
   const connector =
     mapped !== undefined
@@ -36,6 +33,26 @@ export function resolveToolSchema(
       : {}),
     ...(policy?.mcpVerifier !== undefined ? { mcpVerifier: policy.mcpVerifier } : {}),
   });
+  if (explicit !== undefined) {
+    if (resolved === undefined) {
+      return explicit;
+    }
+    return {
+      ...explicit,
+      ...(explicit.connectorId === undefined && resolved.connectorId !== undefined
+        ? { connectorId: resolved.connectorId }
+        : {}),
+      ...(explicit.operation === undefined && resolved.operation !== undefined
+        ? { operation: resolved.operation }
+        : {}),
+      ...(explicit.confidentiality === undefined && resolved.confidentiality !== undefined
+        ? { confidentiality: resolved.confidentiality }
+        : {}),
+      ...(explicit.contentTrust === undefined && resolved.contentTrust !== undefined
+        ? { contentTrust: resolved.contentTrust }
+        : {}),
+    };
+  }
   if (resolved === undefined) {
     return undefined;
   }

@@ -28,6 +28,10 @@ export interface ToolPolicySchema {
   readonly mcpServerId?: string;
   readonly schemaHash?: string;
   readonly oauthScopes?: readonly string[];
+  /** Whether results may contain private data. */
+  readonly confidentiality?: 'private' | 'public';
+  /** Whether result content is trusted. External sources are untrusted. */
+  readonly contentTrust?: 'trusted' | 'untrusted';
 }
 
 const SENSITIVE: ReadonlySet<ToolCapabilityClass> = new Set([

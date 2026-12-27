@@ -35,7 +35,11 @@ export type {
 
 // Engine internals.
 export { validateCerberusConfig } from './engine/config-validation.js';
-export { resolveTrustLevel } from './layers/l1-classifier.js';
+export {
+  resolveTrustLevel,
+  resolveConfidentiality,
+  resolveContentTrust,
+} from './layers/l1-classifier.js';
 export type { DetectionSession } from './engine/session.js';
 export type { RawToolExecutorFn } from './engine/interceptor.js';
 export type { TrustOverride } from './types/config.js';
