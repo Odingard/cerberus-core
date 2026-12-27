@@ -897,6 +897,7 @@ describe('confidentiality and content trust', () => {
       {
         identity: IDENTITY,
         trustOverrides: [{ toolName: 'readCrm', trustLevel: 'trusted' }],
+        confirmedContacts: ['partner@other.example'],
         policy: {
           toolSchemas: [
             {

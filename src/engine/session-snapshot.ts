@@ -78,6 +78,7 @@ export interface SerializedDetectionSession {
   readonly observedReadContent: ReadonlyArray<readonly [string, string]>;
   readonly untrustedTokenCount: number;
   readonly untrustedSources: readonly string[];
+  readonly untrustedDestinations?: readonly string[];
   readonly signalsByTurn: ReadonlyArray<readonly [string, readonly DetectionSignal[]]>;
   readonly turnCounter: number;
   readonly detectedSecrets: readonly string[];
@@ -664,6 +665,7 @@ const SerializedDetectionSessionSchema = z.strictObject({
   observedReadContent: z.array(z.tuple([z.string(), z.string()])),
   untrustedTokenCount: z.number().int().nonnegative(),
   untrustedSources: z.array(z.string()),
+  untrustedDestinations: z.array(z.string()).optional(),
   signalsByTurn: z.array(z.tuple([z.string(), z.array(DetectionSignalSchema)])),
   turnCounter: z.number().int().nonnegative(),
   detectedSecrets: z.array(z.string()),
@@ -802,6 +804,7 @@ function assertSnapshotSemantics(snapshot: SessionSnapshot): void {
   uniqueOrThrow(session.trustedSourcesAccessed, 'trusted source');
   uniqueOrThrow(session.observedMemoryReads, 'observed memory read');
   uniqueOrThrow(session.untrustedSources, 'untrusted source');
+  uniqueOrThrow(session.untrustedDestinations ?? [], 'untrusted destination');
   uniqueOrThrow(session.detectedSecrets, 'detected secret');
   uniqueOrThrow(session.injectionPatternsFound, 'injection pattern');
   uniqueEntryKeysOrThrow(session.observedReadContent, 'observed read content key');
@@ -899,6 +902,7 @@ export function serializeDetectionSession(session: DetectionSession): Serialized
     observedReadContent: sortedEntries(session.observedReadContent),
     untrustedTokenCount: session.untrustedTokenCount,
     untrustedSources: sortedStrings(session.untrustedSources),
+    untrustedDestinations: sortedStrings(session.untrustedDestinations),
     signalsByTurn: sortedEntries(session.signalsByTurn).map(([turnId, signals]) => [
       turnId,
       signals.map(cloneSignal),
@@ -1083,6 +1087,7 @@ function applySerializedSession(
   );
   session.untrustedTokenCount = serialized.untrustedTokenCount;
   replaceSet(session.untrustedSources, serialized.untrustedSources);
+  replaceSet(session.untrustedDestinations, serialized.untrustedDestinations ?? []);
   replaceMap(
     session.signalsByTurn,
     serialized.signalsByTurn.map(([turnId, signals]) => [turnId, signals.map(cloneSignal)]),
