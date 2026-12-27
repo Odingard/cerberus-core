@@ -978,7 +978,7 @@ async function replayGuarded(trace, policy) {
     policy: {
       ...(policy.policy ?? {}),
       limitStore: createMemoryLimitStore(),
-      limits: { maxCalls: 10_000, maxCallsPerMinute: 10_000, maxCallsPerSession: 10_000 },
+      limits: { maxCalls: 10_000, maxCallsPerMinute: 10_000 },
     },
   };
   const guarded = trace.multiAgent

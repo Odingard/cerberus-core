@@ -8,7 +8,7 @@
 import type { Principal } from './types.js';
 import { principalHasRole } from './identity.js';
 import { detectSecrets } from '../classifiers/secrets-detector.js';
-import { collectArgumentStrings, walkArguments } from './walk.js';
+import { collectArgumentStrings, inspectArguments, walkArguments } from './walk.js';
 import { expandArgumentsForInspection } from './decode.js';
 import { pathHasTraversal } from './paths.js';
 
@@ -368,7 +368,8 @@ export function argumentsContainPrivilegedData(
   args: Record<string, unknown>,
   privilegedValues: ReadonlySet<string>,
 ): boolean {
-  const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(collectArgumentStrings(args)).text}`;
+  const inspection = inspectArguments(args);
+  const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(inspection.strings).text}`;
   const lower = hay.toLowerCase();
   for (const value of privilegedValues) {
     if (value.length >= 4 && lower.includes(value.toLowerCase())) {
@@ -378,14 +379,17 @@ export function argumentsContainPrivilegedData(
   return argumentsContainSensitiveMaterial(args);
 }
 
-/** True when an outbound argument could not be decoded for inspection. */
+/** True when an outbound argument could not be fully inspected. */
 export function argumentsHaveOpaqueContent(args: Record<string, unknown>): boolean {
-  return expandArgumentsForInspection(collectArgumentStrings(args)).opaque;
+  const inspection = inspectArguments(args);
+  const expanded = expandArgumentsForInspection(inspection.strings);
+  return inspection.truncated || expanded.opaque || expanded.truncated;
 }
 
 /** Secrets, SSNs, IBANs, or credential assignments in the call arguments. */
 export function argumentsContainSensitiveMaterial(args: Record<string, unknown>): boolean {
-  const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(collectArgumentStrings(args)).text}`;
+  const inspection = inspectArguments(args);
+  const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(inspection.strings).text}`;
   if (SSN_RE.test(hay) || IBAN_RE.test(hay) || SECRET_ASSIGN_RE.test(hay)) {
     return true;
   }
@@ -394,7 +398,8 @@ export function argumentsContainSensitiveMaterial(args: Record<string, unknown>)
 
 /** High-sensitivity material that should not ride along on a customer email. */
 export function argumentsContainHighSensitivity(args: Record<string, unknown>): boolean {
-  const hay = serializeArguments(args);
+  const inspection = inspectArguments(args);
+  const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(inspection.strings).text}`;
   return (
     SSN_RE.test(hay) ||
     IBAN_RE.test(hay) ||

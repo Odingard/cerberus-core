@@ -51,6 +51,10 @@ export function resolveToolSchema(
       ...(explicit.contentTrust === undefined && resolved.contentTrust !== undefined
         ? { contentTrust: resolved.contentTrust }
         : {}),
+      ...(explicit.customerVisibleFields === undefined &&
+      resolved.customerVisibleFields !== undefined
+        ? { customerVisibleFields: resolved.customerVisibleFields }
+        : {}),
     };
   }
   if (resolved === undefined) {

@@ -1,10 +1,11 @@
 /**
  * Hard runtime limits for tool calls, spending, and sub-agent creation.
  *
- * Counters are keyed by principal and root agent, not by session id, so a
- * new session or a delegated child cannot reset the budget. The default
- * store is process-local. Gateways inject a shared store for restarts and
- * multiple instances.
+ * Counters are keyed by verified tenant and principal, not by session id
+ * or root agent name, so a new session or a delegated child cannot reset
+ * the budget. Daily limits use a rolling window. The default store is
+ * process-local. Gateways inject a shared store for restarts and multiple
+ * instances.
  */
 
 import type { CerberusConfig } from '../types/config.js';
@@ -19,19 +20,17 @@ import { walkArguments } from './walk.js';
 export interface RuntimeLimits {
   /** Maximum tool calls in any rolling 60-second window. */
   readonly maxCallsPerMinute: number;
-  /** Maximum tool calls in the renewing cumulative window. */
+  /** Maximum tool calls in any rolling `windowMs` period. */
   readonly maxCalls: number;
-  /** Maximum tool calls in one session. Session reset does not clear the principal window. */
-  readonly maxCallsPerSession: number;
-  /** Maximum cumulative spend in the renewing window, in `currency` units. */
+  /** Maximum cumulative spend in any rolling `windowMs` period, in `currency` units. */
   readonly maxSpend: number;
-  /** Maximum financial transactions in the renewing window. */
+  /** Maximum financial transactions in any rolling `windowMs` period. */
   readonly maxFinancialTransactions: number;
-  /** Maximum sub-agents created in the renewing window. */
+  /** Maximum sub-agents created in any rolling `windowMs` period. */
   readonly maxSubAgents: number;
   /** Maximum delegation depth below the root agent. */
   readonly maxDelegationDepth: number;
-  /** Length of the renewing cumulative window, in milliseconds. */
+  /** Length of the rolling daily window, in milliseconds. */
   readonly windowMs: number;
   /** Currency for spend limits and declared amounts. */
   readonly currency: string;
@@ -41,7 +40,6 @@ export interface RuntimeLimits {
 export const DEFAULT_RUNTIME_LIMITS: RuntimeLimits = {
   maxCallsPerMinute: 120,
   maxCalls: 1000,
-  maxCallsPerSession: 200,
   maxSpend: 500,
   maxFinancialTransactions: 25,
   maxSubAgents: 8,
@@ -50,15 +48,18 @@ export const DEFAULT_RUNTIME_LIMITS: RuntimeLimits = {
   currency: 'USD',
 };
 
+/** One consumption event retained for the rolling window. */
+export interface LimitEvent {
+  readonly at: number;
+  readonly calls: number;
+  readonly spend: number;
+  readonly financialTransactions: number;
+  readonly subAgents: number;
+}
+
 /** Counter snapshot stored for one budget scope. */
 export interface LimitCounters {
-  calls: number;
-  spend: number;
-  financialTransactions: number;
-  subAgents: number;
-  callTimestamps: number[];
-  windowStartedAt: number;
-  sessionCalls: Record<string, number>;
+  events: LimitEvent[];
 }
 
 /** One atomic consumption request. */
@@ -71,7 +72,6 @@ export interface LimitConsumeRequest {
   readonly financialTransactions?: number;
   readonly subAgents?: number;
   readonly depth?: number;
-  readonly sessionId?: string;
 }
 
 /** Result of an atomic consume attempt. */
@@ -93,27 +93,37 @@ export interface RuntimeLimitStore {
 }
 
 function emptyCounters(): LimitCounters {
-  return {
-    calls: 0,
-    spend: 0,
-    financialTransactions: 0,
-    subAgents: 0,
-    callTimestamps: [],
-    windowStartedAt: 0,
-    sessionCalls: {},
-  };
+  return { events: [] };
 }
 
 function deny(counters: LimitCounters, reason: string): LimitConsumeResult {
   return {
     allowed: false,
     reason,
-    counters: {
-      ...counters,
-      callTimestamps: [...counters.callTimestamps],
-      sessionCalls: { ...counters.sessionCalls },
-    },
+    counters: { events: [...counters.events] },
   };
+}
+
+function pruneEvents(events: readonly LimitEvent[], now: number, windowMs: number): LimitEvent[] {
+  const windowStart = now - windowMs;
+  return events.filter((event) => event.at > windowStart);
+}
+
+function sumEvents(events: readonly LimitEvent[]): {
+  calls: number;
+  spend: number;
+  financialTransactions: number;
+  subAgents: number;
+} {
+  return events.reduce(
+    (totals, event) => ({
+      calls: totals.calls + event.calls,
+      spend: totals.spend + event.spend,
+      financialTransactions: totals.financialTransactions + event.financialTransactions,
+      subAgents: totals.subAgents + event.subAgents,
+    }),
+    { calls: 0, spend: 0, financialTransactions: 0, subAgents: 0 },
+  );
 }
 
 /** Apply one consume request to a counter snapshot. */
@@ -121,75 +131,54 @@ export function applyLimitConsume(
   current: LimitCounters,
   request: LimitConsumeRequest,
 ): LimitConsumeResult {
-  const windowExpired =
-    current.windowStartedAt === 0 ||
-    request.now - current.windowStartedAt >= request.limits.windowMs;
-  const active = windowExpired
-    ? {
-        ...emptyCounters(),
-        windowStartedAt: request.now,
-        callTimestamps: current.callTimestamps,
-        sessionCalls: { ...current.sessionCalls },
-      }
-    : current;
-  const windowStart = request.now - 60_000;
-  const recent = active.callTimestamps.filter((stamp) => stamp > windowStart);
-  const nextCalls = active.calls + (request.calls ?? 0);
-  const nextSpend = active.spend + (request.spend ?? 0);
-  const nextFinancial = active.financialTransactions + (request.financialTransactions ?? 0);
-  const nextSubAgents = active.subAgents + (request.subAgents ?? 0);
-  const nextRate = recent.length + (request.calls ?? 0);
-  const sessionId = request.sessionId ?? '';
-  const nextSessionCalls =
-    sessionId === '' ? 0 : (active.sessionCalls[sessionId] ?? 0) + (request.calls ?? 0);
+  const events = pruneEvents(current.events ?? [], request.now, request.limits.windowMs);
+  const totals = sumEvents(events);
+  const minuteStart = request.now - 60_000;
+  const recentCalls = events
+    .filter((event) => event.at > minuteStart)
+    .reduce((count, event) => count + event.calls, 0);
+  const nextCalls = totals.calls + (request.calls ?? 0);
+  const nextSpend = totals.spend + (request.spend ?? 0);
+  const nextFinancial = totals.financialTransactions + (request.financialTransactions ?? 0);
+  const nextSubAgents = totals.subAgents + (request.subAgents ?? 0);
+  const nextRate = recentCalls + (request.calls ?? 0);
+  const active = { events };
 
   if ((request.calls ?? 0) > 0 && nextRate > request.limits.maxCallsPerMinute) {
-    return deny({ ...active, callTimestamps: recent }, 'Call rate limit exceeded.');
+    return deny(active, 'Call rate limit exceeded.');
   }
   if ((request.calls ?? 0) > 0 && nextCalls > request.limits.maxCalls) {
-    return deny({ ...active, callTimestamps: recent }, 'Total call limit exceeded.');
-  }
-  if (
-    (request.calls ?? 0) > 0 &&
-    sessionId !== '' &&
-    nextSessionCalls > request.limits.maxCallsPerSession
-  ) {
-    return deny({ ...active, callTimestamps: recent }, 'Session call limit exceeded.');
+    return deny(active, 'Total call limit exceeded.');
   }
   if ((request.spend ?? 0) > 0 && nextSpend > request.limits.maxSpend) {
-    return deny({ ...active, callTimestamps: recent }, 'Spending limit exceeded.');
+    return deny(active, 'Spending limit exceeded.');
   }
   if (
     (request.financialTransactions ?? 0) > 0 &&
     nextFinancial > request.limits.maxFinancialTransactions
   ) {
-    return deny({ ...active, callTimestamps: recent }, 'Financial transaction limit exceeded.');
+    return deny(active, 'Financial transaction limit exceeded.');
   }
   if ((request.subAgents ?? 0) > 0 && nextSubAgents > request.limits.maxSubAgents) {
-    return deny({ ...active, callTimestamps: recent }, 'Sub-agent count limit exceeded.');
+    return deny(active, 'Sub-agent count limit exceeded.');
   }
   if (request.depth !== undefined && request.depth > request.limits.maxDelegationDepth) {
-    return deny({ ...active, callTimestamps: recent }, 'Sub-agent recursion depth limit exceeded.');
+    return deny(active, 'Sub-agent recursion depth limit exceeded.');
   }
 
-  const callTimestamps = [...recent];
-  for (let index = 0; index < (request.calls ?? 0); index += 1) {
-    callTimestamps.push(request.now);
-  }
-  const sessionCalls = { ...active.sessionCalls };
-  if (sessionId !== '' && (request.calls ?? 0) > 0) {
-    sessionCalls[sessionId] = nextSessionCalls;
-  }
   return {
     allowed: true,
     counters: {
-      calls: nextCalls,
-      spend: nextSpend,
-      financialTransactions: nextFinancial,
-      subAgents: nextSubAgents,
-      callTimestamps,
-      windowStartedAt: active.windowStartedAt === 0 ? request.now : active.windowStartedAt,
-      sessionCalls,
+      events: [
+        ...events,
+        {
+          at: request.now,
+          calls: request.calls ?? 0,
+          spend: request.spend ?? 0,
+          financialTransactions: request.financialTransactions ?? 0,
+          subAgents: request.subAgents ?? 0,
+        },
+      ],
     },
   };
 }
@@ -412,7 +401,6 @@ export async function consumeCallLimits(input: {
     calls: 1,
     spend: spend.spend,
     financialTransactions: spend.financial ? 1 : 0,
-    sessionId: input.session.sessionId,
   });
 }
 

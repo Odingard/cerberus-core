@@ -7,6 +7,7 @@
  */
 
 import type { ToolPolicySchema } from './schema.js';
+import { DEFAULT_CUSTOMER_VISIBLE_FIELDS } from './customer-self.js';
 
 export interface ConnectorCatalogEntry extends ToolPolicySchema {
   readonly connectorId: string;
@@ -29,6 +30,9 @@ function entry(
     oauthScopes,
     confidentiality: capability === 'read-private' ? 'private' : 'public',
     contentTrust: 'untrusted',
+    ...(capability === 'read-private'
+      ? { customerVisibleFields: DEFAULT_CUSTOMER_VISIBLE_FIELDS }
+      : {}),
   };
 }
 

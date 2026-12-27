@@ -162,7 +162,7 @@ export function createCerberusGuardrail(
       config.cerberus,
       config.cerberus.trustOverrides ?? [],
     );
-    const l1 = classifyDataSource(ctx, trustOverrides, guardResult.session);
+    const l1 = classifyDataSource(ctx, trustOverrides, guardResult.session, config.cerberus.policy);
     if (l1 !== null) {
       recordSignal(guardResult.session, l1);
     }

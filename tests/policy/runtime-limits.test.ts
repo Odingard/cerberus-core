@@ -30,7 +30,6 @@ describe('runtime limits', () => {
     expect(DEFAULT_RUNTIME_LIMITS).toEqual({
       maxCallsPerMinute: 120,
       maxCalls: 1000,
-      maxCallsPerSession: 200,
       maxSpend: 500,
       maxFinancialTransactions: 25,
       maxSubAgents: 8,
@@ -171,40 +170,39 @@ describe('runtime limits', () => {
     g.destroy();
   });
 
-  it('renews the cumulative call window and keeps the session loop cap', async () => {
+  it('uses a rolling window so daily usage cannot double across a reset', async () => {
     const { applyLimitConsume, resolveRuntimeLimits } = await import('../../src/policy/limits.js');
     const limits = resolveRuntimeLimits({
-      policy: { limits: { maxCalls: 1, maxCallsPerSession: 10, windowMs: 1000 } },
+      policy: { limits: { maxCalls: 2, maxSpend: 10, windowMs: 1000 } },
     });
     const first = applyLimitConsume(
-      {
-        calls: 0,
-        spend: 0,
-        financialTransactions: 0,
-        subAgents: 0,
-        callTimestamps: [],
-        windowStartedAt: 0,
-        sessionCalls: {},
-      },
-      { scopeKey: 't', limits, now: 1_000, calls: 1, sessionId: 's1' },
+      { events: [] },
+      { scopeKey: 't', limits, now: 1_000, calls: 1, spend: 6 },
     );
-    expect(first.allowed).toBe(true);
-    const blocked = applyLimitConsume(first.counters, {
+    const second = applyLimitConsume(first.counters, {
       scopeKey: 't',
       limits,
       now: 1_100,
       calls: 1,
-      sessionId: 's1',
+      spend: 4,
     });
-    expect(blocked.allowed).toBe(false);
-    const renewed = applyLimitConsume(first.counters, {
+    expect(second.allowed).toBe(true);
+    const doubled = applyLimitConsume(second.counters, {
       scopeKey: 't',
       limits,
-      now: 2_100,
+      now: 1_500,
       calls: 1,
-      sessionId: 's2',
+      spend: 1,
     });
-    expect(renewed.allowed).toBe(true);
+    expect(doubled.allowed).toBe(false);
+    const later = applyLimitConsume(second.counters, {
+      scopeKey: 't',
+      limits,
+      now: 2_101,
+      calls: 1,
+      spend: 1,
+    });
+    expect(later.allowed).toBe(true);
   });
 
   it('rejects invalid limit configuration', () => {

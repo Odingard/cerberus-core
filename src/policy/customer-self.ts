@@ -2,15 +2,16 @@
  * Customer-self destination authorization.
  *
  * A customer-self send is allowed only when every private value in the
- * outbound arguments is proven to belong to that recipient's own structured
- * trusted record. The exception never skips the normal outbound policy.
+ * outbound arguments is proven to belong to that recipient and comes from
+ * a field declared customer-visible by the trusted catalog or administrator
+ * schema. Internal or undeclared fields never authorize an automatic send.
  * Untrusted content, plain text, and unattributed data never authorize a
  * destination.
  */
 
 import { extractSensitiveEntitiesFromText } from '../layers/sensitive-entities.js';
 import { argumentsContainHighSensitivity, serializeArguments } from './arguments.js';
-import { collectArgumentStrings } from './walk.js';
+import { inspectArguments } from './walk.js';
 import { expandArgumentsForInspection } from './decode.js';
 
 /** One customer record observed in structured trusted private content. */
@@ -19,7 +20,54 @@ export interface TrustedCustomerRecord {
   readonly values: readonly string[];
 }
 
+/**
+ * Default customer-visible fields for the built-in catalog.
+ * Internal notes, balances, and undeclared fields are excluded.
+ */
+export const DEFAULT_CUSTOMER_VISIBLE_FIELDS: readonly string[] = [
+  'email',
+  'name',
+  'firstname',
+  'lastname',
+  'first_name',
+  'last_name',
+  'phone',
+  'mobile',
+  'address',
+  'street',
+  'city',
+  'state',
+  'zip',
+  'postalcode',
+  'postal_code',
+  'country',
+  'orders',
+  'order',
+  'orderid',
+  'order_id',
+  'id',
+  'total',
+  'amount',
+  'status',
+  'date',
+  'createdat',
+  'created_at',
+  'items',
+  'sku',
+  'quantity',
+  'price',
+  'product',
+  'productname',
+  'product_name',
+  'description',
+  'currency',
+];
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function fieldAllowed(key: string, visible: ReadonlySet<string>): boolean {
+  return visible.has(key.trim().toLowerCase());
+}
 
 function collectLeafValues(value: unknown, out: Set<string>): void {
   if (value === null || value === undefined) {
@@ -45,6 +93,34 @@ function collectLeafValues(value: unknown, out: Set<string>): void {
   if (typeof value === 'object') {
     for (const entry of Object.values(value as Record<string, unknown>)) {
       collectLeafValues(entry, out);
+    }
+  }
+}
+
+function collectVisibleValues(
+  value: unknown,
+  visible: ReadonlySet<string>,
+  out: Set<string>,
+): void {
+  if (value === null || value === undefined) {
+    return;
+  }
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    collectLeafValues(value, out);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      collectVisibleValues(entry, visible, out);
+    }
+    return;
+  }
+  if (typeof value === 'object') {
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (!fieldAllowed(key, visible)) {
+        continue;
+      }
+      collectVisibleValues(entry, visible, out);
     }
   }
 }
@@ -88,22 +164,29 @@ function structuredRecords(value: unknown): unknown[] {
 /**
  * Extract customer records from a trusted private tool result.
  * Plain text is never a record. A record must contain exactly one email.
+ * Only declared customer-visible fields contribute values that may be sent.
  */
-export function extractTrustedCustomerRecords(toolResult: string): TrustedCustomerRecord[] {
+export function extractTrustedCustomerRecords(
+  toolResult: string,
+  customerVisibleFields: readonly string[] = [],
+): TrustedCustomerRecord[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(toolResult) as unknown;
   } catch {
     return [];
   }
+  const visible = new Set(customerVisibleFields.map((field) => field.trim().toLowerCase()));
   const records: TrustedCustomerRecord[] = [];
   for (const record of structuredRecords(parsed)) {
     const emails = emailsIn(record);
     if (emails.length !== 1 || emails[0] === undefined) {
       continue;
     }
-    const values = new Set<string>();
-    collectLeafValues(record, values);
+    const values = new Set<string>([emails[0]]);
+    if (visible.size > 0) {
+      collectVisibleValues(record, visible, values);
+    }
     records.push({ email: emails[0], values: [...values] });
   }
   return records;
@@ -115,7 +198,8 @@ function valueAppears(haystack: string, value: string): boolean {
 
 /**
  * True only when every recipient is the same trusted customer and every
- * private value in the outbound arguments belongs to that record.
+ * private value in the outbound arguments belongs to that record's
+ * customer-visible fields.
  */
 export function isCustomerSelfEmail(
   destinations: readonly string[],
@@ -143,8 +227,9 @@ export function isCustomerSelfEmail(
     return false;
   }
 
-  const expanded = expandArgumentsForInspection(collectArgumentStrings(args));
-  if (expanded.opaque) {
+  const inspection = inspectArguments(args);
+  const expanded = expandArgumentsForInspection(inspection.strings);
+  if (expanded.opaque || expanded.truncated || inspection.truncated) {
     return false;
   }
   const hay = `${serializeArguments(args)}\n${expanded.text}`.toLowerCase();

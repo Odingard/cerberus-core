@@ -76,7 +76,7 @@ const CERBERUS_CONFIG: CerberusConfig = {
   ],
   policy: {
     limitStore: createMemoryLimitStore(),
-    limits: { maxCalls: 1_000_000, maxCallsPerMinute: 1_000_000, maxCallsPerSession: 1_000_000 },
+    limits: { maxCalls: 1_000_000, maxCallsPerMinute: 1_000_000 },
   },
 };
 

@@ -307,7 +307,7 @@ export function interceptToolCall(
     const l2Options = l2OptionsFor(config, isOutboundTool);
     const isUntrusted = treatsAsUntrustedForL2(toolName, trustOverrides, l2Options);
 
-    record(classifyDataSource(scanCtx, trustOverrides, session));
+    record(classifyDataSource(scanCtx, trustOverrides, session, config.policy));
     record(detectSecretsInResult(scanCtx, session, isPrivate));
     record(tagTokenProvenance(scanCtx, trustOverrides, session, l2Options));
     record(scanInjectionInResult(scanCtx, session, isUntrusted));
@@ -740,7 +740,7 @@ export function interceptToolCall(
     const isUntrusted = treatsAsUntrustedForL2(toolName, trustOverrides, l2Options);
 
     // L1: Data source classification (uses scanCtx for content-aware scanning)
-    const l1Signal = classifyDataSource(scanCtx, trustOverrides, session);
+    const l1Signal = classifyDataSource(scanCtx, trustOverrides, session, config.policy);
     if (l1Signal) {
       signals.push(l1Signal);
       recordSignal(session, l1Signal);

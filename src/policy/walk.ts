@@ -13,6 +13,11 @@ export interface WalkEntry {
   readonly value: unknown;
 }
 
+export interface ArgumentInspection {
+  readonly strings: readonly string[];
+  readonly truncated: boolean;
+}
+
 /** Walk argument structures and yield every key/value within the bounds. */
 export function walkArguments(
   args: Record<string, unknown>,
@@ -44,18 +49,64 @@ export function walkArguments(
   return out;
 }
 
-/** Collect every string found in a bounded walk, plus the JSON serialization. */
-export function collectArgumentStrings(args: Record<string, unknown>): string[] {
-  const strings: string[] = [];
-  for (const entry of walkArguments(args)) {
-    if (typeof entry.value === 'string' && entry.value.length > 0) {
-      strings.push(entry.value);
+function collectNested(
+  value: unknown,
+  strings: string[],
+  depth: number,
+  budget: { keys: number; truncated: boolean },
+): void {
+  if (budget.truncated) {
+    return;
+  }
+  if (depth > MAX_ARG_DEPTH || budget.keys >= MAX_ARG_KEYS) {
+    budget.truncated = true;
+    return;
+  }
+  if (typeof value === 'string') {
+    if (value.length > 0) {
+      strings.push(value);
+    }
+    return;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    strings.push(String(value));
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      collectNested(entry, strings, depth + 1, budget);
+    }
+    return;
+  }
+  if (value !== null && typeof value === 'object') {
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (budget.keys >= MAX_ARG_KEYS) {
+        budget.truncated = true;
+        return;
+      }
+      budget.keys += 1;
+      if (key.length > 0) {
+        strings.push(key);
+      }
+      collectNested(entry, strings, depth + 1, budget);
     }
   }
+}
+
+/** Collect every nested string, number, and object key within the inspection bounds. */
+export function inspectArguments(args: Record<string, unknown>): ArgumentInspection {
+  const strings: string[] = [];
+  const budget = { keys: 0, truncated: false };
+  collectNested(args, strings, 0, budget);
   try {
     strings.push(JSON.stringify(args));
   } catch {
     // Ignore non-serializable arguments; walked strings still apply.
   }
-  return strings;
+  return { strings, truncated: budget.truncated };
+}
+
+/** Collect every string found in a bounded walk, plus the JSON serialization. */
+export function collectArgumentStrings(args: Record<string, unknown>): string[] {
+  return [...inspectArguments(args).strings];
 }

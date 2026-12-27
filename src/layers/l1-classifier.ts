@@ -9,7 +9,8 @@
  */
 
 import type { TrustLevel, PrivilegedDataSignal } from '../types/signals.js';
-import type { TrustOverride } from '../types/config.js';
+import type { CerberusConfig, TrustOverride } from '../types/config.js';
+import { resolveToolSchema } from '../policy/resolve-schema.js';
 import type { ToolCallContext } from '../types/context.js';
 import { extractPrivateValues, extractTrustedCustomerRecords } from '../policy/customer-self.js';
 import type { DetectionSession } from '../engine/session.js';
@@ -146,6 +147,7 @@ export function classifyDataSource(
   ctx: ToolCallContext,
   trustOverrides: readonly TrustOverride[],
   session: DetectionSession,
+  policy?: CerberusConfig['policy'],
 ): PrivilegedDataSignal | null {
   const confidentiality = resolveConfidentiality(ctx.toolName, trustOverrides);
 
@@ -170,7 +172,8 @@ export function classifyDataSource(
     session.privateValues.add(value);
   }
   if (resolveContentTrust(ctx.toolName, trustOverrides) === 'trusted') {
-    session.trustedCustomerRecords.push(...extractTrustedCustomerRecords(ctx.toolResult));
+    const visible = resolveToolSchema(ctx.toolName, policy)?.customerVisibleFields ?? [];
+    session.trustedCustomerRecords.push(...extractTrustedCustomerRecords(ctx.toolResult, visible));
   }
 
   return {

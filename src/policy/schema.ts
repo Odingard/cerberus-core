@@ -45,6 +45,11 @@ export interface ToolPolicySchema {
   readonly paid?: boolean;
   /** Currency for `unitCost` and declared amounts. Default: the limit currency. */
   readonly currency?: string;
+  /**
+   * Fields from this tool's result that may be sent automatically to the
+   * customer they belong to. Undeclared and internal fields are excluded.
+   */
+  readonly customerVisibleFields?: readonly string[];
 }
 
 const SENSITIVE: ReadonlySet<ToolCapabilityClass> = new Set([

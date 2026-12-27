@@ -103,6 +103,7 @@ export type {
 } from './execution/isolation.js';
 export { creditedIsolation, EXTERNAL_TOOL_ISOLATION_REQUIREMENTS } from './execution/contract.js';
 export { CONNECTOR_CATALOG, groupUnknownTools, resolveCatalogSchema } from './policy/catalog.js';
+export { DEFAULT_CUSTOMER_VISIBLE_FIELDS } from './policy/customer-self.js';
 export type { ToolPolicySchema, ArgumentRole, ToolArgumentSchema } from './policy/schema.js';
 export {
   DEFAULT_RUNTIME_LIMITS,

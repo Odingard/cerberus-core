@@ -25,22 +25,27 @@ published from this change.
 - A private-read schema with no `contentTrust` defaults to untrusted.
 - The customer-self email exception applies only when every recipient
   comes from the same structured trusted record with exactly one email,
-  and every private value in the message, including subject and
-  attachments, belongs to that record. Plain text, untrusted content, and
-  unattributed data never authorize a destination. Customer-self does not
-  skip the normal outbound checks.
+  and every private value in the message comes from a field declared
+  customer-visible by the trusted catalog or administrator schema.
+  Internal notes, balances, and undeclared fields go through the normal
+  outbound policy or require human approval. Plain text, untrusted
+  content, and unattributed data never authorize a destination.
+  Customer-self does not skip the normal outbound checks.
 - Hard runtime limits apply before execution. Defaults: 120 calls per
-  minute, 1000 calls per 24-hour window, 200 calls per session, spend 500
-  USD per 24-hour window, 25 financial transactions per window, 8
-  sub-agents per window, delegation depth 3. Cumulative windows renew
-  automatically. Counters are keyed by verified tenant and principal, not
-  session id or root agent name. Sub-agents share the parent budget.
+  minute, 1000 calls in any 24-hour period, spend 500 USD in any 24-hour
+  period, 25 financial transactions in any 24-hour period, 8 sub-agents
+  in any 24-hour period, delegation depth 3. Daily limits use a rolling
+  window, so usage cannot double across a reset. Counters are keyed by
+  verified tenant and principal, not session id or root agent name.
+  Sub-agents share the parent budget.
 - Declared message content, including `subject`, is not treated as an
   identity argument. Impersonation checks use declared identity roles.
-- Outbound arguments are decoded from base64, base64url, URL encoding,
-  and hex with bounded depth and size before private-data checks. Opaque
-  content that cannot be inspected is held or denied when private data is
-  present.
+- Outbound arguments are inspected uniformly, including array items and
+  object keys. Base64, unpadded base64, line-wrapped base64, base64 data
+  URLs, base64 embedded in a sentence, base64url, URL encoding, and hex
+  are decoded with bounded depth and size. Opaque content or inspection
+  that exceeds those limits is held or denied when private data is
+  present. Outbound sends after untrusted content remain held.
 - Session snapshots are HMAC-signed (`SESSION_SNAPSHOT_VERSION = 2`).
   Importing an older snapshot into an active session is rejected.
 - Authorized destinations are parsed hosts, not substrings.
@@ -105,7 +110,8 @@ The gateway, Python SDK, and MCP proxy should pass the same principal and
 inject one shared `policy.limitStore`. The store's `consume()` method must
 be atomic. A new session, a renamed tool, or a delegated child must reuse
 that store and the same tenant and principal scope. Renaming the root
-agent must not create a new budget. Do not expose a reset API to the
+agent must not create a new budget. Persist the rolling event list
+returned in `LimitCounters.events`. Do not expose a reset API to the
 agent. The gateway supplies the shared persistent store during
 integration.
 

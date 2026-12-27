@@ -286,6 +286,7 @@ describe('review regressions', () => {
               toolName: 'readDatabase',
               capability: 'read-private',
               contentTrust: 'trusted',
+              customerVisibleFields: ['email', 'name'],
               arguments: [],
             },
             {
