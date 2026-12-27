@@ -1,11 +1,11 @@
 name: Publish @cerberus-ai/mcp-proxy tarball
 
-# Publishes the already-built @cerberus-ai/mcp-proxy 0.1.0 tarball from the
+# Publishes the already-built @cerberus-ai/mcp-proxy 0.2.0 tarball from the
 # cerberus-plugin GitHub Release. Triggered only by the exact tag below so a
 # normal core GitHub Release cannot republish core or run this job.
 #
 # After this workflow is on main, create and push:
-#   publish-mcp-proxy-v0.1.0
+#   publish-mcp-proxy-v0.2.0
 # pointing at a commit on main. Do not open a GitHub Release for that tag.
 #
 # The tarball was built in another repository, so this publish does not claim
@@ -13,25 +13,25 @@ name: Publish @cerberus-ai/mcp-proxy tarball
 on:
   push:
     tags:
-      - 'publish-mcp-proxy-v0.1.0'
+      - 'publish-mcp-proxy-v0.2.0'
 
 permissions:
   contents: read
 
 jobs:
   publish:
-    name: Verify and publish @cerberus-ai/mcp-proxy@0.1.0
-    if: github.repository == 'Odingard/cerberus-core' && github.ref == 'refs/tags/publish-mcp-proxy-v0.1.0'
+    name: Verify and publish @cerberus-ai/mcp-proxy@0.2.0
+    if: github.repository == 'Odingard/cerberus-core' && github.ref == 'refs/tags/publish-mcp-proxy-v0.2.0'
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
-      TARBALL_URL: https://github.com/Odingard/cerberus-plugin/releases/download/mcp-proxy-v0.1.0/cerberus-ai-mcp-proxy-0.1.0.tgz
-      TARBALL_NAME: cerberus-ai-mcp-proxy-0.1.0.tgz
-      TARBALL_SHA256: 7c7d50c61044ef5f5ce397be6d77a9ed257f51f897b03c7b7e78798865e6cd42
+      TARBALL_URL: https://github.com/Odingard/cerberus-plugin/releases/download/mcp-proxy-v0.2.0/cerberus-ai-mcp-proxy-0.2.0.tgz
+      TARBALL_NAME: cerberus-ai-mcp-proxy-0.2.0.tgz
+      TARBALL_SHA256: b61dcad14fa1ae53a7f8f5bf4f58f2bde47a8e5840d461bfeb9fc8d28045cdf4
       EXPECTED_NAME: '@cerberus-ai/mcp-proxy'
-      EXPECTED_VERSION: '0.1.0'
-      EXPECTED_CORE_DEP: '3.2.0'
+      EXPECTED_VERSION: '0.2.0'
+      EXPECTED_CORE_DEP: '4.0.0'
       EXPECTED_MCP_NAME: io.github.andrebyrd-odingard/cerberus
     steps:
       - uses: actions/checkout@v4
@@ -105,7 +105,7 @@ jobs:
           );
           EOF
 
-      - name: Require published @cerberus-ai/core 3.2.0
+      - name: Require published @cerberus-ai/core 4.0.0
         run: |
           set -euo pipefail
           published="$(npm view "@cerberus-ai/core@${EXPECTED_CORE_DEP}" version)"
