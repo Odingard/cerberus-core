@@ -27,22 +27,22 @@ describe('mcp-proxy publish workflow', () => {
   };
 
   it('triggers only on the exact proxy publish tag', () => {
-    expect(workflow).toContain("tags:\n      - 'publish-mcp-proxy-v0.1.0'");
+    expect(workflow).toContain("tags:\n      - 'publish-mcp-proxy-v0.2.0'");
     expect(workflow).not.toMatch(/^\s*release:/m);
     expect(workflow).not.toMatch(/^\s*workflow_dispatch:/m);
     expect(workflow).not.toMatch(/^\s*pull_request:/m);
     expect(workflow).not.toMatch(/^\s*pull_request_target:/m);
-    expect(workflow).toContain("github.ref == 'refs/tags/publish-mcp-proxy-v0.1.0'");
+    expect(workflow).toContain("github.ref == 'refs/tags/publish-mcp-proxy-v0.2.0'");
   });
 
   it('pins the released tarball checksum and expected metadata', () => {
     expect(workflow).toContain(
-      'https://github.com/Odingard/cerberus-plugin/releases/download/mcp-proxy-v0.1.0/cerberus-ai-mcp-proxy-0.1.0.tgz',
+      'https://github.com/Odingard/cerberus-plugin/releases/download/mcp-proxy-v0.2.0/cerberus-ai-mcp-proxy-0.2.0.tgz',
     );
-    expect(workflow).toContain('7c7d50c61044ef5f5ce397be6d77a9ed257f51f897b03c7b7e78798865e6cd42');
+    expect(workflow).toContain('b61dcad14fa1ae53a7f8f5bf4f58f2bde47a8e5840d461bfeb9fc8d28045cdf4');
     expect(workflow).toContain("EXPECTED_NAME: '@cerberus-ai/mcp-proxy'");
-    expect(workflow).toContain("EXPECTED_VERSION: '0.1.0'");
-    expect(workflow).toContain("EXPECTED_CORE_DEP: '3.2.0'");
+    expect(workflow).toContain("EXPECTED_VERSION: '0.2.0'");
+    expect(workflow).toContain("EXPECTED_CORE_DEP: '4.0.0'");
     expect(workflow).toContain('EXPECTED_MCP_NAME: io.github.andrebyrd-odingard/cerberus');
     expect(workflow).toContain('sha256sum --check --strict');
   });
