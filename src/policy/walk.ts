@@ -73,8 +73,15 @@ function collectNested(
     return;
   }
   if (Array.isArray(value)) {
+    const adjacent: string[] = [];
     for (const entry of value) {
       collectNested(entry, strings, depth + 1, budget);
+      if (typeof entry === 'string' && entry.length > 0) {
+        adjacent.push(entry);
+      }
+    }
+    if (adjacent.length >= 2) {
+      strings.push(adjacent.join(''));
     }
     return;
   }

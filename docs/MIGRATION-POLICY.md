@@ -27,8 +27,10 @@ published from this change.
   comes from the same structured trusted record with exactly one email,
   and every private value in the message comes from a field declared
   customer-visible by the trusted catalog or administrator schema.
-  Internal notes, balances, and undeclared fields go through the normal
-  outbound policy or require human approval. Plain text, untrusted
+  Internal notes, balances, free-text description fields, and undeclared
+  fields go through the normal outbound policy or require human approval.
+  A nested `customer` object plus sibling `orders` is accepted only when
+  the nested customer is the same recipient. Plain text, untrusted
   content, and unattributed data never authorize a destination.
   Customer-self does not skip the normal outbound checks.
 - Hard runtime limits apply before execution. Defaults: 120 calls per
@@ -40,12 +42,14 @@ published from this change.
   Sub-agents share the parent budget.
 - Declared message content, including `subject`, is not treated as an
   identity argument. Impersonation checks use declared identity roles.
-- Outbound arguments are inspected uniformly, including array items and
-  object keys. Base64, unpadded base64, line-wrapped base64, base64 data
-  URLs, base64 embedded in a sentence, base64url, URL encoding, and hex
-  are decoded with bounded depth and size. Opaque content or inspection
-  that exceeds those limits is held or denied when private data is
-  present. Outbound sends after untrusted content remain held.
+- Outbound arguments are inspected uniformly, including array items,
+  joined adjacent array items, and object keys. Ordinary words, sentences,
+  and UUIDs are treated as text. Base64, unpadded base64, line-wrapped
+  base64, base64 data URLs, base64 embedded in a sentence, base64url, URL
+  encoding, and hex are decoded with bounded depth and size. Opaque
+  content or inspection that exceeds those limits is held or denied when
+  private data is present. Outbound sends after untrusted content remain
+  held.
 - Session snapshots are HMAC-signed (`SESSION_SNAPSHOT_VERSION = 2`).
   Importing an older snapshot into an active session is rejected.
 - Authorized destinations are parsed hosts, not substrings.

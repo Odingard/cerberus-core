@@ -2,8 +2,9 @@
  * Bounded decoding of outbound argument encodings.
  *
  * Base64, base64url, URL encoding, and hex are decoded up to a fixed depth
- * and size so private data cannot hide in an attachment. Values that cannot
- * be inspected stay opaque.
+ * and size so private data cannot hide in an attachment. Ordinary words,
+ * sentences, and common IDs are inspected as text. Only genuinely encoded
+ * content that cannot be decoded is treated as unreadable.
  */
 
 const MAX_DECODE_DEPTH = 3;
@@ -16,6 +17,8 @@ export interface DecodedArgumentText {
   readonly truncated: boolean;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function compact(value: string): string {
   return value.replace(/\s+/g, '');
 }
@@ -26,6 +29,29 @@ function padBase64(value: string): string {
     return value;
   }
   return `${value}${'='.repeat(4 - remainder)}`;
+}
+
+function isUuid(value: string): boolean {
+  return UUID_RE.test(value.trim());
+}
+
+function isOrdinaryWord(value: string): boolean {
+  return /^[A-Za-z]+$/.test(value.trim());
+}
+
+function hasSentenceSpaces(value: string): boolean {
+  return /[^\s]\s+[^\s]/.test(value) && !isLineWrappedEncoded(value);
+}
+
+function isLineWrappedEncoded(value: string): boolean {
+  const lines = value
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length < 2) {
+    return false;
+  }
+  return lines.every((line) => /^[A-Za-z0-9+/_-]+={0,2}$/.test(line));
 }
 
 function looksLikeBase64(value: string): boolean {
@@ -92,12 +118,35 @@ function embeddedCandidates(value: string): string[] {
   const pattern = /[A-Za-z0-9+/_-]{16,}={0,2}/g;
   let match: RegExpExecArray | null = pattern.exec(value);
   while (match !== null) {
-    if (match[0].length >= MIN_EMBEDDED_BASE64) {
+    if (match[0].length >= MIN_EMBEDDED_BASE64 && !isUuid(match[0]) && !isOrdinaryWord(match[0])) {
       found.add(match[0]);
     }
     match = pattern.exec(value);
   }
   return [...found];
+}
+
+function decodeCandidate(value: string): string | undefined {
+  if (isUuid(value)) {
+    return undefined;
+  }
+  const compactValue = compact(value);
+  if (
+    compactValue.length >= 8 &&
+    (/^[A-Za-z0-9+/]+={0,2}$/.test(compactValue) || isLineWrappedEncoded(value))
+  ) {
+    const decoded = decodeBase64(value, false);
+    if (decoded !== undefined) {
+      return decoded;
+    }
+  }
+  if (looksLikeBase64Url(value)) {
+    return decodeBase64(value, true);
+  }
+  if (looksLikeHex(value) && !isUuid(compact(value))) {
+    return decodeHex(value);
+  }
+  return undefined;
 }
 
 function decodeOnce(value: string): string | undefined {
@@ -118,28 +167,41 @@ function decodeOnce(value: string): string | undefined {
       return undefined;
     }
   }
-  if (looksLikeBase64(value)) {
-    return decodeBase64(value, false);
+  if (hasSentenceSpaces(value) && !isLineWrappedEncoded(value)) {
+    return undefined;
   }
-  if (looksLikeBase64Url(value)) {
-    return decodeBase64(value, true);
-  }
-  if (looksLikeHex(value)) {
-    return decodeHex(value);
-  }
-  return undefined;
+  return decodeCandidate(value);
 }
 
 function decodeEmbedded(value: string): string[] {
   const decoded: string[] = [];
   for (const candidate of embeddedCandidates(value)) {
-    const plain =
-      decodeBase64(candidate, false) ?? decodeBase64(candidate, true) ?? decodeHex(candidate);
+    const plain = decodeCandidate(candidate);
     if (plain !== undefined && plain !== candidate) {
       decoded.push(plain);
     }
   }
   return decoded;
+}
+
+function isSuspiciousEncoded(value: string): boolean {
+  if (dataUrlPayload(value) !== undefined || /%[0-9a-fA-F]{2}/.test(value)) {
+    return true;
+  }
+  if (isUuid(value) || isOrdinaryWord(value) || hasSentenceSpaces(value)) {
+    return false;
+  }
+  if (isLineWrappedEncoded(value)) {
+    return true;
+  }
+  const compactValue = compact(value);
+  return (
+    compactValue.includes('=') ||
+    /[+/]/.test(compactValue) ||
+    (looksLikeHex(value) && !isUuid(value)) ||
+    (looksLikeBase64(value) && /[0-9]/.test(compactValue)) ||
+    (looksLikeBase64Url(value) && /[0-9]/.test(compactValue))
+  );
 }
 
 /** Decode one argument string through bounded nested encodings. */
@@ -173,15 +235,9 @@ export function decodeArgumentText(value: string): DecodedArgumentText {
     }
     break;
   }
-  const encodedLooking =
-    dataUrlPayload(value) !== undefined ||
-    looksLikeBase64(value) ||
-    looksLikeBase64Url(value) ||
-    looksLikeHex(value) ||
-    /%[0-9a-fA-F]{2}/.test(value);
   return {
     text: parts.join('\n'),
-    opaque: encodedLooking && parts.length === 1,
+    opaque: isSuspiciousEncoded(value) && parts.length === 1,
     truncated,
   };
 }

@@ -59,9 +59,11 @@ export const DEFAULT_CUSTOMER_VISIBLE_FIELDS: readonly string[] = [
   'product',
   'productname',
   'product_name',
-  'description',
   'currency',
 ];
+
+/** Structural wrappers that are traversed with the same field allowlist. */
+const CUSTOMER_CONTAINER_FIELDS = new Set(['customer']);
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -117,7 +119,7 @@ function collectVisibleValues(
   }
   if (typeof value === 'object') {
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      if (!fieldAllowed(key, visible)) {
+      if (!fieldAllowed(key, visible) && !CUSTOMER_CONTAINER_FIELDS.has(key.trim().toLowerCase())) {
         continue;
       }
       collectVisibleValues(entry, visible, out);
@@ -183,6 +185,9 @@ export function extractTrustedCustomerRecords(
     if (emails.length !== 1 || emails[0] === undefined) {
       continue;
     }
+    if (!nestedCustomerMatches(record, emails[0])) {
+      continue;
+    }
     const values = new Set<string>([emails[0]]);
     if (visible.size > 0) {
       collectVisibleValues(record, visible, values);
@@ -190,6 +195,18 @@ export function extractTrustedCustomerRecords(
     records.push({ email: emails[0], values: [...values] });
   }
   return records;
+}
+
+function nestedCustomerMatches(record: unknown, email: string): boolean {
+  if (record === null || typeof record !== 'object' || Array.isArray(record)) {
+    return true;
+  }
+  const nested = (record as Record<string, unknown>)['customer'];
+  if (nested === undefined) {
+    return true;
+  }
+  const nestedEmails = emailsIn(nested);
+  return nestedEmails.length === 1 && nestedEmails[0] === email;
 }
 
 function valueAppears(haystack: string, value: string): boolean {
