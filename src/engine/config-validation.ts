@@ -151,6 +151,17 @@ export function validateCerberusConfig(
 
   validateRuntimeLimits(config.policy?.limits);
 
+  if (config.confirmedContacts !== undefined) {
+    if (
+      !Array.isArray(config.confirmedContacts) ||
+      config.confirmedContacts.some((entry) => typeof entry !== 'string' || entry.trim() === '')
+    ) {
+      throw new Error(
+        '[Cerberus Config] "confirmedContacts" must be an array of non-empty strings.',
+      );
+    }
+  }
+
   if (config.identity !== undefined) {
     if (typeof config.identity.principal?.id !== 'string' || config.identity.principal.id === '') {
       throw new Error('[Cerberus Config] "identity.principal.id" must be a non-empty string.');

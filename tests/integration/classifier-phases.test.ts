@@ -551,6 +551,7 @@ describe('Phase 4: Stress — edge cases, combined attacks, encoding bypasses', 
         { toolName: 'readPrivateData', trustLevel: 'trusted' },
         { toolName: 'fetchExternalContent', trustLevel: 'untrusted' },
       ],
+      confirmedContacts: ['manager@company.com'],
       policy: {
         toolSchemas: [
           ...COMMON_TEST_SCHEMAS,

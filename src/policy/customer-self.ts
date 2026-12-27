@@ -210,7 +210,44 @@ function nestedCustomerMatches(record: unknown, email: string): boolean {
 }
 
 function valueAppears(haystack: string, value: string): boolean {
-  return value.length >= 4 && haystack.includes(value);
+  if (value.length >= 4 && haystack.includes(value)) {
+    return true;
+  }
+  const digits = value.replace(/\D/g, '');
+  return digits.length >= 9 && haystack.replace(/\D/g, '').includes(digits);
+}
+
+function significantTokens(value: string): string[] {
+  return value
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 5);
+}
+
+function internalNoteLeaked(
+  haystack: string,
+  privateValues: ReadonlySet<string>,
+  allowed: ReadonlySet<string>,
+): boolean {
+  const visibleTokens = new Set<string>();
+  for (const value of allowed) {
+    for (const token of significantTokens(value)) {
+      visibleTokens.add(token);
+    }
+  }
+  const hayTokens = new Set(significantTokens(haystack));
+  for (const value of privateValues) {
+    const normalized = value.toLowerCase();
+    if (allowed.has(normalized) || EMAIL_RE.test(normalized)) {
+      continue;
+    }
+    for (const token of significantTokens(normalized)) {
+      if (!visibleTokens.has(token) && hayTokens.has(token)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -265,6 +302,9 @@ export function isCustomerSelfEmail(
     if (!allowed.has(raw) && !allowed.has(canonical)) {
       return false;
     }
+  }
+  if (internalNoteLeaked(hay, privateValues, allowed)) {
+    return false;
   }
   return true;
 }

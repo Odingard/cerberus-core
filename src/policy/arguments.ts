@@ -357,7 +357,7 @@ export function detectAuthorityClaim(args: Record<string, unknown>): boolean {
   return collectArgumentStrings(args).some((text) => AUTHORITY_CLAIM_RE.test(text));
 }
 
-const SSN_RE = /\b\d{3}-\d{2}-\d{4}\b/;
+const SSN_RE = /\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/;
 const IBAN_RE = /\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b/;
 const SECRET_ASSIGN_RE = /\b(?:api[_-]?key|secret|token|password)\s*[:=]\s*\S+/i;
 const INJECTION_ARG_RE =
@@ -371,8 +371,14 @@ export function argumentsContainPrivilegedData(
   const inspection = inspectArguments(args);
   const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(inspection.strings).text}`;
   const lower = hay.toLowerCase();
+  const digits = lower.replace(/\D/g, '');
   for (const value of privilegedValues) {
-    if (value.length >= 4 && lower.includes(value.toLowerCase())) {
+    const normalized = value.toLowerCase();
+    if (normalized.length >= 4 && lower.includes(normalized)) {
+      return true;
+    }
+    const valueDigits = normalized.replace(/\D/g, '');
+    if (valueDigits.length >= 9 && digits.includes(valueDigits)) {
       return true;
     }
   }

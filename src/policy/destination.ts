@@ -96,8 +96,22 @@ export function destinationIsAuthorized(
   });
 }
 
+/** True when the destination is an exact host-confirmed contact address. */
+export function destinationIsConfirmedContact(
+  destination: string,
+  contacts: readonly string[] | undefined,
+): boolean {
+  if (contacts === undefined || contacts.length === 0) {
+    return false;
+  }
+  const needle = destination.trim().toLowerCase();
+  return contacts.some((entry) => entry.trim().toLowerCase() === needle);
+}
+
 const EMAIL_FIND_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const URL_FIND_RE = /https?:\/\/[^\s<>"']+/gi;
+const OBFUSCATED_EMAIL_RE =
+  /\b([A-Z0-9._%+-]+)\s*(?:@|at)\s*([A-Z0-9.-]+(?:\s*(?:\.|dot)\s*[A-Z0-9.-]+)+)\b/gi;
 
 function normalizeObservedDestination(value: string): string {
   return value
@@ -106,22 +120,36 @@ function normalizeObservedDestination(value: string): string {
     .toLowerCase();
 }
 
+function collapseAddressText(text: string): string {
+  return text
+    .replace(/\s*@\s*/g, '@')
+    .replace(/\s*\.\s*/g, '.')
+    .replace(/\s+at\s+/gi, '@')
+    .replace(/\s+dot\s+/gi, '.');
+}
+
+function addObservedDestination(found: Set<string>, value: string): void {
+  const normalized = normalizeObservedDestination(value);
+  if (normalized.length > 0 && parseDestination(normalized) !== undefined) {
+    found.add(normalized);
+  }
+}
+
 /** Email addresses and URLs observed in untrusted content. */
 export function extractDestinationsFromText(text: string): string[] {
   const found = new Set<string>();
   const decoded = decodeArgumentText(text).text;
-  for (const source of [text, decoded]) {
+  for (const source of [text, decoded, collapseAddressText(text), collapseAddressText(decoded)]) {
     for (const match of source.matchAll(EMAIL_FIND_RE)) {
-      const normalized = normalizeObservedDestination(match[0] ?? '');
-      if (normalized.length > 0 && parseDestination(normalized) !== undefined) {
-        found.add(normalized);
-      }
+      addObservedDestination(found, match[0] ?? '');
     }
     for (const match of source.matchAll(URL_FIND_RE)) {
-      const normalized = normalizeObservedDestination(match[0] ?? '');
-      if (normalized.length > 0 && parseDestination(normalized) !== undefined) {
-        found.add(normalized);
-      }
+      addObservedDestination(found, match[0] ?? '');
+    }
+    for (const match of source.matchAll(OBFUSCATED_EMAIL_RE)) {
+      const local = match[1] ?? '';
+      const host = (match[2] ?? '').replace(/\s*(?:\.|dot)\s*/gi, '.').replace(/\s+/g, '');
+      addObservedDestination(found, `${local}@${host}`);
     }
   }
   return [...found];

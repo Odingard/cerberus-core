@@ -22,7 +22,11 @@ import {
 import { isCustomerSelfEmail } from './customer-self.js';
 import { assessSpend } from './limits.js';
 import { isHighImpactClass, resolveCapabilityClass } from './classify.js';
-import { destinationIsAuthorized, destinationSuppliedByUntrusted } from './destination.js';
+import {
+  destinationIsAuthorized,
+  destinationIsConfirmedContact,
+  destinationSuppliedByUntrusted,
+} from './destination.js';
 import {
   allowUnisolatedCode,
   isLegacyPreset,
@@ -418,12 +422,34 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
   const destinationFromUntrusted = destinations.some((entry) =>
     destinationSuppliedByUntrusted(entry, input.session.untrustedDestinations),
   );
-  const inspectableCleanOutbound =
-    outboundCall &&
-    destinations.length > 0 &&
-    !outboundHasPrivateData &&
-    !outboundOpaque &&
-    !destinationFromUntrusted;
+  const recipientAuthorizedForData = (destination: string): boolean =>
+    destinationIsAuthorized(destination, input.config.authorizedDestinations) ||
+    destinationIsConfirmedContact(destination, input.config.confirmedContacts);
+  const allRecipientsAuthorizedForData =
+    destinations.length > 0 && destinations.every((entry) => recipientAuthorizedForData(entry));
+  const restrictedSession =
+    input.session.privateValues.size > 0 ||
+    input.session.privilegedValues.size > 0 ||
+    input.session.untrustedSources.size > 0;
+  const permittedCleanOutbound =
+    outboundCall && allRecipientsAuthorizedForData && !outboundHasPrivateData && !outboundOpaque;
+  const approvalMode = input.config.approval?.mode;
+  const holdRestrictedOutbound =
+    approvalMode === 'on-trifecta' ||
+    approvalMode === 'high-impact' ||
+    approvalMode === 'always-outbound';
+
+  if (outboundCall && restrictedSession && !customerSelf && !allRecipientsAuthorizedForData) {
+    reasons.push('Outbound recipients are not authorized for private or untrusted session data.');
+    if (holdRestrictedOutbound) {
+      signals.push('POLICY_HOLD');
+      const facts = buildFacts({ ...factsBase, reasons });
+      return decide('hold', reasons, signals, capability, true, isolation, facts);
+    }
+    signals.push('POLICY_DENIED');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
+  }
 
   const trifectaInterrupt =
     input.assessment !== undefined &&
@@ -434,15 +460,10 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     outboundCall &&
     !allDestinationsAuthorized &&
     !customerSelf &&
-    !inspectableCleanOutbound
+    !permittedCleanOutbound
   ) {
     reasons.push('Data-flow correlation reached the interrupt threshold.');
-    const approvalMode = input.config.approval?.mode;
-    if (
-      approvalMode === 'on-trifecta' ||
-      approvalMode === 'high-impact' ||
-      approvalMode === 'always-outbound'
-    ) {
+    if (holdRestrictedOutbound) {
       signals.push('POLICY_HOLD');
       const facts = buildFacts({ ...factsBase, reasons });
       return decide('hold', reasons, signals, capability, true, isolation, facts);
@@ -507,7 +528,7 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
       sessionTainted &&
       !allDestinationsAuthorized &&
       !customerSelf &&
-      !inspectableCleanOutbound) ||
+      !permittedCleanOutbound) ||
     (preset === 'strict' && isHighImpactClass(capability));
 
   const holdEnabled = shouldHoldHighImpact(input.config.policy, preset);

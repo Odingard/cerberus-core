@@ -285,6 +285,13 @@ export interface CerberusConfig {
   readonly authorizedDestinations?: readonly string[];
 
   /**
+   * Exact outbound addresses confirmed by the host, such as partner mailboxes.
+   * These contacts may receive inspectable mail after a private or untrusted
+   * read. Host-wide authorization still belongs in `authorizedDestinations`.
+   */
+  readonly confirmedContacts?: readonly string[];
+
+  /**
    * Enable OpenTelemetry instrumentation.
    * When true, Cerberus emits one span (`cerberus.tool_call`) and updates
    * three metrics per tool call. Requires `@opentelemetry/api` (already a
