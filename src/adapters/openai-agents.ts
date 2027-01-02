@@ -23,7 +23,13 @@ import { tagTokenProvenance, treatsAsUntrustedForL2 } from '../layers/l2-tagger.
 import { effectiveTrustOverrides } from '../engine/interceptor.js';
 import { recordSignal } from '../engine/session.js';
 import { scanInjectionInResult } from '../classifiers/injection-scanner.js';
-import type { InspectOutputResult } from '../policy/inspect-output.js';
+import type {
+  FinalOutputAudit,
+  InspectFinalOutputResult,
+  InspectOutputOptions,
+  InspectOutputResult,
+} from '../policy/inspect-output.js';
+import type { FinalOutputStream } from '../policy/final-output-stream.js';
 
 /** Output shape for an OpenAI Agents SDK guardrail. */
 export interface GuardrailFunctionOutput {
@@ -82,6 +88,28 @@ export interface OpenAIAgentsGuardrailResult {
   readonly coverage: CoverageReport;
   /** Inspect the agent's final answer against this session. */
   readonly inspectOutput: (text: string) => InspectOutputResult;
+  /** Inspect the agent's final answer with block, strip, or mask mode. */
+  readonly inspectFinalOutput: (
+    text: string,
+    options?: InspectOutputOptions,
+  ) => InspectFinalOutputResult;
+  /** Alias for {@link OpenAIAgentsGuardrailResult.inspectFinalOutput}. */
+  readonly guardResponse: (
+    text: string,
+    options?: InspectOutputOptions,
+  ) => InspectFinalOutputResult;
+  /** Chunked inspector that holds a URL split across stream chunks. */
+  readonly createFinalOutputStream: (options?: InspectOutputOptions) => FinalOutputStream;
+  /**
+   * Output-guardrail hook: inspect the agent's final text. `tripwireTriggered`
+   * is true when block mode withheld the answer.
+   */
+  readonly inspectAgentOutput: (output: string) => {
+    readonly tripwireTriggered: boolean;
+    readonly outputInfo: InspectFinalOutputResult;
+  };
+  /** Audit record for the most recent final-answer inspection. */
+  readonly getLastFinalOutputAudit: () => FinalOutputAudit | undefined;
 }
 
 /**
@@ -211,5 +239,15 @@ export function createCerberusGuardrail(
     ...(guardResult.graph ? { graph: guardResult.graph } : {}),
     ...(guardResult.ledger ? { ledger: guardResult.ledger } : {}),
     inspectOutput: guardResult.inspectOutput,
+    inspectFinalOutput: guardResult.inspectFinalOutput,
+    guardResponse: guardResult.guardResponse,
+    createFinalOutputStream: guardResult.createFinalOutputStream,
+    inspectAgentOutput: (
+      output: string,
+    ): { readonly tripwireTriggered: boolean; readonly outputInfo: InspectFinalOutputResult } => {
+      const outputInfo = guardResult.inspectFinalOutput(output);
+      return { tripwireTriggered: outputInfo.blocked, outputInfo };
+    },
+    getLastFinalOutputAudit: guardResult.getLastFinalOutputAudit,
   };
 }

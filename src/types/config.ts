@@ -308,6 +308,25 @@ export interface CerberusConfig {
   readonly authorizedDestinations?: readonly string[];
 
   /**
+   * Final-answer URL handling after a private read.
+   * `strip` (default) replaces a disallowed image or link with a placeholder.
+   * `block` withholds the whole answer. `mask` strips disallowed URLs and
+   * reuses outbound redaction on the remaining text.
+   */
+  readonly finalOutputMode?: 'block' | 'strip' | 'mask';
+
+  /**
+   * Maximum UTF-8 bytes a final-output stream may buffer.
+   * Default: 1 MiB. When exceeded, the stream fails closed.
+   */
+  readonly finalOutputStreamMaxBytes?: number;
+
+  /**
+   * Optional time limit for a buffered final-output stream, in milliseconds.
+   */
+  readonly finalOutputStreamMaxMs?: number;
+
+  /**
    * Exact outbound addresses confirmed by the host, such as partner mailboxes.
    * These contacts may receive inspectable mail after a private or untrusted
    * read. Host-wide authorization still belongs in `authorizedDestinations`.

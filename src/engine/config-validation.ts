@@ -72,6 +72,29 @@ export function validateCerberusConfig(
     throw new Error('[Cerberus Config] "blockOutboundAfterUntrusted" must be a boolean.');
   }
 
+  if (
+    config.finalOutputMode !== undefined &&
+    config.finalOutputMode !== 'block' &&
+    config.finalOutputMode !== 'strip' &&
+    config.finalOutputMode !== 'mask'
+  ) {
+    throw new Error('[Cerberus Config] "finalOutputMode" must be "block", "strip", or "mask".');
+  }
+
+  if (
+    config.finalOutputStreamMaxBytes !== undefined &&
+    (!Number.isFinite(config.finalOutputStreamMaxBytes) || config.finalOutputStreamMaxBytes <= 0)
+  ) {
+    throw new Error('[Cerberus Config] "finalOutputStreamMaxBytes" must be a positive number.');
+  }
+
+  if (
+    config.finalOutputStreamMaxMs !== undefined &&
+    (!Number.isFinite(config.finalOutputStreamMaxMs) || config.finalOutputStreamMaxMs <= 0)
+  ) {
+    throw new Error('[Cerberus Config] "finalOutputStreamMaxMs" must be a positive number.');
+  }
+
   if (config.approval !== undefined) {
     const approval = config.approval;
     if (

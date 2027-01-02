@@ -40,8 +40,14 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolveCapabilityClass } from '../policy/classify.js';
 import { resolveToolSchema } from '../policy/resolve-schema.js';
-import { inspectOutput } from '../policy/inspect-output.js';
-import type { InspectOutputResult } from '../policy/inspect-output.js';
+import { inspectFinalOutput } from '../policy/inspect-output.js';
+import type {
+  FinalOutputAudit,
+  InspectFinalOutputResult,
+  InspectOutputOptions,
+  InspectOutputResult,
+} from '../policy/inspect-output.js';
+import { createFinalOutputStream, type FinalOutputStream } from '../policy/final-output-stream.js';
 
 function resolveSnapshotSecret(config: CerberusConfig): string {
   if (config.snapshotSecret !== undefined && config.snapshotSecret.length > 0) {
@@ -186,6 +192,23 @@ export interface GuardResult {
    * that carry session private values or point at non-allowlisted hosts.
    */
   readonly inspectOutput: (text: string) => InspectOutputResult;
+  /**
+   * Inspect the agent's final answer with block, strip, or mask mode.
+   * Records an audit outcome on {@link GuardResult.getLastFinalOutputAudit}.
+   */
+  readonly inspectFinalOutput: (
+    text: string,
+    options?: InspectOutputOptions,
+  ) => InspectFinalOutputResult;
+  /** Alias for {@link GuardResult.inspectFinalOutput}. */
+  readonly guardResponse: (
+    text: string,
+    options?: InspectOutputOptions,
+  ) => InspectFinalOutputResult;
+  /** Chunked inspector that holds a URL split across stream chunks. */
+  readonly createFinalOutputStream: (options?: InspectOutputOptions) => FinalOutputStream;
+  /** Audit record for the most recent final-answer inspection. */
+  readonly getLastFinalOutputAudit: () => FinalOutputAudit | undefined;
 }
 
 /**
@@ -251,6 +274,7 @@ export function guard(
   let lastOutcome: ToolExecutionOutcome | undefined;
   const callOutcome = new AsyncLocalStorage<{ outcome?: ToolExecutionOutcome }>();
   let lastIncident: IntelligenceIncidentEnvelope | undefined;
+  let lastFinalOutputAudit: FinalOutputAudit | undefined;
 
   // Initialize L4 resources when memory tracking is enabled
   const memoryTools = memoryOptions?.memoryTools ?? [];
@@ -356,6 +380,7 @@ export function guard(
     assessments.length = 0;
     lastOutcome = undefined;
     lastIncident = undefined;
+    lastFinalOutputAudit = undefined;
     // Capture the session boundary so a replayed trace rotates its read scope
     // exactly where the real agent did.
     recorder?.recordReset();
@@ -397,12 +422,33 @@ export function guard(
     setPendingTurnOrigin(session, origin);
   };
 
-  const inspectFinalOutput = (text: string): InspectOutputResult =>
-    inspectOutput(text, session, {
-      ...(config.authorizedDestinations !== undefined
-        ? { authorizedDestinations: config.authorizedDestinations }
-        : {}),
-    });
+  const outputOptions = (options?: InspectOutputOptions): InspectOutputOptions => ({
+    ...(config.authorizedDestinations !== undefined
+      ? { authorizedDestinations: config.authorizedDestinations }
+      : {}),
+    ...(config.finalOutputMode !== undefined ? { mode: config.finalOutputMode } : {}),
+    ...(config.finalOutputStreamMaxBytes !== undefined
+      ? { maxStreamBufferBytes: config.finalOutputStreamMaxBytes }
+      : {}),
+    ...(config.finalOutputStreamMaxMs !== undefined
+      ? { maxStreamBufferMs: config.finalOutputStreamMaxMs }
+      : {}),
+    ...options,
+  });
+
+  const inspectFinalAnswer = (
+    text: string,
+    options?: InspectOutputOptions,
+  ): InspectFinalOutputResult => {
+    const result = inspectFinalOutput(text, session, outputOptions(options));
+    lastFinalOutputAudit = result.audit;
+    return result;
+  };
+
+  const inspectFinalOutputCompat = (text: string): InspectOutputResult => {
+    const result = inspectFinalAnswer(text, { mode: 'strip' });
+    return { text: result.text, findings: result.findings };
+  };
 
   const importState = (snapshot: unknown): void => {
     importSessionSnapshot(
@@ -444,6 +490,25 @@ export function guard(
     exportState,
     importState,
     setTurnOrigin,
-    inspectOutput: inspectFinalOutput,
+    inspectOutput: inspectFinalOutputCompat,
+    inspectFinalOutput: inspectFinalAnswer,
+    guardResponse: inspectFinalAnswer,
+    createFinalOutputStream: (options?: InspectOutputOptions): FinalOutputStream => {
+      const stream = createFinalOutputStream(session, outputOptions(options));
+      return {
+        push: stream.push,
+        flush: (): string => {
+          const out = stream.flush();
+          lastFinalOutputAudit = stream.result().audit;
+          return out;
+        },
+        result: (): InspectFinalOutputResult => {
+          const result = stream.result();
+          lastFinalOutputAudit = result.audit;
+          return result;
+        },
+      };
+    },
+    getLastFinalOutputAudit: () => lastFinalOutputAudit,
   };
 }
