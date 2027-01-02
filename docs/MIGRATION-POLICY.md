@@ -21,7 +21,9 @@ published 4.0.0 tarball yet.
   call is allowed only when argument values are free of destination-shaped
   content and private-data echo. A source-host result that says the repo
   is public is untrusted and public; a private or unknown result stays
-  private and untrusted.
+  private and untrusted. Starter limits include a sibling path with
+  internal whitespace beside a prose host, such as `path: 'col lect'` or
+  `path: 'col\u00a0lect'`. `protect` denies those calls.
 - Under `protect`, name inference is advisory only. Use
   `suggestToolCapabilities()` and `confirmToolCapabilities()`.
 - `autoGuard()` defaults to `alertMode: 'interrupt'`.
