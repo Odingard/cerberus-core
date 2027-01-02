@@ -17,7 +17,8 @@ import { withFrameworkToolDefinitions } from '../policy/framework-definitions.js
 import { sanitizeHandoff } from '../middleware/handoff.js';
 import type { HandoffResult } from '../middleware/handoff.js';
 import type { InspectOutputResult } from '../policy/inspect-output.js';
-import { CerberusInterruptError } from './errors.js';
+import type { RawToolExecutorFn, ToolExecutorResult } from '../engine/interceptor.js';
+import { throwIfBlocked } from './block.js';
 import { loadCrewAIPeer } from './optional-peer.js';
 import { serializeToolResult } from './serialize.js';
 
@@ -101,6 +102,21 @@ function resolveExecutor(tool: CrewAITool): CrewAIToolFn {
   throw new Error('[Cerberus] CrewAI tool is missing execute() or invoke().');
 }
 
+function isGuardStream(value: unknown): value is ToolExecutorResult {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (Symbol.asyncIterator in value || 'getReader' in value)
+  );
+}
+
+async function asGuardResult(value: unknown): Promise<ToolExecutorResult> {
+  if (typeof value === 'string' || isGuardStream(value)) {
+    return value;
+  }
+  return serializeToolResult(value);
+}
+
 function mergeCerberus(config: CrewAIGuardConfig): CerberusConfig {
   return {
     ...(config.cerberus ?? { alertMode: 'interrupt' }),
@@ -121,15 +137,13 @@ function wrapTools(
         throw new Error(`[Cerberus] missing CrewAI executor for ${name}`);
       }
       const result = await executor(input);
-      const outcome = guarded.getLastOutcome();
-      if (outcome?.blocked === true) {
-        const assessment = guarded.assessments[guarded.assessments.length - 1];
-        throw new CerberusInterruptError(
-          `blocked CrewAI tool ${name} for agent ${agentName}`,
-          outcome,
-          assessment,
-        );
-      }
+      throwIfBlocked(
+        result,
+        name,
+        `blocked CrewAI tool ${name} for agent ${agentName}`,
+        guarded.getLastOutcome(),
+        guarded.assessments,
+      );
       return result;
     };
   }
@@ -164,10 +178,11 @@ export function guardCrewAI(
     definitionSources(tools),
     config.outboundTools ?? [],
   );
-  const executors: Record<string, (input: Record<string, unknown>) => Promise<string>> = {};
+  const executors: Record<string, RawToolExecutorFn> = {};
   for (const [name, tool] of Object.entries(tools)) {
     const executor = resolveExecutor(tool);
-    executors[name] = async (input): Promise<string> => serializeToolResult(await executor(input));
+    executors[name] = async (input): Promise<ToolExecutorResult> =>
+      asGuardResult(await executor(input));
   }
   const guarded = guard(executors, cerberus, config.outboundTools ?? [], config.memoryOptions);
   return {
@@ -229,24 +244,53 @@ export function guardCrewAICrew(
       .map((agent) => ({ ...override, toolName: `${agent.agentName}::${override.toolName}` }));
   });
 
-  const remappedSchemas = config.cerberus.policy?.toolSchemas?.flatMap((schema) => {
-    if (schema.toolName.includes('::')) {
-      return [schema];
-    }
-    return agents
-      .filter((agent) => agent.tools[schema.toolName] !== undefined)
-      .map((agent) => ({ ...schema, toolName: `${agent.agentName}::${schema.toolName}` }));
-  });
+  const remapCrew = <T extends { readonly toolName: string }>(
+    entries: readonly T[] | undefined,
+  ): T[] | undefined =>
+    entries?.flatMap((entry) => {
+      if (entry.toolName.includes('::')) {
+        return [entry];
+      }
+      return agents
+        .filter((agent) => agent.tools[entry.toolName] !== undefined)
+        .map((agent) => ({ ...entry, toolName: `${agent.agentName}::${entry.toolName}` }));
+    });
+
+  const remappedSchemas = remapCrew(config.cerberus.policy?.toolSchemas);
+  const remappedDefinitions = remapCrew(config.cerberus.policy?.toolDefinitions);
+  const remappedContracts = remapCrew(config.cerberus.policy?.toolContracts);
+  const remappedClasses =
+    config.cerberus.policy?.toolClasses === undefined
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(config.cerberus.policy.toolClasses).flatMap(([name, capability]) => {
+            if (name.includes('::')) {
+              return [[name, capability] as const];
+            }
+            return agents
+              .filter((agent) => agent.tools[name] !== undefined)
+              .map((agent) => [`${agent.agentName}::${name}`, capability] as const);
+          }),
+        );
 
   const cerberus: CerberusConfig = withFrameworkToolDefinitions(
     {
       ...config.cerberus,
       ...(remappedOverrides !== undefined ? { trustOverrides: remappedOverrides } : {}),
-      ...(config.cerberus.policy !== undefined || remappedSchemas !== undefined
+      ...(config.cerberus.policy !== undefined ||
+      remappedSchemas !== undefined ||
+      remappedClasses !== undefined ||
+      remappedDefinitions !== undefined ||
+      remappedContracts !== undefined
         ? {
             policy: {
               ...config.cerberus.policy,
               ...(remappedSchemas !== undefined ? { toolSchemas: remappedSchemas } : {}),
+              ...(remappedClasses !== undefined ? { toolClasses: remappedClasses } : {}),
+              ...(remappedDefinitions !== undefined
+                ? { toolDefinitions: remappedDefinitions }
+                : {}),
+              ...(remappedContracts !== undefined ? { toolContracts: remappedContracts } : {}),
             },
           }
         : {}),
@@ -255,10 +299,11 @@ export function guardCrewAICrew(
     outboundTools,
   );
 
-  const executors: Record<string, (input: Record<string, unknown>) => Promise<string>> = {};
+  const executors: Record<string, RawToolExecutorFn> = {};
   for (const [name, tool] of Object.entries(namespaced)) {
     const executor = resolveExecutor(tool);
-    executors[name] = async (input): Promise<string> => serializeToolResult(await executor(input));
+    executors[name] = async (input): Promise<ToolExecutorResult> =>
+      asGuardResult(await executor(input));
   }
 
   const guarded = guard(executors, cerberus, outboundTools, config.memoryOptions);
@@ -273,15 +318,13 @@ export function guardCrewAICrew(
           throw new Error(`[Cerberus] missing CrewAI executor for ${key}`);
         }
         const result = await executor(input);
-        const outcome = guarded.getLastOutcome();
-        if (outcome?.blocked === true) {
-          const assessment = guarded.assessments[guarded.assessments.length - 1];
-          throw new CerberusInterruptError(
-            `blocked CrewAI tool ${toolName} for agent ${agent.agentName}`,
-            outcome,
-            assessment,
-          );
-        }
+        throwIfBlocked(
+          result,
+          key,
+          `blocked CrewAI tool ${toolName} for agent ${agent.agentName}`,
+          guarded.getLastOutcome(),
+          guarded.assessments,
+        );
         return result;
       };
     }

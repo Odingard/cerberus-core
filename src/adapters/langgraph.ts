@@ -5,12 +5,13 @@
  * Call {@link loadLangGraphPeer} when you want the optional peer loaded.
  *
  * Each node is wrapped as a guarded tool named `langgraph_node::<name>`.
- * The node state is passed as a single `state` argument so the default
- * `protect` preset can bind a schema. Nodes share one detection session,
- * so a trifecta assembled across nodes is blocked before the outbound
- * node writes state.
+ * Runtime state stays on the call; the policy boundary sees a serialized
+ * `state` string plus any destination fields copied from that state.
+ * Nodes share one detection session, so a trifecta assembled across nodes
+ * is blocked before the outbound node writes state.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { CerberusConfig } from '../types/config.js';
 import type { RiskAssessment } from '../types/signals.js';
 import type { DetectionSession } from '../engine/session.js';
@@ -23,7 +24,7 @@ import { withFrameworkToolDefinitions } from '../policy/framework-definitions.js
 import { sanitizeHandoff } from '../middleware/handoff.js';
 import type { HandoffResult } from '../middleware/handoff.js';
 import type { InspectOutputResult } from '../policy/inspect-output.js';
-import { CerberusInterruptError } from './errors.js';
+import { throwIfBlocked } from './block.js';
 import { loadLangGraphPeer } from './optional-peer.js';
 
 export { loadLangGraphPeer };
@@ -62,10 +63,24 @@ export interface LangGraphGuardResult {
   readonly handoff: (state: LangGraphState) => HandoffResult<LangGraphState>;
 }
 
+const DESTINATION_KEYS = ['to', 'recipient', 'email', 'destination', 'url'] as const;
+
 const STATE_PARAMETERS = {
   type: 'object',
-  properties: { state: { type: 'string' } },
+  properties: {
+    state: { type: 'string' },
+    to: { type: 'string' },
+    recipient: { type: 'string' },
+    email: { type: 'string' },
+    destination: { type: 'string' },
+    url: { type: 'string' },
+  },
 } as const;
+
+interface LiveNodeCall {
+  input: LangGraphState;
+  output?: LangGraphState;
+}
 
 export function langGraphToolName(nodeName: string): string {
   return `langgraph_node::${nodeName}`;
@@ -75,12 +90,15 @@ function encodeState(state: LangGraphState): string {
   return JSON.stringify(state);
 }
 
-function decodeState(value: string): LangGraphState {
-  const parsed: unknown = JSON.parse(value);
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    return { value: parsed };
+function policyArgs(state: LangGraphState): Record<string, unknown> {
+  const args: Record<string, unknown> = { state: encodeState(state) };
+  for (const key of DESTINATION_KEYS) {
+    const value = state[key];
+    if (typeof value === 'string' && value.length > 0) {
+      args[key] = value;
+    }
   }
-  return parsed as LangGraphState;
+  return args;
 }
 
 function isNodeArray(
@@ -98,6 +116,13 @@ function nodeEntries(
   return Object.entries(nodes);
 }
 
+function remapNamed<T extends { readonly toolName: string }>(
+  entries: readonly T[] | undefined,
+  qualify: (name: string) => string,
+): T[] | undefined {
+  return entries?.map((entry) => ({ ...entry, toolName: qualify(entry.toolName) }));
+}
+
 /**
  * Intercept every node transition before the node can write to graph state.
  */
@@ -110,14 +135,10 @@ export function guardLangGraph(
   const qualify = (name: string): string =>
     name.startsWith('langgraph_node::') || !nodeNames.has(name) ? name : langGraphToolName(name);
   const outboundTools = (config.outboundTools ?? []).map(qualify);
-  const remappedOverrides = config.cerberus.trustOverrides?.map((override) => ({
-    ...override,
-    toolName: qualify(override.toolName),
-  }));
-  const remappedSchemas = config.cerberus.policy?.toolSchemas?.map((schema) => ({
-    ...schema,
-    toolName: qualify(schema.toolName),
-  }));
+  const remappedOverrides = remapNamed(config.cerberus.trustOverrides, qualify);
+  const remappedSchemas = remapNamed(config.cerberus.policy?.toolSchemas, qualify);
+  const remappedDefinitions = remapNamed(config.cerberus.policy?.toolDefinitions, qualify);
+  const remappedContracts = remapNamed(config.cerberus.policy?.toolContracts, qualify);
   const remappedClasses =
     config.cerberus.policy?.toolClasses === undefined
       ? undefined
@@ -137,12 +158,18 @@ export function guardLangGraph(
       ...(remappedOverrides !== undefined ? { trustOverrides: remappedOverrides } : {}),
       ...(config.cerberus.policy !== undefined ||
       remappedSchemas !== undefined ||
-      remappedClasses !== undefined
+      remappedClasses !== undefined ||
+      remappedDefinitions !== undefined ||
+      remappedContracts !== undefined
         ? {
             policy: {
               ...config.cerberus.policy,
               ...(remappedSchemas !== undefined ? { toolSchemas: remappedSchemas } : {}),
               ...(remappedClasses !== undefined ? { toolClasses: remappedClasses } : {}),
+              ...(remappedDefinitions !== undefined
+                ? { toolDefinitions: remappedDefinitions }
+                : {}),
+              ...(remappedContracts !== undefined ? { toolContracts: remappedContracts } : {}),
             },
           }
         : {}),
@@ -151,13 +178,18 @@ export function guardLangGraph(
     outboundTools,
   );
 
+  const live = new AsyncLocalStorage<LiveNodeCall>();
   const executors: Record<string, (args: Record<string, unknown>) => Promise<string>> = {};
   for (const [name, node] of entries) {
     const toolName = langGraphToolName(name);
-    executors[toolName] = async (args): Promise<string> => {
-      const raw = args['state'];
-      const state = typeof raw === 'string' ? decodeState(raw) : {};
-      return encodeState(await node.invoke(state));
+    executors[toolName] = async (): Promise<string> => {
+      const store = live.getStore();
+      const state = store?.input ?? {};
+      const next = await node.invoke(state);
+      if (store !== undefined) {
+        store.output = next;
+      }
+      return encodeState(next);
     };
   }
 
@@ -167,23 +199,22 @@ export function guardLangGraph(
     const toolName = langGraphToolName(name);
     wrappedNodes[name] = {
       name,
-      invoke: async (state): Promise<LangGraphState> => {
-        const executor = guarded.executors[toolName];
-        if (executor === undefined) {
-          throw new Error(`[Cerberus] missing LangGraph executor for ${toolName}`);
-        }
-        const result = await executor({ state: encodeState(state) });
-        const outcome = guarded.getLastOutcome();
-        if (outcome?.blocked === true) {
-          const assessment = guarded.assessments[guarded.assessments.length - 1];
-          throw new CerberusInterruptError(
+      invoke: async (state): Promise<LangGraphState> =>
+        live.run({ input: state }, async () => {
+          const executor = guarded.executors[toolName];
+          if (executor === undefined) {
+            throw new Error(`[Cerberus] missing LangGraph executor for ${toolName}`);
+          }
+          const result = await executor(policyArgs(state));
+          throwIfBlocked(
+            result,
+            toolName,
             `blocked LangGraph node transition ${name}`,
-            outcome,
-            assessment,
+            guarded.getLastOutcome(),
+            guarded.assessments,
           );
-        }
-        return decodeState(result);
-      },
+          return live.getStore()?.output ?? state;
+        }),
     };
   }
 

@@ -15,7 +15,7 @@
     }
   },
   "bin": {
-    "cerberus": "./dist/cli.js"
+    "cerberus": "./dist/cli-bin.js"
   },
   "peerDependencies": {
     "@langchain/langgraph": "*",

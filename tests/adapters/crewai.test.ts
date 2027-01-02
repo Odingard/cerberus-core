@@ -191,4 +191,73 @@ describe('guardCrewAICrew', () => {
   it('loadCrewAIPeer fails closed when no optional CrewAI peer is installed', async () => {
     await expect(loadCrewAIPeer()).rejects.toBeInstanceOf(OptionalPeerMissingError);
   });
+
+  it('honors original-name toolDefinitions after namespacing', async () => {
+    const crew = guardCrewAICrew(
+      [
+        {
+          agentName: 'support',
+          role: 'support',
+          tools: {
+            readPrivateData: tools.readPrivateData,
+          },
+        },
+      ],
+      {
+        cerberus: {
+          alertMode: 'interrupt',
+          identity: hostAttestedIdentity('developer'),
+          trustOverrides: [{ toolName: 'readPrivateData', trustLevel: 'trusted' }],
+          policy: {
+            toolDefinitions: [
+              {
+                toolName: 'readPrivateData',
+                capability: 'read-private',
+                parameters: { type: 'object', properties: { customerId: { type: 'string' } } },
+              },
+            ],
+          },
+        },
+        outboundTools: [],
+      },
+    );
+    const support = crew.agents['support'];
+    if (support === undefined) {
+      throw new Error('missing support agent');
+    }
+    await expect(tool(support.tools, 'readPrivateData')({ customerId: 'CUST-001' })).resolves.toBe(
+      'alice@example.com 123-45-6789',
+    );
+    crew.destroy();
+  });
+});
+
+describe('guardCrewAI streaming', () => {
+  it('does not drain a stream when streamingMode is reject', async () => {
+    let advanced = false;
+    const stream: AsyncIterable<string> = {
+      [Symbol.asyncIterator](): AsyncIterator<string> {
+        return {
+          next: (): Promise<IteratorResult<string>> => {
+            advanced = true;
+            return Promise.resolve({ done: false, value: 'chunk' });
+          },
+        };
+      },
+    };
+    const result = guardCrewAI(
+      {
+        readPublicStatus: () => Promise.resolve(stream),
+      },
+      {
+        agentName: 'ops',
+        role: 'operations',
+        cerberus: { ...CONFIG, streamingMode: 'reject' },
+        outboundTools: [],
+      },
+    );
+    await expect(tool(result.tools, 'readPublicStatus')({})).rejects.toThrow(/streamingMode/);
+    expect(advanced).toBe(false);
+    result.destroy();
+  });
 });

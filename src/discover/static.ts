@@ -5,9 +5,9 @@
  * project code or opens a network connection.
  */
 
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { classifyTool } from '../middleware/auto-classify.js';
 import type {
   DiscoveryCallSite,
@@ -230,7 +230,8 @@ function scanSourceFile(
   const seen = new Set<string>();
   const looksLikeToolFile =
     /\b(?:invoke|execute|DynamicStructuredTool|tool)\b/.test(stripped) ||
-    /\btools\s*[:=]/.test(stripped);
+    /\b(?:tools|executors)\s*[:=]/.test(stripped) ||
+    /\bguard\s*\(/.test(stripped);
   if (looksLikeToolFile) {
     for (const pattern of TOOL_NAME_PATTERNS) {
       const re = new RegExp(pattern.source, 'g');
@@ -249,6 +250,28 @@ function scanSourceFile(
         }
         match = re.exec(stripped);
       }
+    }
+    const mapPattern = /(?:const|let|var)\s+(?:executors|tools)\b[^=]*=\s*\{([\s\S]*?)\n\}/g;
+    let mapMatch: RegExpExecArray | null = mapPattern.exec(stripped);
+    while (mapMatch !== null) {
+      const body = mapMatch[1] ?? '';
+      const keyPattern = /(?:^|,)\s*([A-Za-z_][\w]*)\s*:/gm;
+      let keyMatch: RegExpExecArray | null = keyPattern.exec(body);
+      while (keyMatch !== null) {
+        const name = keyMatch[1];
+        if (name !== undefined && !seen.has(name)) {
+          seen.add(name);
+          tools.push({
+            file: rel,
+            line: lineOf(stripped, mapMatch.index + keyMatch.index),
+            name,
+            guarded: wrapped,
+            inferredRisk: riskFromName(name),
+          });
+        }
+        keyMatch = keyPattern.exec(body);
+      }
+      mapMatch = mapPattern.exec(stripped);
     }
   }
 
@@ -353,12 +376,26 @@ function readMcpFile(path: string, errors: string[]): DiscoveryMcpServer[] {
   }
 }
 
-function findMcpConfigs(root: string, includeHome: boolean): string[] {
+function isInsideRoot(root: string, candidate: string): boolean {
+  try {
+    const realRoot = realpathSync(root);
+    const realCandidate = realpathSync(candidate);
+    return realCandidate === realRoot || realCandidate.startsWith(realRoot + sep);
+  } catch {
+    return false;
+  }
+}
+
+function findMcpConfigs(root: string, includeHome: boolean, errors: string[]): string[] {
   const found: string[] = [];
   for (const rel of MCP_CONFIG_LOCATIONS) {
     const path = join(root, rel);
     try {
       if (statSync(path).isFile()) {
+        if (!isInsideRoot(root, path)) {
+          errors.push(`mcp ${path}: resolved path is outside the scan root`);
+          continue;
+        }
         found.push(path);
       }
     } catch {
@@ -469,7 +506,7 @@ export function discoverProject(root: string, options: DiscoverOptions = {}): Di
   }
 
   const mcpServers: DiscoveryMcpServer[] = [];
-  for (const cfg of findMcpConfigs(resolved, options.includeMcpHome === true)) {
+  for (const cfg of findMcpConfigs(resolved, options.includeMcpHome === true, errors)) {
     mcpServers.push(...readMcpFile(cfg, errors));
   }
 

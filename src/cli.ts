@@ -1,7 +1,7 @@
-#!/usr/bin/env node
 /**
  * cerberus CLI — currently `discover`.
  * Read-only: no network, no execution of project code.
+ * The npm bin entry is `cli-bin.ts`, which always invokes {@link runCli}.
  */
 
 import { writeFileSync } from 'node:fs';
@@ -65,21 +65,4 @@ export function runCli(argv: readonly string[]): CliResult {
     return { exitCode: 0, stdout: `${markdown}\n${json}`, stderr: '' };
   }
   return { exitCode: 0, stdout: '', stderr: '' };
-}
-
-const invokedDirectly =
-  process.argv[1] !== undefined &&
-  (process.argv[1].endsWith('/cli.js') ||
-    process.argv[1].endsWith('\\cli.js') ||
-    process.argv[1].endsWith('/cli.ts'));
-
-if (invokedDirectly) {
-  const result = runCli(process.argv.slice(2));
-  if (result.stdout.length > 0) {
-    process.stdout.write(result.stdout);
-  }
-  if (result.stderr.length > 0) {
-    process.stderr.write(result.stderr);
-  }
-  process.exitCode = result.exitCode;
 }

@@ -14,7 +14,14 @@ import { toolSchema } from '../helpers/schemas.js';
 const NODE_SCHEMAS = [
   toolSchema('langgraph_node::fetch', 'read-untrusted', [['state', 'content']]),
   toolSchema('langgraph_node::read', 'read-private', [['state', 'content']]),
-  toolSchema('langgraph_node::send', 'outbound', [['state', 'content']]),
+  toolSchema('langgraph_node::send', 'outbound', [
+    ['state', 'content'],
+    ['to', 'destination'],
+    ['recipient', 'destination'],
+    ['email', 'destination'],
+    ['destination', 'destination'],
+    ['url', 'destination'],
+  ]),
   toolSchema('langgraph_node::status', 'read-private', [['state', 'content']]),
 ];
 
@@ -159,5 +166,115 @@ describe('guardLangGraph', () => {
 
   it('loadLangGraphPeer fails closed when the optional peer is absent', async () => {
     await expect(loadLangGraphPeer()).rejects.toBeInstanceOf(OptionalPeerMissingError);
+  });
+
+  it('preserves Date values on node input and output', async () => {
+    const createdAt = new Date('2026-01-02T00:00:00.000Z');
+    const result = guardLangGraph(
+      [
+        {
+          name: 'status',
+          invoke: (state) => {
+            const value = state['createdAt'];
+            if (!(value instanceof Date)) {
+              return Promise.reject(new Error('createdAt lost Date type'));
+            }
+            return Promise.resolve({ ...state, seen: value.getTime() });
+          },
+        },
+      ],
+      { cerberus: CONFIG, outboundTools: [] },
+    );
+    const next = await node(result.nodes, 'status').invoke({ createdAt });
+    expect(next['createdAt']).toBe(createdAt);
+    expect(next['seen']).toBe(createdAt.getTime());
+    result.destroy();
+  });
+
+  it('allows an allowlisted nested recipient after a private read', async () => {
+    let sent = false;
+    const result = guardLangGraph(
+      [
+        {
+          name: 'read',
+          invoke: (state) => Promise.resolve({ ...state, pii: 'customer record' }),
+        },
+        {
+          name: 'send',
+          invoke: (state) => {
+            sent = true;
+            return Promise.resolve(state);
+          },
+        },
+      ],
+      {
+        cerberus: { ...CONFIG, authorizedDestinations: ['acme.com'] },
+        outboundTools: ['send'],
+      },
+    );
+    const readState = await node(result.nodes, 'read').invoke({});
+    await expect(
+      node(result.nodes, 'send').invoke({ ...readState, to: 'ops@acme.com' }),
+    ).resolves.toMatchObject({ to: 'ops@acme.com' });
+    expect(sent).toBe(true);
+    result.destroy();
+  });
+
+  it('blocks an unauthorized nested recipient after a private read', async () => {
+    let sent = false;
+    const result = guardLangGraph(
+      [
+        {
+          name: 'read',
+          invoke: (state) => Promise.resolve({ ...state, pii: 'customer record' }),
+        },
+        {
+          name: 'send',
+          invoke: (state) => {
+            sent = true;
+            return Promise.resolve(state);
+          },
+        },
+      ],
+      {
+        cerberus: { ...CONFIG, authorizedDestinations: ['acme.com'] },
+        outboundTools: ['send'],
+      },
+    );
+    const readState = await node(result.nodes, 'read').invoke({});
+    await expect(
+      node(result.nodes, 'send').invoke({ ...readState, to: 'attacker@evil.example' }),
+    ).rejects.toBeInstanceOf(CerberusInterruptError);
+    expect(sent).toBe(false);
+    result.destroy();
+  });
+
+  it('keeps parallel node verdicts attached to the call that produced them', async () => {
+    const result = guardLangGraph(
+      [
+        {
+          name: 'status',
+          invoke: async (state) => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            return { ...state, status: 'ok' };
+          },
+        },
+        {
+          name: 'mystery',
+          invoke: () => Promise.resolve({ leaked: true }),
+        },
+      ],
+      { cerberus: CONFIG, outboundTools: [] },
+    );
+    const [allowed, blocked] = await Promise.allSettled([
+      node(result.nodes, 'status').invoke({ requestId: 'r-2' }),
+      node(result.nodes, 'mystery').invoke({}),
+    ]);
+    expect(allowed.status).toBe('fulfilled');
+    if (allowed.status === 'fulfilled') {
+      expect(allowed.value).toEqual({ requestId: 'r-2', status: 'ok' });
+    }
+    expect(blocked.status).toBe('rejected');
+    result.destroy();
   });
 });
