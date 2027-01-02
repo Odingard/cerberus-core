@@ -75,14 +75,16 @@ const guarded = guard(executors, { memoryTracking: true, alertMode: 'interrupt' 
 After `reset()`, a write is also refused when its content still carries a
 designated record. Matching runs a bounded canonicalization pipeline:
 
-1. Strip Unicode format characters (`Cf`), U+00AD, U+034F, U+180E,
-   variation selectors, tag characters, and Hangul fillers before
+1. Strip Unicode format characters (`Cf`), Default_Ignorable_Code_Point
+   characters, U+00AD, U+034F, U+180E, U+2065, U+FFF0–U+FFF8, variation
+   selectors, the U+E0000–U+E0FFF tag block, and Hangul fillers before
    tokenizing. Base64 runs are split at every padding boundary and each
    segment is decoded. Join wrapped base64, base64url, hex, and
-   `%XX` URI tokens of any consistent width of at least 4, for any
+   `%XX` URI tokens of any consistent width of at least 2, for any
    whitespace separator, when every token except the last has that width
    and the last token is no longer than that width. The joined run is kept
-   only if it decodes. Following prose is not swallowed. Keep a joined
+   only if it decodes. URI pieces are joined before decode, including
+   splits inside a `%XX` triplet. Following prose is not swallowed. Keep a joined
    run only if it is at least 24 characters. Extract those runs and every
    JSON string field, then expand each distinct run. JSON walking is
    iterative, stops at depth 64, and walks at most 2 MiB of JSON strings.
@@ -92,11 +94,14 @@ designated record. Matching runs a bounded canonicalization pipeline:
    base64 alignment, and hex-only oversize runs are also hex-decoded, in
    64 KiB chunks with at least 12 decoded characters of overlap. Decoded
    bytes are scanned for printable ranges and gzip members even when the
-   whole chunk is not text. Each write may decode or inflate at most 8 MiB
-   and may spend at most 2000 ms, counted from the start of the guarded
-   write through strip, extract, decode, and match. Identical runs are decoded once. There is no run-count
-   cap. Exhausting the depth, decoded-byte, or time budget fails closed
-   while quarantined content exists.
+   whole chunk is not text. Gzip members are inflated even when trailing
+   bytes follow the member. UTF-16 and UTF-32 payloads are decoded. Each
+   write may spend at most 2000 ms, counted from the start of the guarded
+   write through strip, extract, decode, and match. A decompression bomb
+   is an inflate whose output exceeds 8 MiB, or whose expansion ratio is
+   over 100 and whose output exceeds 1 MiB. Clean structured data under
+   the time budget is not a bomb. Exhausting the depth or time budget
+   fails closed while quarantined content exists.
 2. NFKC, then a Unicode TR39-style confusable skeleton fold.
 3. Remove zero-width and non-alphanumeric characters.
 4. Casefold.
@@ -104,16 +109,18 @@ designated record. Matching runs a bounded canonicalization pipeline:
    `4→a`, `5→s`, `7→t`, `@→a`, `$→s`).
 
 The canonical forms are compared with overlapping 12-character shingles. A
-copy of most of the payload, or a partial copy that still carries a
-distinctive marker, is refused. A short common prefix such as `vendor ` is
-not enough to match.
+copy of most of the payload is refused. A partial copy is also refused
+when it contains a distinctive marker from the quarantined record: a
+canonical token of at least 16 letters or digits that includes a digit,
+such as `poisonalphamarker77`. A short common word such as `warehouse`,
+or a short ID, is not enough to match.
 
 If nothing is quarantined, content matching is skipped. A large clean write
 is not a decode bomb. Oversize raw text is shingle-scanned, and encoded
 runs inside it are decoded one run at a time, including runs longer than
-256 KiB. Fail closed only when a write exceeds 8 MiB of decoded or inflated
-bytes, 2000 ms of decode time, JSON depth 64 with an encoded leaf, or 8
-decode layers that still have not finished.
+256 KiB. Fail closed only when a decompression bomb is detected, a write
+exceeds 2000 ms, JSON depth 64 leaves an encoded leaf, or 8 decode layers
+still have not finished.
 
 ## Threat model for content matching
 
