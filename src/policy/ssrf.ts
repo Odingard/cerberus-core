@@ -23,6 +23,8 @@ const FILE_URL_RE = /^file:(?:\/\/|\/|\\)/i;
 const LENIENT_NETWORK_URL_RE = /^(?:https?|wss?|ftps?):(?:[\\/]{1,2}|[^\s\\/])/i;
 const DATA_URL_RE = /^data:[^\s]/i;
 const MAILTO_URL_RE = /^mailto:[^\s@]+@[^\s@]+/i;
+const NETWORK_SCHEME_PAYLOAD_RE =
+  /^(?:https?|wss?|ftps?|file|gopher|dict|javascript|vbscript|mailto):[^\s]/i;
 const MEMORY_TOOL_RE = /(?:^|[\s._-])(?:read|write)?memory(?:$|[\s._-])/i;
 const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'data:']);
 const FETCH_TOOL_RE =
@@ -386,7 +388,8 @@ export function hostIsPrivateOrReserved(host: string): boolean {
 /**
  * True when a value is a real URL: scheme://authority, a protocol-relative
  * host, a WHATWG-lenient http(s)/ws/ftp form with a host, a file URL with a
- * slash, or a data:/mailto: URL. A bare "word:" in prose or code is not a URL.
+ * slash, a data:/mailto: URL, or a known network scheme with a payload.
+ * A bare "word:" in prose or code is not a URL.
  */
 function looksLikeRealUrl(value: string): boolean {
   const trimmed = value.trim();
@@ -401,7 +404,8 @@ function looksLikeRealUrl(value: string): boolean {
     FILE_URL_RE.test(trimmed) ||
     LENIENT_NETWORK_URL_RE.test(trimmed) ||
     DATA_URL_RE.test(trimmed) ||
-    MAILTO_URL_RE.test(trimmed)
+    MAILTO_URL_RE.test(trimmed) ||
+    NETWORK_SCHEME_PAYLOAD_RE.test(trimmed)
   );
 }
 

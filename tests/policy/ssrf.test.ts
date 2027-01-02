@@ -224,6 +224,13 @@ describe('SSRF URL inspection', () => {
     expect(inspect('file:///etc/passwd').blocked).toBe(true);
     expect(inspect('file://host/path').blocked).toBe(true);
     expect(inspect('file:/etc/passwd').blocked).toBe(true);
+    expect(inspect('file:etc/passwd').blocked).toBe(true);
+  });
+
+  it('still denies known network schemes that carry a payload', () => {
+    expect(inspect('javascript:alert(1)').blocked).toBe(true);
+    expect(inspect('gopher:127.0.0.1:70/').blocked).toBe(true);
+    expect(inspect('dict:127.0.0.1:2628/').blocked).toBe(true);
   });
 
   it('honors an explicit allowlist for legitimate internal hosts', () => {

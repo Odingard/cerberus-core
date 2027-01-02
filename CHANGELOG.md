@@ -11,7 +11,8 @@ follows [Semantic Versioning](https://semver.org/).
   URL. Values such as `File:`, `Error:`, `Note:`, `http:`, and `C:\path`
   in memory content are not parsed as network destinations. Real URLs
   (`scheme://authority`, `file:///etc/passwd`, `file://host/path`,
-  protocol-relative `//host`, and WHATWG-lenient `http:127.0.0.1/`) stay
+  protocol-relative `//host`, WHATWG-lenient `http:127.0.0.1/`, and known
+  network schemes with a payload such as `javascript:alert(1)`) stay
   blocked when they target a disallowed scheme or private address.
 
 ### Added
