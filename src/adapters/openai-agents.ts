@@ -23,6 +23,7 @@ import { tagTokenProvenance, treatsAsUntrustedForL2 } from '../layers/l2-tagger.
 import { effectiveTrustOverrides } from '../engine/interceptor.js';
 import { recordSignal } from '../engine/session.js';
 import { scanInjectionInResult } from '../classifiers/injection-scanner.js';
+import type { InspectOutputResult } from '../policy/inspect-output.js';
 
 /** Output shape for an OpenAI Agents SDK guardrail. */
 export interface GuardrailFunctionOutput {
@@ -79,6 +80,8 @@ export interface OpenAIAgentsGuardrailResult {
   readonly graph?: ContaminationGraph;
   readonly ledger?: ProvenanceLedger;
   readonly coverage: CoverageReport;
+  /** Inspect the agent's final answer against this session. */
+  readonly inspectOutput: (text: string) => InspectOutputResult;
 }
 
 /**
@@ -128,6 +131,8 @@ export function createCerberusGuardrail(
       session: guardResult.session,
       config: config.cerberus,
     });
+    // The SDK runs the original arguments after this check. A redact decision
+    // cannot rewrite those arguments here, so the tripwire stays closed.
     const blocked = decision.effect !== 'allow';
     return Promise.resolve({
       outputInfo: {
@@ -205,5 +210,6 @@ export function createCerberusGuardrail(
     coverage: guardResult.coverage,
     ...(guardResult.graph ? { graph: guardResult.graph } : {}),
     ...(guardResult.ledger ? { ledger: guardResult.ledger } : {}),
+    inspectOutput: guardResult.inspectOutput,
   };
 }

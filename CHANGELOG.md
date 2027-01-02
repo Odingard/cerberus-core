@@ -7,6 +7,13 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
+  payment cards, email, phone, IBAN, secrets, and session private values.
+  Destination rules can redact one sink and allow another. Audit records keep
+  entity type and path only.
+- `inspectOutput(text, session)` and `guard().inspectOutput()` strip markdown
+  images, links, and URLs that carry session private values or point at
+  non-allowlisted hosts.
 - `declareToolPolicy()`, `schemasFromToolDefinitions()`, and
   `hostAttestedIdentity()` so a first-time `protect` setup can declare
   trusted argument schemas from Zod or JSON Schema without changing what

@@ -21,7 +21,47 @@ export type ToolCapabilityClass =
   | 'unclassified';
 
 /** PDP outcome for one tool call. */
-export type PolicyEffect = 'allow' | 'deny' | 'hold';
+export type PolicyEffect = 'allow' | 'deny' | 'hold' | 'redact';
+
+/** Entity types the outbound DLP redactor can mask. */
+export type RedactableEntityType =
+  'ssn' | 'card_number' | 'email' | 'phone' | 'iban' | 'secret' | 'session_private';
+
+/** One masked span. The raw value is never recorded. */
+export interface RedactionRecord {
+  readonly type: RedactableEntityType;
+  readonly path: string;
+}
+
+/** Per-destination redaction override. */
+export interface DestinationRedactionRule {
+  /** Host, email, or URL whose host is matched exactly or as a subdomain. */
+  readonly destination: string;
+  /** Entity types to mask for this destination. Omitted means every enabled type. */
+  readonly entities?: readonly RedactableEntityType[];
+  /** Entity types that may leave unmasked to this destination. */
+  readonly allow?: readonly RedactableEntityType[];
+}
+
+/**
+ * Outbound DLP redaction. Disabled unless `enabled` is true, so existing
+ * allow/deny/hold decisions stay unchanged until a host opts in.
+ */
+export interface RedactionConfig {
+  /** When true, matching outbound arguments are masked and the call may run. */
+  readonly enabled?: boolean;
+  /** Entity types eligible for masking. Default: every {@link RedactableEntityType}. */
+  readonly entities?: readonly RedactableEntityType[];
+  /** Per-destination mask/allow overrides. */
+  readonly destinations?: readonly DestinationRedactionRule[];
+  /**
+   * Destinations that receive unmasked arguments. Combined with
+   * `authorizedDestinations` and `confirmedContacts`.
+   */
+  readonly allowlistedDestinations?: readonly string[];
+  /** Replacement token prefix. Default: `REDACTED`. Masks look like `[REDACTED:ssn]`. */
+  readonly maskToken?: string;
+}
 
 /** Named policy preset. `protect` is the secure default. */
 export type PolicyPreset = 'protect' | 'strict' | 'developer' | 'legacy-trifecta';
@@ -137,6 +177,8 @@ export interface PolicyConfig {
   readonly allowUnisolatedCode?: boolean;
   /** Hard runtime limits. Omitted fields use {@link import('./limits.js').DEFAULT_RUNTIME_LIMITS}. */
   readonly limits?: Partial<import('./limits.js').RuntimeLimits>;
+  /** Outbound DLP redaction. Omitted or `enabled: false` keeps allow/deny/hold only. */
+  readonly redaction?: RedactionConfig;
   /**
    * Shared limit store. Gateways inject persistent storage so counters
    * survive restarts and apply across instances. Default: process-local memory.
@@ -167,6 +209,10 @@ export interface PolicyDecision {
   readonly isolation: IsolationLevel;
   readonly facts: ApprovalFacts;
   readonly signals: readonly PolicySignalName[];
+  /** Masked arguments when {@link effect} is `redact`. */
+  readonly redactedArguments?: Readonly<Record<string, unknown>>;
+  /** Entity type and argument path for each mask. Never includes the raw value. */
+  readonly redactions?: readonly RedactionRecord[];
 }
 
 /** Policy signal names emitted into the detection session. */
@@ -182,4 +228,5 @@ export type PolicySignalName =
   | 'AUTHORITY_CLAIM_IN_ARGUMENTS'
   | 'SELF_GRANT_DENIED'
   | 'DELEGATION_ESCALATION'
-  | 'LIMIT_EXCEEDED';
+  | 'LIMIT_EXCEEDED'
+  | 'POLICY_REDACTED';

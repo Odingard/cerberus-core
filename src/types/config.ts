@@ -12,7 +12,14 @@ import type { Signer, SignerVerifier, Verifier } from '../crypto/signer.js';
 import type { RelevanceScorer } from '../layers/read-relevance.js';
 import type { ApprovalFacts, IdentityConfig, PolicyConfig } from '../policy/types.js';
 
-export type { IdentityConfig, PolicyConfig } from '../policy/types.js';
+export type {
+  IdentityConfig,
+  PolicyConfig,
+  RedactionConfig,
+  RedactableEntityType,
+  DestinationRedactionRule,
+  RedactionRecord,
+} from '../policy/types.js';
 
 /** Alert mode determines the maximum action Cerberus will take. */
 export type AlertMode = 'log' | 'alert' | 'interrupt';

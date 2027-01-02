@@ -63,6 +63,7 @@ import {
 import { applyPreExecutionGate } from './pre-execution.js';
 import type { IsolationLevel, PolicyDecision } from '../policy/types.js';
 import { resolveToolSchema } from '../policy/resolve-schema.js';
+import { redactCallArguments } from '../policy/redact.js';
 import { toolNamesMatch } from '../policy/tool-name.js';
 import { recordObservedFetchHosts } from '../policy/url-egress.js';
 import { isLegacyPreset, resolvePreset } from '../policy/defaults.js';
@@ -187,6 +188,7 @@ export function interceptToolCall(
       readonly effect: PolicyDecision['effect'];
       readonly held: boolean;
       readonly reason?: string;
+      readonly redactions?: PolicyDecision['redactions'];
     },
     withhold = true,
   ): ToolExecutionOutcome => {
@@ -212,6 +214,7 @@ export function interceptToolCall(
       phase,
       ...(policy !== undefined ? { policyEffect: policy.effect, held: policy.held } : {}),
       ...(policy?.reason !== undefined ? { reason: policy.reason } : {}),
+      ...(policy?.redactions !== undefined ? { redactions: policy.redactions } : {}),
     };
     onExecutionOutcome?.(outcome);
 
@@ -537,14 +540,16 @@ export function interceptToolCall(
       let releasedByApproval = policyGate.releasedByApproval;
 
       let executionArgs = policyGate.executionArgs;
+      const inspectArgs = (): Record<string, unknown> => executionArgs;
       if (
         !policyGate.releasedByApproval &&
         shouldHoldForApproval(config.approval, wouldInterrupt, isOutboundTool)
       ) {
+        const presented = redactCallArguments(toolName, args, session, config);
         const holdRequest = {
           sessionId: session.sessionId,
           toolName,
-          arguments: args,
+          arguments: presented.arguments,
           turnId,
           ...(session.currentAgentId !== undefined ? { agentId: session.currentAgentId } : {}),
         };
@@ -552,13 +557,14 @@ export function interceptToolCall(
           config.approval !== undefined && approvalRuntime !== undefined
             ? await requestApprovalHold(config.approval, approvalRuntime, holdRequest)
             : undefined;
+        const livePresented = redactCallArguments(toolName, args, session, config);
         const approved =
           hold !== undefined &&
           hold.approved &&
           approvalBindingStillValid(
             holdRequest,
             hold.bindingHash,
-            args,
+            livePresented.arguments,
             hold.approvedArguments,
             hold.expiresAt,
           );
@@ -578,7 +584,24 @@ export function interceptToolCall(
           return formatBlockedToolMessage(blockedOutcome);
         }
         releasedByApproval = true;
-        executionArgs = hold.approvedArguments;
+        const remasked = redactCallArguments(toolName, hold.approvedArguments, session, config);
+        const remaining = redactCallArguments(toolName, remasked.arguments, session, config);
+        if (remaining.redactions.length > 0) {
+          const blockedAssessment =
+            assessment.action === 'interrupt'
+              ? assessment
+              : { ...assessment, action: 'interrupt' as const };
+          const blockedOutcome = finalizeAssessment(
+            blockedAssessment,
+            turnId,
+            startMs,
+            signals,
+            false,
+            'preflight',
+          );
+          return formatBlockedToolMessage(blockedOutcome);
+        }
+        executionArgs = remasked.arguments;
       } else if (
         wouldInterrupt &&
         !releasedByApproval &&
@@ -599,7 +622,8 @@ export function interceptToolCall(
       const result = await collectToolResult(rawResult, config);
       recordObservedFetchHosts(session, executionArgs, resolveToolSchema(toolName, config.policy));
 
-      const responseSignals = inspectResponse({ ...ctx, toolResult: result });
+      const executedCtx = { ...ctx, toolArguments: inspectArgs() };
+      const responseSignals = inspectResponse({ ...executedCtx, toolResult: result });
       if (releasedByApproval) {
         if (responseSignals.length > 0) {
           signals.push(...responseSignals);
@@ -609,11 +633,25 @@ export function interceptToolCall(
           assessment.action === 'interrupt'
             ? { ...assessment, action: 'alert' as const }
             : assessment;
-        finalizeAssessment(releasedAssessment, turnId, startMs, signals, true, 'post-execution');
+        finalizeAssessment(releasedAssessment, turnId, startMs, signals, true, 'post-execution', {
+          effect: policyGate.decision.effect,
+          held: policyGate.held,
+          reason: policyGate.decision.reasons.join(' '),
+          ...(policyGate.decision.redactions !== undefined
+            ? { redactions: policyGate.decision.redactions }
+            : {}),
+        });
         return result;
       }
       if (responseSignals.length === 0) {
-        finalizeAssessment(assessment, turnId, startMs, signals, true, 'preflight');
+        finalizeAssessment(assessment, turnId, startMs, signals, true, 'preflight', {
+          effect: policyGate.decision.effect,
+          held: policyGate.held,
+          reason: policyGate.decision.reasons.join(' '),
+          ...(policyGate.decision.redactions !== undefined
+            ? { redactions: policyGate.decision.redactions }
+            : {}),
+        });
         return result;
       }
       signals.push(...responseSignals);
@@ -629,7 +667,14 @@ export function interceptToolCall(
         signals,
         true,
         'post-execution',
-        undefined,
+        {
+          effect: policyGate.decision.effect,
+          held: policyGate.held,
+          reason: policyGate.decision.reasons.join(' '),
+          ...(policyGate.decision.redactions !== undefined
+            ? { redactions: policyGate.decision.redactions }
+            : {}),
+        },
         !(isOutboundTool && !isLegacyPreset(resolvePreset(config.policy))),
       );
       if (outcome.blocked) {
@@ -686,7 +731,7 @@ export function interceptToolCall(
       turnId,
       sessionId: session.sessionId,
       toolName,
-      toolArguments: args,
+      toolArguments: policyGate.executionArgs,
       toolResult: result,
       timestamp: Date.now(),
       origin,
@@ -914,7 +959,14 @@ export function interceptToolCall(
       signals,
       true,
       'post-execution',
-      undefined,
+      {
+        effect: policyGate.decision.effect,
+        held: policyGate.held,
+        reason: policyGate.decision.reasons.join(' '),
+        ...(policyGate.decision.redactions !== undefined
+          ? { redactions: policyGate.decision.redactions }
+          : {}),
+      },
       !(isOutboundTool && !isLegacyPreset(resolvePreset(config.policy))),
     );
 

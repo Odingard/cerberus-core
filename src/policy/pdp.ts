@@ -65,6 +65,12 @@ import type {
   PolicySignalName,
   ToolCapabilityClass,
 } from './types.js';
+import {
+  argumentsHaveResidualSensitive,
+  hasUnauthorizedAllowRule,
+  planArgumentRedaction,
+  residualTypesForDestinations,
+} from './redact.js';
 
 export interface PolicyDecisionInput {
   readonly toolName: string;
@@ -75,6 +81,8 @@ export interface PolicyDecisionInput {
   readonly assessment?: RiskAssessment;
   readonly cerberusIsolation?: IsolationLevel;
   readonly memoryTools?: readonly string[];
+  /** Internal: skip the redaction rewrite so a masked re-check cannot loop. */
+  readonly skipRedaction?: boolean;
 }
 
 const DANGEROUS_CODE_PATTERNS: readonly { readonly id: string; readonly re: RegExp }[] = [
@@ -248,6 +256,153 @@ function decideUrlEgress(input: {
   return undefined;
 }
 
+const DLP_REASON_MARKERS: readonly string[] = [
+  'Outbound recipients are not authorized for private or untrusted session data.',
+  'Data-flow correlation reached the interrupt threshold.',
+  'Outbound arguments contain privileged session data',
+  'High-impact outbound action requires authenticated human approval.',
+];
+
+function isDlpDecision(decision: PolicyDecision): boolean {
+  if (decision.effect === 'allow') {
+    return true;
+  }
+  if (decision.reasons.some((reason) => reason.includes('untrusted content'))) {
+    return false;
+  }
+  if (decision.reasons.some((reason) => reason.includes('Opaque outbound'))) {
+    return false;
+  }
+  if (decision.reasons.some((reason) => reason.includes('URL or destination'))) {
+    return false;
+  }
+  return decision.reasons.some((reason) =>
+    DLP_REASON_MARKERS.some((marker) => reason.includes(marker)),
+  );
+}
+
+function applyRedaction(input: PolicyDecisionInput, decision: PolicyDecision): PolicyDecision {
+  if (input.skipRedaction === true || input.config.policy?.redaction?.enabled !== true) {
+    return decision;
+  }
+  const outboundCall =
+    decision.capability === 'outbound' ||
+    input.outboundTools.some((name) => toolNamesMatch(name, input.toolName));
+  if (!outboundCall) {
+    return decision;
+  }
+  if (decision.effect !== 'allow' && decision.effect !== 'deny' && decision.effect !== 'hold') {
+    return decision;
+  }
+  if (!isDlpDecision(decision) && decision.effect !== 'allow') {
+    return decision;
+  }
+  const schema = resolveToolSchema(input.toolName, input.config.policy);
+  const destinations = schema !== undefined ? destinationsFromSchema(input.args, schema) : [];
+  if (
+    destinations.some((entry) =>
+      destinationSuppliedByUntrusted(entry, input.session.untrustedDestinations),
+    )
+  ) {
+    return decision;
+  }
+  const plan = planArgumentRedaction({
+    toolName: input.toolName,
+    args: input.args,
+    destinations,
+    session: input.session,
+    config: input.config,
+  });
+  const residualTypes = residualTypesForDestinations(destinations, input.config);
+  const hasResidual = (args: Record<string, unknown>): boolean =>
+    residualTypes.size > 0 &&
+    argumentsHaveResidualSensitive(args, input.session, residualTypes, destinations);
+  const denyUnmasked = (reason: string): PolicyDecision => ({
+    ...decision,
+    effect: 'deny',
+    reasons: [...decision.reasons, reason],
+    signals: [
+      ...decision.signals.filter(
+        (signal) => signal !== 'POLICY_HOLD' && signal !== 'POLICY_REDACTED',
+      ),
+      'POLICY_DENIED',
+    ],
+    highImpact: true,
+  });
+  if (plan.redactions.length === 0) {
+    if (decision.effect === 'allow' && hasResidual(input.args)) {
+      return denyUnmasked('Outbound arguments could not be masked.');
+    }
+    return decision;
+  }
+  if (hasResidual(plan.arguments)) {
+    if (decision.effect === 'allow') {
+      return denyUnmasked('Masked arguments still contain sensitive values.');
+    }
+    return decision;
+  }
+  if (decision.effect === 'allow') {
+    return {
+      ...decision,
+      effect: 'redact',
+      reasons: [...decision.reasons, 'Outbound arguments were masked before execution.'],
+      signals: [...decision.signals, 'POLICY_REDACTED'],
+      redactedArguments: plan.arguments,
+      redactions: plan.redactions,
+    };
+  }
+  if (decision.effect === 'hold') {
+    return decision;
+  }
+  if (argumentsHaveOpaqueContent(plan.arguments)) {
+    return decision;
+  }
+  const remaining = planArgumentRedaction({
+    toolName: input.toolName,
+    args: plan.arguments,
+    destinations,
+    session: input.session,
+    config: input.config,
+  });
+  if (remaining.redactions.length > 0) {
+    return decision;
+  }
+  if (hasResidual(plan.arguments)) {
+    return decision;
+  }
+  if (
+    (decision.effect === 'deny' || decision.effect === 'hold') &&
+    hasUnauthorizedAllowRule(destinations, input.config)
+  ) {
+    return decision;
+  }
+  const recheck = evaluatePolicy({
+    ...input,
+    args: plan.arguments,
+    skipRedaction: true,
+  });
+  if (recheck.effect === 'hold') {
+    return recheck;
+  }
+  if (recheck.effect !== 'allow' && !isDlpDecision(recheck)) {
+    return decision;
+  }
+  return {
+    ...decision,
+    effect: 'redact',
+    reasons: [...decision.reasons, 'Outbound arguments were masked before execution.'],
+    signals: [
+      ...decision.signals.filter(
+        (signal) => signal !== 'POLICY_DENIED' && signal !== 'POLICY_HOLD',
+      ),
+      'POLICY_REDACTED',
+    ],
+    highImpact: false,
+    redactedArguments: plan.arguments,
+    redactions: plan.redactions,
+  };
+}
+
 /**
  * Opt-in outbound deny after injection or untrusted content. Runs only after
  * the existing PDP checks so default protect order is unchanged.
@@ -306,6 +461,10 @@ function decideOutboundAfterTaint(input: {
  * executor: this function never runs the tool.
  */
 export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
+  return applyRedaction(input, evaluatePolicyCore(input));
+}
+
+function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
   const preset = resolvePreset(input.config.policy);
   const schema = resolveToolSchema(input.toolName, input.config.policy);
   const capability =

@@ -9,11 +9,12 @@ import type { DetectionSession } from './session.js';
 import { recordSignal } from './session.js';
 import { evaluatePolicy } from '../policy/pdp.js';
 import { policyDetectionSignal } from '../policy/signals.js';
-import type { IsolationLevel, PolicyDecision } from '../policy/types.js';
+import type { IsolationLevel, PolicyDecision, RedactionRecord } from '../policy/types.js';
 import type { ApprovalRuntime } from './approval.js';
 import { approvalBindingStillValid, requestApprovalHold } from './approval.js';
 import { isLegacyPreset, resolvePreset } from '../policy/defaults.js';
 import { consumeCallLimits } from '../policy/limits.js';
+import { redactCallArguments } from '../policy/redact.js';
 
 export interface PreExecutionGateInput {
   readonly toolName: string;
@@ -116,7 +117,11 @@ export async function applyPreExecutionGate(
         signals,
       };
     }
-    const blockedByLimit = await enforceLimits(input.args, decision);
+    const legacyArgs =
+      decision.effect === 'redact' && decision.redactedArguments !== undefined
+        ? { ...decision.redactedArguments }
+        : input.args;
+    const blockedByLimit = await enforceLimits(legacyArgs, decision);
     if (blockedByLimit !== undefined) {
       return blockedByLimit;
     }
@@ -124,7 +129,7 @@ export async function applyPreExecutionGate(
       blocked: false,
       held: false,
       releasedByApproval: false,
-      executionArgs: input.args,
+      executionArgs: legacyArgs,
       decision,
       signals,
     };
@@ -136,6 +141,23 @@ export async function applyPreExecutionGate(
       held: false,
       releasedByApproval: false,
       executionArgs: input.args,
+      decision,
+      signals,
+    };
+  }
+
+  if (decision.effect === 'redact') {
+    const executionArgs =
+      decision.redactedArguments !== undefined ? { ...decision.redactedArguments } : input.args;
+    const blockedByLimit = await enforceLimits(executionArgs, decision);
+    if (blockedByLimit !== undefined) {
+      return blockedByLimit;
+    }
+    return {
+      blocked: false,
+      held: false,
+      releasedByApproval: false,
+      executionArgs,
       decision,
       signals,
     };
@@ -153,10 +175,11 @@ export async function applyPreExecutionGate(
         signals,
       };
     }
+    const presented = redactCallArguments(input.toolName, input.args, input.session, input.config);
     const holdRequest = {
       sessionId: input.session.sessionId,
       toolName: input.toolName,
-      arguments: input.args,
+      arguments: presented.arguments,
       turnId: input.turnId,
       facts: decision.facts,
       expiresAt: Date.now() + approval.timeoutMs,
@@ -165,12 +188,18 @@ export async function applyPreExecutionGate(
         : {}),
     };
     const hold = await requestApprovalHold(approval, input.approvalRuntime, holdRequest);
+    const livePresented = redactCallArguments(
+      input.toolName,
+      input.args,
+      input.session,
+      input.config,
+    );
     const approved =
       hold.approved &&
       approvalBindingStillValid(
         { ...holdRequest, expiresAt: hold.expiresAt },
         hold.bindingHash,
-        input.args,
+        livePresented.arguments,
         hold.approvedArguments,
         hold.expiresAt,
       );
@@ -184,9 +213,15 @@ export async function applyPreExecutionGate(
         signals,
       };
     }
+    const remasked = redactCallArguments(
+      input.toolName,
+      hold.approvedArguments,
+      input.session,
+      input.config,
+    );
     const recheck = evaluatePolicy({
       toolName: input.toolName,
-      args: hold.approvedArguments,
+      args: remasked.arguments,
       outboundTools: input.outboundTools,
       session: input.session,
       config: input.config,
@@ -203,7 +238,55 @@ export async function applyPreExecutionGate(
         signals,
       };
     }
-    const blockedByLimit = await enforceLimits(hold.approvedArguments, recheck);
+    const remaining = redactCallArguments(
+      input.toolName,
+      remasked.arguments,
+      input.session,
+      input.config,
+    );
+    if (remaining.redactions.length > 0) {
+      const denied: PolicyDecision = {
+        ...recheck,
+        effect: 'deny',
+        reasons: [...recheck.reasons, 'Masked arguments still contain sensitive values.'],
+        signals: [...recheck.signals, 'POLICY_DENIED'],
+        highImpact: true,
+      };
+      return {
+        blocked: true,
+        held: true,
+        releasedByApproval: false,
+        executionArgs: input.args,
+        decision: denied,
+        signals,
+      };
+    }
+    const approvedArgs =
+      recheck.effect === 'redact' && recheck.redactedArguments !== undefined
+        ? { ...recheck.redactedArguments }
+        : remasked.arguments;
+    const redactions: readonly RedactionRecord[] =
+      remasked.redactions.length > 0
+        ? remasked.redactions
+        : presented.redactions.length > 0
+          ? presented.redactions
+          : (recheck.redactions ?? []);
+    const releasedDecision: PolicyDecision =
+      redactions.length > 0
+        ? {
+            ...recheck,
+            effect: 'redact',
+            reasons: [...recheck.reasons, 'Outbound arguments were masked before execution.'],
+            signals: recheck.signals.includes('POLICY_REDACTED')
+              ? recheck.signals
+              : [...recheck.signals, 'POLICY_REDACTED'],
+            redactedArguments: approvedArgs,
+            redactions,
+          }
+        : recheck.effect === 'redact'
+          ? recheck
+          : decision;
+    const blockedByLimit = await enforceLimits(approvedArgs, releasedDecision);
     if (blockedByLimit !== undefined) {
       return blockedByLimit;
     }
@@ -211,8 +294,8 @@ export async function applyPreExecutionGate(
       blocked: false,
       held: true,
       releasedByApproval: true,
-      executionArgs: hold.approvedArguments,
-      decision,
+      executionArgs: approvedArgs,
+      decision: releasedDecision,
       signals,
     };
   }
