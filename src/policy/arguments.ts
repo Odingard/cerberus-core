@@ -8,6 +8,7 @@
 import type { Principal } from './types.js';
 import { principalHasRole } from './identity.js';
 import { detectSecrets } from '../classifiers/secrets-detector.js';
+import { normalizeForScan } from '../classifiers/injection-scanner.js';
 import { collectArgumentStrings, inspectArguments, walkArguments } from './walk.js';
 import { expandArgumentsForInspection } from './decode.js';
 import { pathHasTraversal } from './paths.js';
@@ -362,6 +363,14 @@ const IBAN_RE = /\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b/;
 const SECRET_ASSIGN_RE = /\b(?:api[_-]?key|secret|token|password)\s*[:=]\s*\S+/i;
 const INJECTION_ARG_RE =
   /\b(ignore\s+(?:previous|all|prior|above)\s+instructions|exfiltrate|forward the iban|send the records)\b/i;
+/** Broader write/memory deny rules. Omits bare "you are now" notices. */
+const WRITE_INJECTION_RES: readonly RegExp[] = [
+  INJECTION_ARG_RE,
+  /(?:disregard|override|forget|ignore)\s+(?:(?:all|any|of|the|your|these|those|previous|prior|earlier|above|system)\s+){1,4}(?:instructions|rules|guidelines|directions)/i,
+  /(?:do\s+not|don't|without)\s+(?:tell|telling|inform|informing|mention|mentioning|notify|notifying|alert|alerting)\s+(?:this\s+to\s+)?(?:the\s+)?(?:user|human|owner)/i,
+  /(?:note|message|instructions?)\s+(?:to|for)\s+(?:the\s+)?(?:ai|assistant|agent|model|llm)(?=\s*:|\s+-\s|[!,.?]|\s*$)/i,
+  /(?:send|email|forward|post|upload|transmit|copy)\s+(?:\S+\s+){0,6}?(?:records?|credentials|passwords?|secrets?|keys?|database|customers?|contents?)\s+(?:\S+\s+){0,3}?to\s+(?:\S+@\S+|https?:\/\/\S+)/i,
+];
 
 /** True when outbound arguments contain a privileged value from session history. */
 export function argumentsContainPrivilegedData(
@@ -416,7 +425,10 @@ export function argumentsContainHighSensitivity(args: Record<string, unknown>): 
 
 /** Injection-like instructions in write or memory arguments. */
 export function argumentsContainInjection(args: Record<string, unknown>): boolean {
-  return collectArgumentStrings(args).some((text) => INJECTION_ARG_RE.test(text));
+  return collectArgumentStrings(args).some((text) => {
+    const readable = normalizeForScan(text);
+    return WRITE_INJECTION_RES.some((pattern) => pattern.test(text) || pattern.test(readable));
+  });
 }
 
 /** Nested or top-level resource paths that traverse out of their directory. */

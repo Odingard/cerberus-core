@@ -197,6 +197,9 @@ export function interceptToolCall(
       score: assessment.score,
       action: assessment.action,
       signals: assessment.signals.map((s) => s.signal),
+      blocked: withhold && assessment.action === 'interrupt',
+      held: policy?.held === true,
+      executorRan,
     });
 
     const outcome: ToolExecutionOutcome = {

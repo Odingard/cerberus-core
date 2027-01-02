@@ -13,6 +13,21 @@ follows [Semantic Versioning](https://semver.org/).
   the PDP blocks.
 - CI executes every TypeScript snippet in `README.md` and
   `docs/MIGRATION-POLICY.md`.
+- `sanitizeHandoff(state)` removes hidden characters and injected
+  instructions, and redacts secrets, SSNs, and card numbers in state
+  passed between agents (OWASP ASI07).
+- `createRogueAgentHook({ revoke })` calls the host revoke function once
+  after repeated blocked or drifting turns (OWASP ASI10).
+- `blockOutboundAfterInjection` and `blockOutboundAfterUntrusted` (both
+  off by default, interrupt mode only) deny outbound tools after the
+  existing 4.0 PDP checks.
+- Multi-agent `spawnAgent` records injection found in handoff context so
+  a later unauthorized outbound can be denied.
+
+### Changed
+
+- Injection detection reads text as a model would (invisible, tag, and
+  full-width characters) and covers more phrasings.
 
 ## [4.0.0]
 
