@@ -10,6 +10,8 @@ coverage/
 .vitest/
 .DS_Store
 *.tgz
+.cache/
+models/
 
 # Python
 __pycache__/

@@ -458,3 +458,19 @@ export type {
   RogueAgentHook,
 } from './middleware/rogue-agent.js';
 export { normalizeForScan, scanForInjection } from './classifiers/injection-scanner.js';
+export {
+  createHttpDetector,
+  createOnnxDetector,
+  createStubTokenizer,
+  fuseInjectionScan,
+  scanForInjectionFused,
+} from './detectors/index.js';
+export type {
+  DetectorAuditEntry,
+  DetectorResult,
+  FusedInjectionScan,
+  HttpDetectorOptions,
+  InjectionDetector,
+  OnnxDetectorOptions,
+  OnnxDetectorPreset,
+} from './detectors/index.js';

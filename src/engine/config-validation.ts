@@ -199,6 +199,34 @@ export function validateCerberusConfig(
     }
   }
 
+  if (config.detectors !== undefined) {
+    const detectors: unknown = config.detectors;
+    if (!Array.isArray(detectors)) {
+      throw new Error('[Cerberus Config] "detectors" must be an array.');
+    }
+    for (const detector of detectors) {
+      if (typeof detector !== 'object' || detector === null) {
+        throw new Error(
+          '[Cerberus Config] each detector must have a non-empty "name" and a "detect" function.',
+        );
+      }
+      const name: unknown = Reflect.get(detector, 'name');
+      const detect: unknown = Reflect.get(detector, 'detect');
+      if (typeof name !== 'string' || name.length === 0 || typeof detect !== 'function') {
+        throw new Error(
+          '[Cerberus Config] each detector must have a non-empty "name" and a "detect" function.',
+        );
+      }
+    }
+  }
+
+  if (
+    config.detectorTimeoutMs !== undefined &&
+    (!Number.isFinite(config.detectorTimeoutMs) || config.detectorTimeoutMs <= 0)
+  ) {
+    throw new Error('[Cerberus Config] "detectorTimeoutMs" must be a positive number.');
+  }
+
   if (config.identity !== undefined) {
     if (typeof config.identity.principal?.id !== 'string' || config.identity.principal.id === '') {
       throw new Error('[Cerberus Config] "identity.principal.id" must be a non-empty string.');

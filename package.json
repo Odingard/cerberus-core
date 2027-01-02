@@ -29,6 +29,7 @@
     "bench": "tsx harness/bench.ts",
     "measure:l4": "tsx harness/l4-taint-over-time.ts",
     "measure:l3": "tsx harness/l3-entropy-hold.ts",
+    "injection-bench": "tsx harness/injection-bench.ts",
     "owasp-bench": "tsx owasp-agentic-bench/run.mjs",
     "test:docs": "vitest run tests/docs/snippets.test.ts",
     "demo:capture": "tsx examples/demo-capture.ts",
@@ -71,6 +72,7 @@
     "@typescript-eslint/parser": "^8.56.1",
     "@vitest/coverage-v8": "^4.0.18",
     "eslint": "^8.57.1",
+    "onnxruntime-node": "^1.31.1",
     "openai": "^6.25.0",
     "prettier": "^3.8.1",
     "tsx": "^4.19.2",
@@ -79,5 +81,17 @@
   },
   "dependencies": {
     "zod": "^4.3.6"
+  },
+  "peerDependencies": {
+    "@huggingface/transformers": "^3.0.0",
+    "onnxruntime-node": "^1.20.0"
+  },
+  "peerDependenciesMeta": {
+    "@huggingface/transformers": {
+      "optional": true
+    },
+    "onnxruntime-node": {
+      "optional": true
+    }
   }
 }

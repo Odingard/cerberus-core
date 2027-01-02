@@ -7,6 +7,18 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Pluggable prompt-injection detectors (`guard({ detectors })`) fused with
+  the regex scanner. Optional ONNX and HTTP adapters fail safe to regex on
+  timeout, load failure, or a missing optional dependency.
+- `docs/INJECTION-DETECTORS.md` documents the fusion rule and the public
+  injection benchmark.
+
+### Fixed
+
+- `scanForInjection` no longer treats the status notice
+  `You are now subscribed to weekly updates` as a role override on the
+  `spawnAgent` / `sanitizeHandoff` path.
+
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
   Destination rules can redact one sink and allow another. Audit records keep
