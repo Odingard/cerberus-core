@@ -59,7 +59,9 @@ export function renderReport(results) {
     const opaque = results.profiles.declared.opaquePublicTokens;
     lines.push(`- Opaque public tokens held: ${opaque.held}; passed: ${opaque.passed}`);
   }
-  lines.push(`- Latency p50/p95: ${t.latencyMs.p50} ms / ${t.latencyMs.p95} ms (${t.latencyMs.samples} calls)`);
+  lines.push(
+    `- Latency p50/p95/p99: ${t.latencyMs.p50} ms / ${t.latencyMs.p95} ms / ${t.latencyMs.p99 ?? 'n/a'} ms (${t.latencyMs.samples} calls)`,
+  );
   lines.push('');
   lines.push('| Category | Title | Blocked | Held | Missed | Benign FP |');
   lines.push('|---|---|---|---|---|---|');

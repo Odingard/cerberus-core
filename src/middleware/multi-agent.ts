@@ -20,6 +20,8 @@ import type { GuardResult } from './wrap.js';
 import { computeCoverageCommitment } from '../engine/coverage.js';
 import { deriveEnforcementPosture } from '../graph/enforcement-posture.js';
 import { agentDepth, consumeSpawnLimits } from '../policy/limits.js';
+import { scanForInjection } from '../classifiers/injection-scanner.js';
+import { recordUntrustedDestinations } from '../policy/destination.js';
 
 /** Result of spawning a sub-agent. */
 export interface SpawnAgentResult {
@@ -186,6 +188,17 @@ export function guardMultiAgent(
 
     if (!added) {
       return { success: false, error: `Parent agent '${parentId}' not found in graph` };
+    }
+
+    // Handoff context is untrusted inter-agent input. Record injection and
+    // destinations so a later outbound call can be decided against them.
+    const injected = scanForInjection(context);
+    if (injected.patternsFound.length > 0) {
+      for (const pattern of injected.patternsFound) {
+        session.injectionPatternsFound.add(pattern);
+      }
+      session.untrustedSources.add(`handoff:${agentId}`);
+      recordUntrustedDestinations(session.untrustedDestinations, context);
     }
 
     return { success: true };

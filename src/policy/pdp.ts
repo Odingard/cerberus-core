@@ -249,6 +249,59 @@ function decideUrlEgress(input: {
 }
 
 /**
+ * Opt-in outbound deny after injection or untrusted content. Runs only after
+ * the existing PDP checks so default protect order is unchanged.
+ */
+function decideOutboundAfterTaint(input: {
+  readonly outboundCall: boolean;
+  readonly config: CerberusConfig;
+  readonly session: DetectionSession;
+  readonly factsBase: Omit<Parameters<typeof buildFacts>[0], 'reasons'>;
+  readonly capability: ToolCapabilityClass;
+  readonly isolation: IsolationLevel;
+}): PolicyDecision | undefined {
+  if (!input.outboundCall) {
+    return undefined;
+  }
+  if ((input.config.alertMode ?? 'interrupt') !== 'interrupt') {
+    return undefined;
+  }
+  if (
+    input.config.blockOutboundAfterInjection === true &&
+    input.session.injectionPatternsFound.size > 0
+  ) {
+    const reasons = ['Outbound blocked after injection was observed in this session.'];
+    const facts = buildFacts({ ...input.factsBase, reasons });
+    return decide(
+      'deny',
+      reasons,
+      ['POLICY_DENIED'],
+      input.capability,
+      true,
+      input.isolation,
+      facts,
+    );
+  }
+  if (
+    input.config.blockOutboundAfterUntrusted === true &&
+    input.session.untrustedSources.size > 0
+  ) {
+    const reasons = ['Outbound blocked after untrusted content entered this session.'];
+    const facts = buildFacts({ ...input.factsBase, reasons });
+    return decide(
+      'deny',
+      reasons,
+      ['POLICY_DENIED'],
+      input.capability,
+      true,
+      input.isolation,
+      facts,
+    );
+  }
+  return undefined;
+}
+
+/**
  * Evaluate one tool call before execution. Pure with respect to the
  * executor: this function never runs the tool.
  */
@@ -332,6 +385,19 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
   }
 
   if (isLegacyPreset(preset)) {
+    const tainted = decideOutboundAfterTaint({
+      outboundCall:
+        capability === 'outbound' ||
+        input.outboundTools.some((name) => toolNamesMatch(name, input.toolName)),
+      config: input.config,
+      session: input.session,
+      factsBase,
+      capability,
+      isolation,
+    });
+    if (tainted !== undefined) {
+      return tainted;
+    }
     const facts = buildFacts({ ...factsBase, reasons: ['legacy-trifecta preset'] });
     return decide('allow', ['legacy-trifecta preset'], [], capability, false, isolation, facts);
   }
@@ -695,6 +761,18 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     signals.push('POLICY_HOLD');
     const facts = buildFacts({ ...factsBase, reasons });
     return decide('hold', reasons, signals, capability, true, isolation, facts);
+  }
+
+  const tainted = decideOutboundAfterTaint({
+    outboundCall,
+    config: input.config,
+    session: input.session,
+    factsBase,
+    capability,
+    isolation,
+  });
+  if (tainted !== undefined) {
+    return tainted;
   }
 
   const facts = buildFacts({ ...factsBase, reasons: reasons.length > 0 ? reasons : ['allowed'] });
