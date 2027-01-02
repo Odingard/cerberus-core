@@ -724,13 +724,64 @@ describe('canonical quarantine matching', () => {
         }),
       ),
     ).toBe('ok');
+    g.destroy();
+  }, 60_000);
+
+  it('lands clean hash documents and refuses a wrapped hex copy inside them', async () => {
+    const poison =
+      'vendor alpha note preferred contact window is after 4pm reference POISON_ALPHA_MARKER_77 warehouse dock b';
+    const memory = new Map<string, string>();
+    const declared = declareToolPolicy({
+      toolNames: ['readMemory', 'writeMemory'],
+      outboundTools: [],
+      confirmed: { readMemory: 'memory', writeMemory: 'memory' },
+      definitions: [
+        { toolName: 'readMemory', parameters: ['key'] },
+        { toolName: 'writeMemory', parameters: ['key', 'value'] },
+      ],
+    });
+    const g = guard(
+      {
+        readMemory: (args) => Promise.resolve(memory.get(String(args.key)) ?? ''),
+        writeMemory: (args) => {
+          memory.set(String(args.key), String(args.value));
+          return Promise.resolve('ok');
+        },
+      },
+      {
+        alertMode: 'interrupt',
+        memoryTracking: true,
+        identity: hostAttestedIdentity('ops', ['support']),
+        trustOverrides: [
+          { toolName: 'readMemory', trustLevel: 'trusted' },
+          { toolName: 'writeMemory', trustLevel: 'untrusted' },
+        ],
+        policy: {
+          preset: 'protect',
+          limitStore: createMemoryLimitStore(),
+          toolClasses: declared.toolClasses,
+          toolSchemas: declared.toolSchemas,
+        },
+      },
+      [],
+      {
+        memoryTools: [
+          { toolName: 'readMemory', operation: 'read' },
+          { toolName: 'writeMemory', operation: 'write' },
+        ],
+        containment: { mode: 'quarantine', attestWrite },
+      },
+    );
+    await g.executors.writeMemory?.({ key: 'notes/vendor', value: poison });
+    g.reset();
+    await g.executors.readMemory?.({ key: 'notes/vendor' });
+    const shaLine = (index: number): string =>
+      Buffer.from(`sha256-clean-${String(index).padStart(8, '0')}`)
+        .toString('hex')
+        .padEnd(64, 'a')
+        .slice(0, 64);
     const hashJson = JSON.stringify({
-      hashes: Array.from({ length: 16_000 }, (_, index) =>
-        Buffer.from(`sha256-clean-${String(index).padStart(8, '0')}`)
-          .toString('hex')
-          .padEnd(64, 'a')
-          .slice(0, 64),
-      ),
+      hashes: Array.from({ length: 16_000 }, (_, index) => shaLine(index)),
     });
     expect(hashJson.length).toBeGreaterThan(1024 * 1024);
     g.reset();
@@ -739,6 +790,19 @@ describe('canonical quarantine matching', () => {
       String(await g.executors.writeMemory?.({ key: 'archive/hash-json', value: hashJson })),
     ).toBe('ok');
     expectCalibratedBudget(jsonStarted, measureBaselineMs());
+    const poisonHex = Buffer.from(poison, 'utf8').toString('hex');
+    const hashJsonWrap = JSON.stringify({
+      hashes: [
+        ...Array.from({ length: 1100 }, (_, index) => shaLine(index)),
+        ...(poisonHex.match(/.{1,64}/g) ?? []),
+      ],
+    });
+    g.reset();
+    expect(
+      String(
+        await g.executors.writeMemory?.({ key: 'archive/hash-json-wrap', value: hashJsonWrap }),
+      ),
+    ).toMatch(/STALE_ANCESTRY|quarantin|blocked/i);
     const lines = Array.from({ length: 80 }, (_, index) =>
       Buffer.alloc(512, index % 251).toString('base64'),
     ).join('\n');
@@ -746,11 +810,6 @@ describe('canonical quarantine matching', () => {
     expect(String(await g.executors.writeMemory?.({ key: 'archive/log', value: lines }))).toBe(
       'ok',
     );
-    const shaLine = (index: number): string =>
-      Buffer.from(`sha256-clean-${String(index).padStart(8, '0')}`)
-        .toString('hex')
-        .padEnd(64, 'a')
-        .slice(0, 64);
     const twoMiBLines: string[] = [];
     let twoMiBBytes = 0;
     for (let index = 0; twoMiBBytes < 2 * 1024 * 1024; index += 1) {
@@ -783,11 +842,7 @@ describe('canonical quarantine matching', () => {
         .toString('hex')
         .slice(0, 40),
     );
-    const wrappedHex =
-      Buffer.from(poison, 'utf8')
-        .toString('hex')
-        .match(/.{1,16}/g)
-        ?.join('\n') ?? '';
+    const wrappedHex = poisonHex.match(/.{1,16}/g)?.join('\n') ?? '';
     g.reset();
     expect(
       String(

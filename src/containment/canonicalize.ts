@@ -561,6 +561,33 @@ function collectJsonStrings(root: unknown): JsonWalk {
   return { strings, incomplete };
 }
 
+function jsonHashLeaves(content: string): string[] | undefined {
+  const trimmed = content.trim();
+  if (!(trimmed.startsWith('{') || trimmed.startsWith('['))) {
+    return undefined;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    const walked = collectJsonStrings(parsed);
+    if (walked.incomplete || walked.strings.length < 1024) {
+      return undefined;
+    }
+    for (const field of walked.strings) {
+      if (
+        field.length < 8 ||
+        field.length > 64 ||
+        field.length % 2 !== 0 ||
+        !/^[0-9A-Fa-f]+$/.test(field)
+      ) {
+        return undefined;
+      }
+    }
+    return walked.strings;
+  } catch {
+    return undefined;
+  }
+}
+
 function decodeJsonFields(text: string): JsonWalk {
   const trimmed = text.trim();
   if (!(trimmed.startsWith('"') || trimmed.startsWith('{') || trimmed.startsWith('['))) {
@@ -1458,6 +1485,42 @@ export function expandContentForms(
   const bulky = stripped.length > 8192;
   const canonical = canonicalizeText(stripped);
   const forms = new Set<string>(oversize || bulky ? [canonical] : plainForms(stripped));
+  const hashLeaves = jsonHashLeaves(stripped);
+  if (hashLeaves !== undefined) {
+    forms.clear();
+    const joined = hashLeaves.join('');
+    const decoded = decodeHex(joined);
+    if (decoded !== undefined) {
+      const text = looksLikeText(decoded);
+      if (text !== undefined) {
+        for (const token of distinctiveTokens(text)) {
+          tokens.add(token);
+        }
+        const decodedCanonical = canonicalizeText(text);
+        if (decodedCanonical.length > 0) {
+          forms.add(decodedCanonical);
+        }
+      } else {
+        for (const range of printableRanges(decoded)) {
+          for (const token of distinctiveTokens(range)) {
+            tokens.add(token);
+          }
+          const decodedCanonical = canonicalizeText(range);
+          if (decodedCanonical.length > 0) {
+            forms.add(decodedCanonical);
+          }
+        }
+      }
+    }
+    if (budgetExhausted(budgetClock)) {
+      return { forms: [...forms], tokens: [...tokens], bomb: true };
+    }
+    return {
+      forms: [...forms].filter((form) => form.length > 0),
+      tokens: [...tokens],
+      bomb: false,
+    };
+  }
   const lines = stripped.split('\n');
   if (
     lines.length > 1024 &&
@@ -1664,7 +1727,7 @@ export function expandedMatchesPrepared(
   }
   const candidates = [...left.forms];
   for (const form of left.forms) {
-    if (form.length > 8192 && /[013457@$]/.test(form)) {
+    if (form.length > 8192 && !/^[0-9a-f]+$/.test(form) && /[013457@$]/.test(form)) {
       candidates.push(finishCanonical(foldLeet(form, 'i')), finishCanonical(foldLeet(form, 'l')));
     }
   }

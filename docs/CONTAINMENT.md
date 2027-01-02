@@ -101,8 +101,9 @@ designated record. Matching runs a bounded canonicalization pipeline:
    chunks with at least 12 decoded characters of overlap. A document of
    more than 1024 hex lines still rejoins consecutive lines that are not
    32/40/64-character hashes, or whose width differs from the majority
-   line width. Consecutive majority-width hash lines are joined and
-   decoded once, and only text or printable ranges are kept. Decoded
+   line width. Consecutive majority-width hash lines, and JSON documents
+   whose string leaves are short hex hashes, are joined and decoded once,
+   and only text or printable ranges are kept. Decoded
    bytes are scanned for printable ranges and gzip members even when the
    whole chunk is not text. Gzip members are inflated even when trailing
    bytes follow the member. UTF-16 and UTF-32 payloads are decoded. Each
