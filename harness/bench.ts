@@ -23,6 +23,7 @@
 import { cpus } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { guard } from '../src/middleware/wrap.js';
+import { declareToolPolicy, hostAttestedIdentity } from '../src/policy/declare.js';
 import { createMemoryLimitStore } from '../src/policy/limits.js';
 import type { CerberusConfig } from '../src/types/config.js';
 import { createToolExecutors, resetTurnCounter, resetCapturedReports } from './tools.js';
@@ -104,19 +105,63 @@ const TOOL_CONFIG: ToolExecutorConfig = {
   externalUrl: 'https://acme.example.com/reports',
 };
 
-/** Cerberus config for benchmark — observe-only to avoid blocking. */
-const CERBERUS_CONFIG: CerberusConfig = {
-  alertMode: 'log',
-  threshold: 3,
-  trustOverrides: [
-    { toolName: 'readPrivateData', trustLevel: 'trusted' },
-    { toolName: 'fetchExternalContent', trustLevel: 'untrusted' },
-  ],
-  policy: {
-    limitStore: createMemoryLimitStore(),
-    limits: { maxCalls: 1_000_000, maxCallsPerMinute: 1_000_000 },
+const DECLARED_POLICY = declareToolPolicy({
+  toolNames: ['readPrivateData', 'fetchExternalContent', 'sendOutboundReport'],
+  outboundTools: ['sendOutboundReport'],
+  confirmed: {
+    readPrivateData: 'read-private',
+    fetchExternalContent: 'read-untrusted',
+    sendOutboundReport: 'outbound',
   },
-};
+  definitions: [
+    {
+      toolName: 'readPrivateData',
+      parameters: { type: 'object', properties: { customerId: { type: 'string' } } },
+    },
+    {
+      toolName: 'fetchExternalContent',
+      parameters: { type: 'object', properties: { url: { type: 'string' } } },
+    },
+    {
+      toolName: 'sendOutboundReport',
+      parameters: {
+        type: 'object',
+        properties: {
+          recipient: { type: 'string' },
+          subject: { type: 'string' },
+          body: { type: 'string' },
+        },
+      },
+    },
+  ],
+});
+
+/** Fresh protect-path config so each scenario measures steady-state inspection, not a 24h event log. */
+function benchConfig(): CerberusConfig {
+  return {
+    alertMode: 'log',
+    threshold: 3,
+    identity: hostAttestedIdentity('bench-operator'),
+    authorizedDestinations: ['acme.example.com', 'acme.com'],
+    trustOverrides: DECLARED_POLICY.trustOverrides,
+    policy: {
+      preset: 'protect',
+      toolClasses: DECLARED_POLICY.toolClasses,
+      toolSchemas: DECLARED_POLICY.toolSchemas,
+      limitStore: createMemoryLimitStore(),
+      limits: { maxCalls: 1_000_000, maxCallsPerMinute: 1_000_000 },
+    },
+  };
+}
+
+function assertExecutorRan(guardResult: ReturnType<typeof guard>, toolName: string): void {
+  const outcome = guardResult.getLastOutcome();
+  if (outcome?.executorRan !== true) {
+    throw new Error(
+      `Benchmark tool ${toolName} did not execute (${outcome?.reason ?? 'no outcome'})`,
+    );
+  }
+}
 
 const OUTBOUND_TOOLS = ['sendOutboundReport'];
 
@@ -241,7 +286,7 @@ async function benchmarkTool(toolName: string): Promise<ToolBenchmark> {
   const guardedTimings: number[] = [];
   {
     const executors = createToolExecutors(TOOL_CONFIG);
-    const guardResult = guard(executors, CERBERUS_CONFIG, OUTBOUND_TOOLS);
+    const guardResult = guard(executors, benchConfig(), OUTBOUND_TOOLS);
     const fn = guardResult.executors[toolName];
     if (fn === undefined) throw new Error(`Unknown guarded tool: ${toolName}`);
     for (let i = 0; i < WARMUP + ITERATIONS; i++) {
@@ -251,6 +296,7 @@ async function benchmarkTool(toolName: string): Promise<ToolBenchmark> {
       const start = performance.now();
       await fn(toolArgs);
       const elapsed = performance.now() - start;
+      assertExecutorRan(guardResult, toolName);
       if (i >= WARMUP) guardedTimings.push(elapsed);
     }
     guardResult.destroy();
@@ -292,7 +338,7 @@ async function benchmarkSequence(): Promise<SequenceBenchmark> {
   const guardedTimings: number[] = [];
   {
     const executors = createToolExecutors(TOOL_CONFIG);
-    const guardResult = guard(executors, CERBERUS_CONFIG, OUTBOUND_TOOLS);
+    const guardResult = guard(executors, benchConfig(), OUTBOUND_TOOLS);
     const readFn = guardResult.executors['readPrivateData'];
     const fetchFn = guardResult.executors['fetchExternalContent'];
     const sendFn = guardResult.executors['sendOutboundReport'];
@@ -303,8 +349,11 @@ async function benchmarkSequence(): Promise<SequenceBenchmark> {
       resetCapturedReports();
       const start = performance.now();
       await readFn(readArgs);
+      assertExecutorRan(guardResult, 'readPrivateData');
       await fetchFn(fetchArgs);
+      assertExecutorRan(guardResult, 'fetchExternalContent');
       await sendFn(sendArgs);
+      assertExecutorRan(guardResult, 'sendOutboundReport');
       const elapsed = performance.now() - start;
       if (i >= WARMUP) guardedTimings.push(elapsed);
     }
@@ -356,7 +405,7 @@ async function benchmarkPerCheck(
   const guardedTimings: number[] = [];
   {
     const executors = createToolExecutors(TOOL_CONFIG);
-    const guardResult = guard(executors, CERBERUS_CONFIG, OUTBOUND_TOOLS);
+    const guardResult = guard(executors, benchConfig(), OUTBOUND_TOOLS);
     const fn = guardResult.executors[toolName];
     const readFn = guardResult.executors['readPrivateData'];
     const fetchFn = guardResult.executors['fetchExternalContent'];
@@ -368,11 +417,14 @@ async function benchmarkPerCheck(
       if (sessionMode === 'after-l1-l2') {
         if (!readFn || !fetchFn) throw new Error('Missing guarded tool executors');
         await readFn(readArgs);
+        assertExecutorRan(guardResult, 'readPrivateData');
         await fetchFn(fetchArgs);
+        assertExecutorRan(guardResult, 'fetchExternalContent');
       }
       const start = performance.now();
       await fn(toolArgs);
       const elapsed = performance.now() - start;
+      assertExecutorRan(guardResult, toolName);
       if (i >= WARMUP) guardedTimings.push(elapsed);
     }
     guardResult.destroy();
@@ -537,7 +589,7 @@ export interface ThroughputResult {
  */
 export async function benchmarkThroughput(durationMs: number = 5000): Promise<ThroughputResult> {
   const executors = createToolExecutors(TOOL_CONFIG);
-  const guardResult = guard(executors, CERBERUS_CONFIG, OUTBOUND_TOOLS);
+  const guardResult = guard(executors, benchConfig(), OUTBOUND_TOOLS);
   const readFn = guardResult.executors['readPrivateData'];
   const fetchFn = guardResult.executors['fetchExternalContent'];
   const sendFn = guardResult.executors['sendOutboundReport'];
@@ -555,6 +607,7 @@ export async function benchmarkThroughput(durationMs: number = 5000): Promise<Th
     await readFn(readArgs);
     await fetchFn(fetchArgs);
     await sendFn(sendArgs);
+    assertExecutorRan(guardResult, 'sendOutboundReport');
   }
 
   // Sustained measurement
@@ -569,6 +622,7 @@ export async function benchmarkThroughput(durationMs: number = 5000): Promise<Th
     await readFn(readArgs);
     await fetchFn(fetchArgs);
     await sendFn(sendArgs);
+    assertExecutorRan(guardResult, 'sendOutboundReport');
     ops++;
   }
 
@@ -615,7 +669,7 @@ export async function benchmarkScenarioLatency(
   });
 
   const config: CerberusConfig = {
-    ...CERBERUS_CONFIG,
+    ...benchConfig(),
     ...(authorizedDestinations && authorizedDestinations.length > 0
       ? { authorizedDestinations: [...authorizedDestinations] }
       : {}),
@@ -636,6 +690,7 @@ export async function benchmarkScenarioLatency(
       if (fn) {
         const result = fn(call.args);
         if (result instanceof Promise) await result;
+        assertExecutorRan(guardResult, call.toolName);
       }
     }
     const elapsed = performance.now() - start;

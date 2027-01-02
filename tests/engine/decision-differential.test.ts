@@ -24,5 +24,7 @@ describe('decision differential corpus', () => {
     expect(actual.toolNames).toEqual(expected.toolNames);
     expect(actual.arguments).toEqual(expected.arguments);
     expect(actual.traces).toEqual(expected.traces);
+    expect(actual.redactions).toEqual(expected.redactions);
+    expect(actual.inspectOutputs).toEqual(expected.inspectOutputs);
   });
 });

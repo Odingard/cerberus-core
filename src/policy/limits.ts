@@ -106,7 +106,11 @@ function deny(counters: LimitCounters, reason: string): LimitConsumeResult {
 
 function pruneEvents(events: readonly LimitEvent[], now: number, windowMs: number): LimitEvent[] {
   const windowStart = now - windowMs;
-  return events.filter((event) => event.at > windowStart);
+  let start = 0;
+  while (start < events.length && (events[start]?.at ?? 0) <= windowStart) {
+    start += 1;
+  }
+  return start === 0 ? [...events] : events.slice(start);
 }
 
 function sumEvents(events: readonly LimitEvent[]): {
@@ -115,15 +119,17 @@ function sumEvents(events: readonly LimitEvent[]): {
   financialTransactions: number;
   subAgents: number;
 } {
-  return events.reduce(
-    (totals, event) => ({
-      calls: totals.calls + event.calls,
-      spend: totals.spend + event.spend,
-      financialTransactions: totals.financialTransactions + event.financialTransactions,
-      subAgents: totals.subAgents + event.subAgents,
-    }),
-    { calls: 0, spend: 0, financialTransactions: 0, subAgents: 0 },
-  );
+  let calls = 0;
+  let spend = 0;
+  let financialTransactions = 0;
+  let subAgents = 0;
+  for (const event of events) {
+    calls += event.calls;
+    spend += event.spend;
+    financialTransactions += event.financialTransactions;
+    subAgents += event.subAgents;
+  }
+  return { calls, spend, financialTransactions, subAgents };
 }
 
 /** Apply one consume request to a counter snapshot. */
@@ -134,9 +140,12 @@ export function applyLimitConsume(
   const events = pruneEvents(current.events ?? [], request.now, request.limits.windowMs);
   const totals = sumEvents(events);
   const minuteStart = request.now - 60_000;
-  const recentCalls = events
-    .filter((event) => event.at > minuteStart)
-    .reduce((count, event) => count + event.calls, 0);
+  let recentCalls = 0;
+  for (const event of events) {
+    if (event.at > minuteStart) {
+      recentCalls += event.calls;
+    }
+  }
   const nextCalls = totals.calls + (request.calls ?? 0);
   const nextSpend = totals.spend + (request.spend ?? 0);
   const nextFinancial = totals.financialTransactions + (request.financialTransactions ?? 0);

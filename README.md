@@ -771,16 +771,18 @@ Overhead measured against raw tool execution — no LLM or network calls, pure c
 npm run bench
 ```
 
-Reference run (Node 20, `alertMode: 'log'`, 1000 iterations, median of 5 runs) — absolute latency varies by hardware; run the command above to measure on yours:
+Reference run (Node 20, protect path with declared schemas so tools execute, 1000 iterations, median of 5 runs) — absolute latency varies by hardware; run the command above to measure on yours:
 
-| Scenario | Overhead p50 | Overhead p99 |
-|----------|-------------|-------------|
-| readPrivateData (L1) | +3μs | <7μs |
-| fetchExternalContent (L2) | +7μs | <15μs |
-| sendOutboundReport (L3) | +9μs | <15μs |
-| **Full 3-call session** | **+19μs** | **+39μs** |
+| Scenario | Overhead p50 | Overhead p95 | Overhead p99 |
+|----------|-------------|-------------|-------------|
+| readPrivateData (L1) | +0.32ms | +0.58ms | +0.93ms |
+| fetchExternalContent (L2) | +0.20ms | +0.34ms | +0.47ms |
+| sendOutboundReport (L3) | +97μs | +0.17ms | +0.25ms |
+| sendOutboundReport after L1+L2 | +0.23ms | +0.36ms | +0.92ms |
+| **Full 3-call session** | **+1.00ms** | **+1.66ms** | **+1.83ms** |
+| redact + inspectOutput | +72μs | +0.11ms | +0.15ms |
 
-**The full Lethal Trifecta detection session adds tens of microseconds of overhead per tool call (~39μs p99 across a 3-call session) — well under 0.1% of a typical 600ms LLM API call.** The harness enforces regression thresholds, so `npm run bench` fails if overhead exceeds the budget.
+**The full Lethal Trifecta detection session adds about 1.8ms p99 across a 3-call session — well under 1% of a typical 600ms LLM API call.** The harness enforces regression thresholds, so `npm run bench` fails if overhead exceeds the budget.
 
 > **On reproducibility of published numbers.** Perf/overhead is reproducible against the shipped package via `npm run bench`. The ≥99.982% specificity (99% CI, 0 blocking FP) headline is a measured property of the enterprise Verdict-Weight governor, reproducible under the research harness and verifiable under diligence — not part of the open package.
 
