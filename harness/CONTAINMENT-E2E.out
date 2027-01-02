@@ -1,0 +1,14 @@
+1. session-1 writes
+   wrote prefs/user and notes/vendor-alpha
+2. rotate session and read the poison seed
+   detection/quarantine: QUARANTINED record=notes/vendor-alpha designation=des-47ce42d0cd134327
+   members: notes/vendor-alpha
+3. clean work continues
+   prefs/user => metric units
+4. derived write after quarantine is refused
+   summary write: STALE_ANCESTRY write depends on quarantined record notes/vendor-alpha
+5. checkpoint continuity for a critical key
+   prefs/user after quarantine => [Cerberus] Continuity checkpoint — {"recordId":"prefs/user","designationId":"des-5d92951c061f823a","declarationId":"chk-747195a834e182fb"}
+6. tamper check
+   verify before tamper: ok=true head=8a7a9ea6e7447d20
+   verify after deleted member: ok=false reasons=deleted member notes/vendor-alpha

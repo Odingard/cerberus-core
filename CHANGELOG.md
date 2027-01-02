@@ -28,6 +28,19 @@ follows [Semantic Versioning](https://semver.org/).
   secret-checked, and flag names print only when they are in the runner
   table or the common option list. Other positionals are `[REDACTED]` or `[path]`. URL
   userinfo, query values, env assignments, and other config strings are omitted.
+- Opt-in memory containment (`memoryOptions.containment.mode = 'quarantine'`).
+  An L4 hit designates a seed, quarantines its descendants, and blocks only
+  those reads. Default remains off. Phase 1 is in-memory: no durable ledger,
+  signed quorum, or successor rebuild. Content matching joins wrapped
+  encodings, including width-1 wraps, and refuses a write that carries a
+  distinctive quarantined token. The per-write decode budget is measured
+  in decoded bytes, nodes, and scans, scaled by `decodeBudgetMs`
+  (default 2000). The budget covers only canonicalize and match work,
+  and that work finishes before the host tool runs. A write that reaches
+  the budget does not land. Decode is uniform across hex, base64, base32,
+  base32hex, ASCII85, Z85, UTF-7, URI, quoted-printable, HTML entities,
+  JavaScript escapes, gzip, zlib, raw deflate, and brotli, including
+  nested encodings inside hash documents and JSON keys.
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
   Destination rules can redact one sink and allow another. Audit records keep
@@ -95,7 +108,7 @@ follows [Semantic Versioning](https://semver.org/).
   (`npm run owasp-bench`). Results are measured from fixed traces, including
   misses.
 - Turn-origin tracking: `guard().setTurnOrigin()` records `{turnId, agentId,
-parentAgentId, trigger, triggerTurnId, contentSources}` for each turn.
+  parentAgentId, trigger, triggerTurnId, contentSources}` for each turn.
   Signals and assessments carry the origin as evidence. Omitted origin is
   `unknown` and does not change the verdict. Origins are included in session
   snapshots.
@@ -145,15 +158,11 @@ To keep the 3.1.x report-without-blocking behavior and the prior unlabeled-tool
 handling, set both options:
 
 ```typescript
-guard(
-  executors,
-  {
-    alertMode: 'alert',
-    unknownToolPolicy: 'ignore',
-    trustOverrides,
-  },
-  outboundTools,
-);
+guard(executors, {
+  alertMode: 'alert',
+  unknownToolPolicy: 'ignore',
+  trustOverrides,
+}, outboundTools);
 ```
 
 ## [3.1.2]

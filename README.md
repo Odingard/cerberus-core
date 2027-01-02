@@ -810,6 +810,7 @@ Enterprise is moving onto the same published engine; until then versions may dif
 | **Framework adapters** (LangChain, LangGraph, CrewAI, Vercel AI, OpenAI Agents) | ✓                         | ✓                          |
 | **Signed-manifest delegation gate** (Ed25519 / KMS)                             | ✓                         | ✓                          |
 | **In-memory provenance ledger**                                                 | ✓                         | ✓                          |
+| **Opt-in in-memory quarantine after an L4 hit**                                 | ✓                         | ✓                          |
 | **Durable provenance ledger + blast-radius `B(p)` containment**                 | —                         | ✓                          |
 | **Per-agent authorship signatures (AL3)**                                       | —                         | ✓                          |
 | **Zero-code HTTP gateway / sidecar proxy** (Enterprise-only)                    | —                         | ✓                          |

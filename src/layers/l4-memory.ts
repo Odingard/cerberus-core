@@ -227,6 +227,38 @@ export function recordMemoryWrite(
 }
 
 /**
+ * Observed-read dependencies a write would claim, without recording it.
+ * Used by containment to refuse a write before the executor runs.
+ */
+export function previewMemoryWriteDeps(
+  nodeId: string,
+  content: string,
+  session: DetectionSession,
+  gate?: MemoryDependencyGateConfig,
+): readonly string[] {
+  const candidateDeps = [...session.observedMemoryReads].filter((dep) => dep !== nodeId).sort();
+  const threshold = gate?.threshold ?? 0;
+  const scorer = gate?.relevanceScorer;
+  if (threshold <= 0) {
+    return candidateDeps;
+  }
+  if (scorer) {
+    return candidateDeps.filter((dep) =>
+      isDerivationDependencyScored(
+        content,
+        session.observedReadContent.get(dep),
+        threshold,
+        scorer,
+      ),
+    );
+  }
+  const writeTokens = tokenize(content);
+  return candidateDeps.filter((dep) =>
+    isDerivationDependency(writeTokens, session.observedReadContent.get(dep), threshold),
+  );
+}
+
+/**
  * Record a memory READ: add it to the session's in-scope read-set (so later
  * writes can claim it as an observed-read dependency) and check whether the
  * read node is tainted by an untrusted source in a DIFFERENT session.

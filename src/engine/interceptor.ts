@@ -25,8 +25,12 @@ import {
   type L2ProvenanceOptions,
 } from '../layers/l2-tagger.js';
 import { classifyOutboundIntent } from '../layers/l3-classifier.js';
-import { checkMemoryContamination } from '../layers/l4-memory.js';
-import { extractNodeId, defaultExtractContent } from '../layers/l4-memory.js';
+import {
+  checkMemoryContamination,
+  extractNodeId,
+  defaultExtractContent,
+  previewMemoryWriteDeps,
+} from '../layers/l4-memory.js';
 import type { MemoryToolConfig } from '../layers/l4-memory.js';
 import type { MemoryTraceRecorder } from '../middleware/trace-capture.js';
 import type { ContaminationGraph } from '../graph/contamination.js';
@@ -55,6 +59,14 @@ import { collectToolResult } from './streaming.js';
 // runtime-hooks.ts for the dependency-inversion seam.
 import { emitTelemetry, emitEnforcement } from './runtime-hooks.js';
 import type { ApprovalRuntime } from './approval.js';
+import type { ContainmentEngine, RootAttestation } from '../containment/types.js';
+import {
+  ContainmentError,
+  formatQuarantineWithhold,
+  formatStaleAncestry,
+  formatUnattributedWrite,
+} from '../containment/errors.js';
+import { resolveWriteCriticality } from '../containment/engine.js';
 import {
   approvalBindingStillValid,
   requestApprovalHold,
@@ -116,6 +128,19 @@ export function effectiveTrustOverrides(
   return [...current.filter((entry) => entry.toolName !== toolName), next];
 }
 
+function containmentBlockMessage(error: unknown): string | undefined {
+  if (!(error instanceof ContainmentError)) {
+    return undefined;
+  }
+  if (error.code === 'STALE_ANCESTRY') {
+    return formatStaleAncestry(error.receipt);
+  }
+  if (error.code === 'UNATTRIBUTED_WRITE' || error.code === 'PROVENANCE_INCOMPLETE') {
+    return formatUnattributedWrite(error.receipt);
+  }
+  return formatQuarantineWithhold(error.receipt);
+}
+
 function l2OptionsFor(config: CerberusConfig, outbound: boolean): L2ProvenanceOptions {
   return config.unknownToolPolicy === undefined
     ? { outbound }
@@ -168,10 +193,15 @@ export function interceptToolCall(
   ledger?: ProvenanceLedger,
   recorder?: MemoryTraceRecorder,
   approvalRuntime?: ApprovalRuntime,
+  containment?: ContainmentEngine,
+  attestWrite?: (nodeId: string, content: string) => RootAttestation | undefined,
 ): ToolExecutorFn {
   const trustOverrides = effectiveTrustOverrides(toolName, config, config.trustOverrides ?? []);
   const isOutboundTool = outboundTools.some((name) => toolNamesMatch(name, toolName));
   const memoryToolNames = memoryTools?.map((tool) => tool.toolName);
+  const memoryToolByName = new Map(
+    (memoryTools ?? []).map((tool) => [tool.toolName, tool] as const),
+  );
   const currentIsolation = (): IsolationLevel | undefined => {
     // Wrapped customer tools are never executed by Cerberus, so they get no isolation credit.
     return undefined;
@@ -722,6 +752,107 @@ export function interceptToolCall(
       return formatBlockedToolMessage(blockedOutcome);
     }
 
+    if (containment && memoryTools && memoryTools.length > 0) {
+      const memoryConfig = memoryToolByName.get(toolName);
+      const nodeId = memoryConfig
+        ? extractNodeId(policyGate.executionArgs, memoryConfig)
+        : undefined;
+      if (memoryConfig && nodeId !== undefined) {
+        if (memoryConfig.operation === 'read') {
+          const decision = containment.decideRead(nodeId);
+          if (!decision.allowed && decision.receipt) {
+            containment.noteQuarantinedRead(nodeId);
+            const blockedOutcome = finalizeAssessment(
+              {
+                turnId,
+                vector: { l1: false, l2: false, l3: false, l4: true },
+                score: 1,
+                action: 'interrupt',
+                signals: [],
+                timestamp: Date.now(),
+                origin,
+                originChain: [...session.originsByTurn.values()],
+              },
+              turnId,
+              startMs,
+              [],
+              false,
+              'preflight',
+              { effect: 'deny', held: false, reason: formatQuarantineWithhold(decision.receipt) },
+            );
+            return formatBlockedToolMessage(blockedOutcome);
+          }
+          if (decision.continuity) {
+            finalizeAssessment(
+              {
+                turnId,
+                vector: { l1: false, l2: false, l3: false, l4: false },
+                score: 0,
+                action: 'none',
+                signals: [],
+                timestamp: Date.now(),
+                origin,
+                originChain: [...session.originsByTurn.values()],
+              },
+              turnId,
+              startMs,
+              [],
+              false,
+              'preflight',
+            );
+            return decision.continuity.marked;
+          }
+        } else {
+          const extractContent = memoryConfig.extractContent ?? defaultExtractContent;
+          const content = extractContent(policyGate.executionArgs, '');
+          const deps = previewMemoryWriteDeps(
+            nodeId,
+            content,
+            session,
+            config.memoryDependencyGate,
+          );
+          try {
+            const criticality = resolveWriteCriticality(
+              args['criticality'] ?? policyGate.executionArgs['criticality'],
+            );
+            const rootAttestation = attestWrite?.(nodeId, content);
+            containment.admitWrite({
+              nodeId,
+              deps,
+              content,
+              timestamp: Date.now(),
+              ...(criticality !== undefined ? { criticality } : {}),
+              ...(rootAttestation !== undefined ? { rootAttestation } : {}),
+            });
+          } catch (error: unknown) {
+            const message = containmentBlockMessage(error);
+            if (message === undefined) {
+              throw error;
+            }
+            const blockedOutcome = finalizeAssessment(
+              {
+                turnId,
+                vector: { l1: false, l2: false, l3: false, l4: false },
+                score: 0,
+                action: 'interrupt',
+                signals: [],
+                timestamp: Date.now(),
+                origin,
+                originChain: [...session.originsByTurn.values()],
+              },
+              turnId,
+              startMs,
+              [],
+              false,
+              'preflight',
+              { effect: 'deny', held: false, reason: message },
+            );
+            return formatBlockedToolMessage(blockedOutcome);
+          }
+        }
+      }
+    }
+
     // Execute the tool
     const rawResult = await executor(policyGate.executionArgs);
     const result = await collectToolResult(rawResult, config);
@@ -905,9 +1036,53 @@ export function interceptToolCall(
         session,
         config.memoryDependencyGate,
       );
+      if (containment && memoryTools) {
+        const writeConfig = memoryToolByName.get(toolName);
+        if (writeConfig?.operation === 'write') {
+          const writeNodeId = extractNodeId(ctx.toolArguments, writeConfig);
+          if (writeNodeId !== undefined) {
+            const extractContent = writeConfig.extractContent ?? defaultExtractContent;
+            const writeContent = extractContent(ctx.toolArguments, result);
+            const writeDeps = previewMemoryWriteDeps(
+              writeNodeId,
+              writeContent,
+              session,
+              config.memoryDependencyGate,
+            );
+            const criticality = resolveWriteCriticality(ctx.toolArguments['criticality']);
+            const minted = attestWrite?.(writeNodeId, writeContent);
+            containment.commitWrite({
+              nodeId: writeNodeId,
+              deps: writeDeps,
+              content: writeContent,
+              timestamp: ctx.timestamp,
+              ...(criticality !== undefined ? { criticality } : {}),
+              ...(minted !== undefined ? { rootAttestation: minted } : {}),
+            });
+          }
+        }
+      }
       if (l4Signal) {
         signals.push(l4Signal);
-        recordSignal(session, l4Signal);
+        if (containment) {
+          if (!containment.isReleased(l4Signal.nodeId)) {
+            containment.designateFromL4(
+              l4Signal.nodeId,
+              `L4 ${l4Signal.contaminationSource}`,
+              l4Signal.timestamp,
+            );
+          }
+        } else {
+          recordSignal(session, l4Signal);
+        }
+      } else if (containment && graph && memoryTools && memoryTools.length > 0) {
+        const memoryConfig = memoryToolByName.get(toolName);
+        if (memoryConfig?.operation === 'read') {
+          const nodeId = extractNodeId(ctx.toolArguments, memoryConfig);
+          if (nodeId !== undefined && graph.isTainted(nodeId) && !containment.isReleased(nodeId)) {
+            containment.designateFromL4(nodeId, 'tainted memory read', ctx.timestamp);
+          }
+        }
       }
     }
 
@@ -973,6 +1148,40 @@ export function interceptToolCall(
     // Protect-mode outbound decisions already ran in the pre-execution gate.
     if (outcome.blocked) {
       return formatBlockedToolMessage(outcome);
+    }
+
+    if (containment && graph && memoryTools && memoryTools.length > 0) {
+      const memoryConfig = memoryToolByName.get(toolName);
+      if (memoryConfig?.operation === 'read') {
+        const nodeId = extractNodeId(ctx.toolArguments, memoryConfig);
+        if (nodeId !== undefined) {
+          const decision = containment.decideRead(nodeId);
+          if (decision.continuity) {
+            return decision.continuity.marked;
+          }
+          if (!decision.allowed && decision.receipt) {
+            containment.noteQuarantinedRead(nodeId);
+            const withheld = finalizeAssessment(
+              {
+                ...assessment,
+                action: 'interrupt',
+              },
+              turnId,
+              startMs,
+              signals,
+              true,
+              'post-execution',
+              {
+                effect: 'deny',
+                held: false,
+                reason: formatQuarantineWithhold(decision.receipt),
+              },
+            );
+            void withheld;
+            return formatQuarantineWithhold(decision.receipt);
+          }
+        }
+      }
     }
 
     return result;

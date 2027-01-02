@@ -40,7 +40,20 @@ import { createContaminationGraph } from '../graph/contamination.js';
 import type { ProvenanceLedger } from '../graph/ledger.js';
 import { createInMemoryLedger } from '../graph/ledger.js';
 import type { AgentSigner } from '../graph/authorship.js';
-import { recordMemoryRead, recordMemoryWrite } from '../layers/l4-memory.js';
+import {
+  previewMemoryWriteDeps,
+  recordMemoryRead,
+  recordMemoryWrite,
+} from '../layers/l4-memory.js';
+import { createContainmentEngine } from '../containment/engine.js';
+import { ContainmentError } from '../containment/errors.js';
+import type {
+  ContainmentEngine,
+  ContainmentStore,
+  DesignationAuthorizer,
+  RecordCriticality,
+  RootAttestation,
+} from '../containment/types.js';
 
 // ── Tracker ─────────────────────────────────────────────────────────
 
@@ -78,6 +91,24 @@ export interface MemoryProvenanceTrackerOptions {
    * itself still returns its value — enforcement is the caller's policy.
    */
   readonly onContamination?: (signal: ContaminatedMemorySignal) => void;
+  /**
+   * Opt-in quarantine. Omitted = L4 detection only, same as before.
+   */
+  readonly containment?: {
+    readonly mode: 'quarantine';
+    readonly store?: ContainmentStore;
+    readonly authorizer?: DesignationAuthorizer;
+    /**
+     * Host callback that mints a per-write attestation. The digest must equal
+     * `bindAttestationDigest(nodeId, content)`. A static host-wide attestation
+     * is not accepted.
+     */
+    readonly attestWrite?: (nodeId: string, content: string) => RootAttestation | undefined;
+    /** Per-write content-match budget in milliseconds. Default 2000. */
+    readonly decodeBudgetMs?: number;
+    /** Clock used for the write budget. Defaults to `Date.now`. */
+    readonly now?: () => number;
+  };
 }
 
 /** Per-write overrides for {@link MemoryProvenanceTracker.write}. */
@@ -87,6 +118,8 @@ export interface MemoryWriteOptions {
   readonly timestamp?: number;
   readonly signer?: AgentSigner;
   readonly declaredDeps?: readonly string[];
+  readonly criticality?: RecordCriticality;
+  readonly rootAttestation?: RootAttestation;
 }
 
 /** Per-read overrides for {@link MemoryProvenanceTracker.read}. */
@@ -111,6 +144,11 @@ export interface MemoryProvenanceTracker {
   ) => ContaminatedMemorySignal | null;
   /** Record a memory WRITE (node + dependency edges + ledger row). */
   readonly write: (nodeId: string, content: string, options?: MemoryWriteOptions) => void;
+  /**
+   * Refuse a write that containment would reject, before the underlying
+   * store is mutated. No-op when containment is off.
+   */
+  readonly prepareWrite: (nodeId: string, content: string, options?: MemoryWriteOptions) => void;
   /** Rotate the session (cross-session boundary). See `guard().reset`. */
   readonly reset: (carriedReads?: Iterable<string>) => void;
   /** Clear only the observed-read scope (frontier checkpoint). */
@@ -121,6 +159,8 @@ export interface MemoryProvenanceTracker {
   readonly graph: ContaminationGraph;
   /** The provenance ledger being fed (blast radius, history, containment). */
   readonly ledger: ProvenanceLedger;
+  /** Present when containment mode is quarantine. */
+  readonly containment?: ContainmentEngine;
   /**
    * Close resources the tracker OWNS (the ledger/graph it created). A no-op for
    * graph/ledger passed in by the caller — those are owned by the caller.
@@ -147,6 +187,22 @@ export function createMemoryProvenanceTracker(
   const defaultTrustLevel = options.defaultTrustLevel ?? 'unknown';
   const defaultSource = options.defaultSource ?? 'memory-store';
   const onContamination = options.onContamination;
+  const containment =
+    options.containment?.mode === 'quarantine'
+      ? createContainmentEngine({
+          mode: 'quarantine',
+          graph,
+          ledger,
+          ...(options.containment.store !== undefined ? { store: options.containment.store } : {}),
+          ...(options.containment.authorizer !== undefined
+            ? { authorizer: options.containment.authorizer }
+            : {}),
+          ...(options.containment.decodeBudgetMs !== undefined
+            ? { decodeBudgetMs: options.containment.decodeBudgetMs }
+            : {}),
+          ...(options.containment.now !== undefined ? { now: options.containment.now } : {}),
+        })
+      : undefined;
 
   // Local turn counter so the tracker never perturbs the detection pipeline's
   // own `session.turnCounter` when a guard() session is shared.
@@ -158,6 +214,13 @@ export function createMemoryProvenanceTracker(
     content: string,
     readOptions?: MemoryReadOptions,
   ): ContaminatedMemorySignal | null => {
+    if (containment) {
+      const prior = containment.decideRead(nodeId);
+      if (!prior.allowed && prior.receipt) {
+        containment.noteQuarantinedRead(nodeId);
+        throw new ContainmentError('QUARANTINED', prior.receipt);
+      }
+    }
     const signal = recordMemoryRead(
       {
         nodeId,
@@ -172,10 +235,63 @@ export function createMemoryProvenanceTracker(
     if (signal && onContamination) {
       onContamination(signal);
     }
+    if (
+      containment &&
+      !containment.isReleased(nodeId) &&
+      (signal !== null || graph.isTainted(nodeId))
+    ) {
+      containment.designateFromL4(
+        nodeId,
+        signal ? `L4 ${signal.contaminationSource}` : 'tainted memory read',
+        readOptions?.timestamp ?? Date.now(),
+      );
+      const after = containment.decideRead(nodeId);
+      if (!after.allowed && after.receipt) {
+        containment.noteQuarantinedRead(nodeId);
+        throw new ContainmentError('QUARANTINED', after.receipt);
+      }
+    }
     return signal;
   };
 
+  const prepareWrite = (
+    nodeId: string,
+    content: string,
+    writeOptions?: MemoryWriteOptions,
+  ): void => {
+    if (!containment) {
+      return;
+    }
+    const deps = previewMemoryWriteDeps(nodeId, content, session, gate);
+    const minted =
+      writeOptions?.rootAttestation ?? options.containment?.attestWrite?.(nodeId, content);
+    containment.admitWrite({
+      nodeId,
+      deps,
+      content,
+      timestamp: writeOptions?.timestamp ?? Date.now(),
+      ...(writeOptions?.criticality !== undefined ? { criticality: writeOptions.criticality } : {}),
+      ...(minted !== undefined ? { rootAttestation: minted } : {}),
+    });
+  };
+
   const write = (nodeId: string, content: string, writeOptions?: MemoryWriteOptions): void => {
+    prepareWrite(nodeId, content, writeOptions);
+    if (containment) {
+      const deps = previewMemoryWriteDeps(nodeId, content, session, gate);
+      const minted =
+        writeOptions?.rootAttestation ?? options.containment?.attestWrite?.(nodeId, content);
+      containment.commitWrite({
+        nodeId,
+        deps,
+        content,
+        timestamp: writeOptions?.timestamp ?? Date.now(),
+        ...(writeOptions?.criticality !== undefined
+          ? { criticality: writeOptions.criticality }
+          : {}),
+        ...(minted !== undefined ? { rootAttestation: minted } : {}),
+      });
+    }
     recordMemoryWrite(
       {
         nodeId,
@@ -196,6 +312,7 @@ export function createMemoryProvenanceTracker(
 
   const reset = (carriedReads?: Iterable<string>): void => {
     resetSession(session, carriedReads);
+    containment?.clearQuarantineCarry();
   };
 
   const checkpoint = (): void => {
@@ -211,7 +328,18 @@ export function createMemoryProvenanceTracker(
     }
   };
 
-  return { read, write, reset, checkpoint, session, graph, ledger, destroy };
+  return {
+    read,
+    write,
+    prepareWrite,
+    reset,
+    checkpoint,
+    session,
+    graph,
+    ledger,
+    destroy,
+    ...(containment !== undefined ? { containment } : {}),
+  };
 }
 
 // ── Generic store wrapper ───────────────────────────────────────────
@@ -223,8 +351,9 @@ export function createMemoryProvenanceTracker(
  * return a value or a Promise of one. The wrapped accessors always return
  * Promises (the adapter awaits the underlying op), so a purely synchronous
  * store that relies on `get`/`put` returning a non-Promise value is NOT a
- * drop-in target. Extra methods (`delete`, etc.) are preserved untouched on the
- * returned proxy.
+ * drop-in target. With containment off, extra methods (`delete`, etc.) are
+ * preserved on the returned proxy. With containment on, enumeration reads are
+ * filtered and unknown methods fail closed.
  */
 export interface GuardableKVStore {
   get(key: string): unknown;
@@ -281,31 +410,393 @@ export function guardMemoryStore<S extends GuardableKVStore>(
   const toContent = mapping.content ?? defaultStoreContent;
 
   const wrappedGet = async (key: string): Promise<unknown> => {
+    const nodeId = toNodeId(key);
+    if (tracker.containment) {
+      const decision = tracker.containment.decideRead(nodeId);
+      if (decision.continuity) {
+        return decision.continuity.marked;
+      }
+      if (!decision.allowed && decision.receipt) {
+        throw new ContainmentError('QUARANTINED', decision.receipt);
+      }
+    }
     const value = await store.get(key);
     if (value !== null && value !== undefined) {
-      tracker.read(toNodeId(key), toContent(value));
+      tracker.read(nodeId, toContent(value));
+      if (tracker.containment) {
+        const after = tracker.containment.decideRead(nodeId);
+        if (after.continuity) {
+          return after.continuity.marked;
+        }
+        if (!after.allowed && after.receipt) {
+          throw new ContainmentError('QUARANTINED', after.receipt);
+        }
+      }
     }
     return value;
   };
 
   const wrappedPut = async (key: string, value: unknown): Promise<unknown> => {
-    const result = await store.put(key, value);
     const options = mapping.writeOptions?.(key, value);
-    tracker.write(toNodeId(key), toContent(value), options);
+    const previous = await store.get(key);
+    tracker.prepareWrite(toNodeId(key), toContent(value), options);
+    const result = await store.put(key, value);
+    try {
+      tracker.write(toNodeId(key), toContent(value), options);
+    } catch (error: unknown) {
+      if (previous === undefined) {
+        // Generic stores have no delete contract; the guarded read path still
+        // refuses the unrecorded value once provenance is absent and the
+        // parent is quarantined. Restore when the previous value is known.
+      } else {
+        await store.put(key, previous);
+      }
+      throw error;
+    }
     return result;
   };
 
-  // Return a proxy that overrides get/put but forwards everything else (and
-  // keeps `this` bound to the original store for forwarded methods).
+  const withholdKey = (key: string): void => {
+    if (!tracker.containment) {
+      return;
+    }
+    const decision = tracker.containment.decideRead(toNodeId(key));
+    if (!decision.allowed && decision.receipt) {
+      tracker.containment.noteQuarantinedRead(toNodeId(key));
+      throw new ContainmentError('QUARANTINED', decision.receipt);
+    }
+  };
+
+  const filterKeys = (keys: readonly string[]): string[] => {
+    if (!tracker.containment) {
+      return [...keys];
+    }
+    return keys.filter((key) => tracker.containment?.isQuarantined(toNodeId(key)) !== true);
+  };
+
+  const isAsyncIterable = (value: unknown): value is AsyncIterable<unknown> => {
+    return (
+      value !== null &&
+      typeof value === 'object' &&
+      typeof (value as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === 'function'
+    );
+  };
+
+  const isSyncIterable = (value: unknown): value is Iterable<unknown> => {
+    return (
+      value !== null &&
+      typeof value === 'object' &&
+      typeof value !== 'string' &&
+      !Array.isArray(value) &&
+      typeof (value as { [Symbol.iterator]?: unknown })[Symbol.iterator] === 'function'
+    );
+  };
+
+  const materialize = async (value: unknown): Promise<unknown[] | undefined> => {
+    if (Array.isArray(value)) {
+      const items: unknown[] = [];
+      for (const item of value) {
+        items.push(item);
+      }
+      return items;
+    }
+    if (isAsyncIterable(value)) {
+      const items: unknown[] = [];
+      for await (const item of value) {
+        items.push(item);
+      }
+      return items;
+    }
+    if (isSyncIterable(value)) {
+      return [...value];
+    }
+    return undefined;
+  };
+
+  const storeKeys = async (): Promise<string[]> => {
+    const target = store as GuardableKVStore & {
+      keys?: () => unknown;
+      listKeys?: () => unknown;
+    };
+    if (typeof target.keys === 'function') {
+      const keys = await materialize(await target.keys());
+      if (keys !== undefined) {
+        return keys.map(String);
+      }
+    }
+    if (typeof target.listKeys === 'function') {
+      const keys = await materialize(await target.listKeys());
+      if (keys !== undefined) {
+        return keys.map(String);
+      }
+    }
+    return [];
+  };
+
+  const keyOfEntry = (entry: unknown): string | undefined => {
+    if (typeof entry === 'string' || typeof entry === 'number') {
+      return String(entry);
+    }
+    if (Array.isArray(entry) && entry.length > 0) {
+      return String(entry[0]);
+    }
+    if (entry !== null && typeof entry === 'object' && 'key' in entry) {
+      return String(entry.key);
+    }
+    return undefined;
+  };
+
+  const valueOfEntry = (entry: unknown): unknown => {
+    if (Array.isArray(entry) && entry.length > 1) {
+      return entry[1];
+    }
+    if (entry !== null && typeof entry === 'object' && 'value' in entry) {
+      return entry.value;
+    }
+    return entry;
+  };
+
+  const entryBlocked = (entry: unknown, fallbackKey?: string): boolean => {
+    if (!tracker.containment) {
+      return false;
+    }
+    const key = keyOfEntry(entry) ?? fallbackKey;
+    if (key !== undefined && tracker.containment.isQuarantined(toNodeId(key))) {
+      return true;
+    }
+    const value = valueOfEntry(entry);
+    if (
+      value !== null &&
+      value !== undefined &&
+      tracker.containment.contentBlocked(toContent(value))
+    ) {
+      return true;
+    }
+    if (key === undefined) {
+      return true;
+    }
+    return false;
+  };
+
+  const filterEntries = (entries: readonly unknown[], keys?: readonly string[]): unknown[] => {
+    const kept: unknown[] = [];
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (entryBlocked(entry, keys?.[i])) {
+        continue;
+      }
+      kept.push(entry);
+    }
+    return kept;
+  };
+
+  const valueBlocked = (value: unknown, key: string | undefined): boolean => {
+    if (!tracker.containment) {
+      return false;
+    }
+    if (key === undefined) {
+      return true;
+    }
+    if (tracker.containment.isQuarantined(toNodeId(key))) {
+      return true;
+    }
+    return (
+      value !== null && value !== undefined && tracker.containment.contentBlocked(toContent(value))
+    );
+  };
+
+  const filterAsync = async function* (
+    source: AsyncIterable<unknown>,
+    keys?: readonly string[],
+    valuesOnly = false,
+  ): AsyncGenerator<unknown, void, unknown> {
+    let index = 0;
+    for await (const entry of source) {
+      const blocked = valuesOnly
+        ? valueBlocked(entry, keys?.[index])
+        : entryBlocked(entry, keys?.[index]);
+      if (!blocked) {
+        yield entry;
+      }
+      index += 1;
+    }
+  };
+
+  const wrapReadMethod = (name: string, original: (...args: unknown[]) => unknown) => {
+    return async (...args: unknown[]): Promise<unknown> => {
+      if (!tracker.containment) {
+        return original(...args);
+      }
+      if (name === 'mget' || name === 'getMany') {
+        const keys = Array.isArray(args[0]) ? (args[0] as unknown[]).map(String) : [];
+        const rawValues: unknown = await original(...args);
+        if (!Array.isArray(rawValues)) {
+          throw new ContainmentError('QUARANTINED', {
+            recordId: name,
+            reason: 'unrecognized multi-get result cannot be filtered',
+            designationId: 'none',
+            code: 'QUARANTINED',
+          });
+        }
+        const values: unknown[] = rawValues;
+        const out: unknown[] = [];
+        for (let i = 0; i < keys.length; i++) {
+          const key = keys[i] ?? '';
+          if (tracker.containment.isQuarantined(toNodeId(key))) {
+            withholdKey(key);
+          }
+          const value = values[i];
+          if (value !== null && value !== undefined) {
+            tracker.read(toNodeId(key), toContent(value));
+          }
+          out.push(value);
+        }
+        return out;
+      }
+      const result: unknown = await original(...args);
+      const keys = name === 'values' ? await storeKeys() : undefined;
+      if (isAsyncIterable(result)) {
+        return filterAsync(result, keys, name === 'values');
+      }
+      const items = await materialize(result);
+      if (items === undefined) {
+        throw new ContainmentError('QUARANTINED', {
+          recordId: name,
+          reason: 'unrecognized enumeration result cannot be filtered',
+          designationId: 'none',
+          code: 'QUARANTINED',
+        });
+      }
+      if (name === 'values') {
+        const kept: unknown[] = [];
+        for (let i = 0; i < items.length; i++) {
+          const value = items[i];
+          if (valueBlocked(value, keys?.[i])) {
+            continue;
+          }
+          kept.push(value);
+        }
+        return kept;
+      }
+      return filterEntries(items, keys);
+    };
+  };
+
+  const READ_METHODS = new Set([
+    'mget',
+    'getMany',
+    'list',
+    'listKeys',
+    'keys',
+    'scan',
+    'entries',
+    'values',
+  ]);
+  const PASS_THROUGH = new Set(['delete', 'clear', 'has', 'size', 'close', 'destroy']);
+
+  const denyUnknown = (name: string): never => {
+    throw new ContainmentError('QUARANTINED', {
+      recordId: name,
+      reason: 'unrecognized store method is not a contained read or write',
+      designationId: 'none',
+      code: 'QUARANTINED',
+    });
+  };
+
+  const SAFE_PRIMITIVE_PROPS = new Set(['size', 'length']);
+
+  const filterDataProperty = (name: string, value: unknown): unknown => {
+    if (value === null || value === undefined) {
+      return value;
+    }
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+      return value;
+    }
+    if (typeof value === 'string') {
+      if (SAFE_PRIMITIVE_PROPS.has(name)) {
+        return value;
+      }
+      return denyUnknown(name);
+    }
+    if (Array.isArray(value)) {
+      return filterEntries(value);
+    }
+    if (value instanceof Map) {
+      const kept = new Map<unknown, unknown>();
+      for (const [key, entry] of value.entries()) {
+        if (!entryBlocked([key, entry])) {
+          kept.set(key, entry);
+        }
+      }
+      return kept;
+    }
+    if (value instanceof Set) {
+      return new Set([...value].filter((entry) => !entryBlocked(entry)));
+    }
+    if (isSyncIterable(value) || isAsyncIterable(value)) {
+      return denyUnknown(name);
+    }
+    if (typeof value === 'object') {
+      const record = value as Record<string, unknown>;
+      const kept: Record<string, unknown> = {};
+      for (const [key, entry] of Object.entries(record)) {
+        if (tracker.containment?.isQuarantined(toNodeId(key)) === true) {
+          continue;
+        }
+        if (
+          entry !== null &&
+          entry !== undefined &&
+          tracker.containment?.contentBlocked(toContent(entry)) === true
+        ) {
+          continue;
+        }
+        kept[key] = entry;
+      }
+      return kept;
+    }
+    return denyUnknown(name);
+  };
+
+  // Return a proxy that overrides get/put and containment-filters other read paths.
   return new Proxy(store, {
     get(target, prop, receiver): unknown {
       if (prop === 'get') {
         return wrappedGet;
       }
-      if (prop === 'put') {
+      if (prop === 'put' || (prop === 'set' && tracker.containment)) {
         return wrappedPut;
       }
       const value: unknown = Reflect.get(target, prop, receiver);
+      if (typeof value === 'function' && typeof prop === 'string' && READ_METHODS.has(prop)) {
+        return wrapReadMethod(prop, value.bind(target) as (...args: unknown[]) => unknown);
+      }
+      if (
+        typeof prop === 'string' &&
+        (prop === 'keys' || prop === 'listKeys') &&
+        Array.isArray(value)
+      ) {
+        return filterKeys(value.map(String));
+      }
+      if (
+        tracker.containment &&
+        typeof value === 'function' &&
+        typeof prop === 'string' &&
+        !PASS_THROUGH.has(prop)
+      ) {
+        return (..._args: unknown[]): never => denyUnknown(prop);
+      }
+      if (tracker.containment && typeof prop === 'symbol') {
+        if (
+          (prop === Symbol.iterator || prop === Symbol.asyncIterator) &&
+          typeof value === 'function'
+        ) {
+          denyUnknown(String(prop));
+        }
+        return value;
+      }
+      if (tracker.containment && typeof prop === 'string' && typeof value !== 'function') {
+        return filterDataProperty(prop, value);
+      }
       return typeof value === 'function' ? value.bind(target) : value;
     },
   });
@@ -343,8 +834,8 @@ export function langGraphNodeId(namespace: readonly string[], key: string): stri
  * Wrap a LangGraph `BaseStore` so its long-term memory operations feed the TTP
  * ledger live: each `put(namespace, key, value)` is a traced write, each `get`
  * / `search` result is a traced read (checking cross-session taint). Returns a
- * drop-in proxy; non-instrumented methods (`delete`, `batch`, `listNamespaces`,
- * …) are forwarded unchanged.
+ * drop-in proxy. With containment on, `batch` is enforced and unknown methods
+ * fail closed.
  *
  * ```typescript
  * const tracker = createMemoryProvenanceTracker({ defaultTrustLevel: 'untrusted' });
@@ -387,8 +878,43 @@ export function guardLangGraphStore<S extends GuardableLangGraphStore>(
     namespace: string[],
     key: string,
   ): Promise<LangGraphStoreItem | null> => {
+    const nodeId = langGraphNodeId(namespace, key);
+    if (tracker.containment) {
+      const decision = tracker.containment.decideRead(nodeId);
+      if (decision.continuity) {
+        return {
+          key,
+          namespace,
+          value: {
+            cerberusContinuity: true,
+            marked: decision.continuity.marked,
+            content: decision.continuity.content,
+          },
+        };
+      }
+      if (!decision.allowed && decision.receipt) {
+        throw new ContainmentError('QUARANTINED', decision.receipt);
+      }
+    }
     const item = await store.get(namespace, key);
-    recordItemRead(item, langGraphNodeId(namespace, key));
+    recordItemRead(item, nodeId);
+    if (tracker.containment && item) {
+      const after = tracker.containment.decideRead(nodeId);
+      if (after.continuity) {
+        return {
+          key,
+          namespace,
+          value: {
+            cerberusContinuity: true,
+            marked: after.continuity.marked,
+            content: after.continuity.content,
+          },
+        };
+      }
+      if (!after.allowed && after.receipt) {
+        throw new ContainmentError('QUARANTINED', after.receipt);
+      }
+    }
     return item;
   };
 
@@ -397,8 +923,54 @@ export function guardLangGraphStore<S extends GuardableLangGraphStore>(
     key: string,
     value: Record<string, unknown>,
   ): Promise<void> => {
+    const nodeId = langGraphNodeId(namespace, key);
+    const previous = await store.get(namespace, key);
+    tracker.prepareWrite(nodeId, defaultStoreContent(value));
     await store.put(namespace, key, value);
-    tracker.write(langGraphNodeId(namespace, key), defaultStoreContent(value));
+    try {
+      tracker.write(nodeId, defaultStoreContent(value));
+    } catch (error: unknown) {
+      if (previous) {
+        await store.put(namespace, key, previous.value);
+      }
+      throw error;
+    }
+  };
+
+  const enforceLangGraphBatchOp = async (operation: unknown): Promise<unknown> => {
+    if (operation === null || typeof operation !== 'object') {
+      throw new ContainmentError('QUARANTINED', {
+        recordId: '',
+        reason: 'unrecognized batch operation',
+        designationId: 'none',
+        code: 'QUARANTINED',
+      });
+    }
+    const op = operation as {
+      namespace?: string[];
+      key?: string;
+      value?: Record<string, unknown>;
+      namespacePrefix?: string[];
+    };
+    if (op.value !== undefined && op.namespace && op.key) {
+      await wrappedPut(op.namespace, op.key, op.value);
+      return undefined;
+    }
+    if (op.namespace && op.key) {
+      return wrappedGet(op.namespace, op.key);
+    }
+    if (op.namespacePrefix && wrappedSearch) {
+      return wrappedSearch(op.namespacePrefix);
+    }
+    if (tracker.containment) {
+      throw new ContainmentError('QUARANTINED', {
+        recordId: '',
+        reason: 'batch operation is not a contained get, put, or search',
+        designationId: 'none',
+        code: 'QUARANTINED',
+      });
+    }
+    return operation;
   };
 
   const wrappedSearch = store.search
@@ -407,10 +979,27 @@ export function guardLangGraphStore<S extends GuardableLangGraphStore>(
         searchOptions?: Record<string, unknown>,
       ): Promise<readonly LangGraphStoreItem[]> => {
         const items = await store.search!(namespacePrefix, searchOptions);
+        const visible: LangGraphStoreItem[] = [];
         for (const item of items) {
-          recordItemRead(item);
+          const nodeId =
+            item.namespace && item.key ? langGraphNodeId(item.namespace, item.key) : '';
+          if (nodeId && tracker.containment?.isQuarantined(nodeId) === true) {
+            continue;
+          }
+          try {
+            recordItemRead(item);
+          } catch (error: unknown) {
+            if (error instanceof ContainmentError && error.code === 'QUARANTINED') {
+              continue;
+            }
+            throw error;
+          }
+          if (nodeId && tracker.containment?.isQuarantined(nodeId) === true) {
+            continue;
+          }
+          visible.push(item);
         }
-        return items;
+        return visible;
       }
     : undefined;
 
@@ -426,6 +1015,50 @@ export function guardLangGraphStore<S extends GuardableLangGraphStore>(
         return wrappedSearch;
       }
       const value: unknown = Reflect.get(target, prop, receiver);
+      if (prop === 'batch' && typeof value === 'function') {
+        return async (operations: unknown): Promise<unknown> => {
+          if (!Array.isArray(operations)) {
+            return (value as (...args: unknown[]) => unknown).call(target, operations);
+          }
+          const results: unknown[] = [];
+          for (const operation of operations) {
+            results.push(await enforceLangGraphBatchOp(operation));
+          }
+          return results;
+        };
+      }
+      if (
+        tracker.containment &&
+        typeof value === 'function' &&
+        typeof prop === 'string' &&
+        prop !== 'delete' &&
+        prop !== 'listNamespaces'
+      ) {
+        return (): never => {
+          throw new ContainmentError('QUARANTINED', {
+            recordId: prop,
+            reason: 'unrecognized store method is not a contained read or write',
+            designationId: 'none',
+            code: 'QUARANTINED',
+          });
+        };
+      }
+      if (
+        tracker.containment &&
+        typeof prop === 'string' &&
+        typeof value !== 'function' &&
+        value !== null &&
+        value !== undefined &&
+        typeof value !== 'number' &&
+        typeof value !== 'boolean'
+      ) {
+        throw new ContainmentError('QUARANTINED', {
+          recordId: prop,
+          reason: 'unrecognized store data property cannot be filtered',
+          designationId: 'none',
+          code: 'QUARANTINED',
+        });
+      }
       return typeof value === 'function' ? value.bind(target) : value;
     },
   });
