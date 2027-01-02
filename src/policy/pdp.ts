@@ -67,8 +67,9 @@ import type {
 } from './types.js';
 import {
   argumentsHaveResidualSensitive,
+  hasUnauthorizedAllowRule,
   planArgumentRedaction,
-  typesForDestination,
+  residualTypesForDestinations,
 } from './redact.js';
 
 export interface PolicyDecisionInput {
@@ -312,7 +313,7 @@ function applyRedaction(input: PolicyDecisionInput, decision: PolicyDecision): P
     session: input.session,
     config: input.config,
   });
-  const residualTypes = typesForDestination(destinations, input.config) ?? new Set();
+  const residualTypes = residualTypesForDestinations(destinations, input.config);
   const hasResidual = (args: Record<string, unknown>): boolean =>
     residualTypes.size > 0 &&
     argumentsHaveResidualSensitive(args, input.session, residualTypes, destinations);
@@ -367,6 +368,12 @@ function applyRedaction(input: PolicyDecisionInput, decision: PolicyDecision): P
     return decision;
   }
   if (hasResidual(plan.arguments)) {
+    return decision;
+  }
+  if (
+    (decision.effect === 'deny' || decision.effect === 'hold') &&
+    hasUnauthorizedAllowRule(destinations, input.config)
+  ) {
     return decision;
   }
   const recheck = evaluatePolicy({

@@ -216,7 +216,9 @@ function typesForOneDestination(
   const redaction = config.policy?.redaction;
   const rule = matchingRule(destination, redaction);
   if (rule !== undefined) {
-    const allowed = new Set(rule.allow ?? []);
+    const allowed = destinationAllowlisted([destination], config)
+      ? new Set(rule.allow ?? [])
+      : new Set<RedactableEntityType>();
     const requested = rule.entities ?? [...enabled];
     return new Set(requested.filter((type) => enabled.has(type) && !allowed.has(type)));
   }
@@ -246,6 +248,63 @@ export function typesForDestination(
     }
   }
   return union;
+}
+
+/**
+ * Residual detection uses the full default sensitive set, minus only the
+ * types an authorized destination explicitly allows. Unauthorized allow-rules
+ * do not exempt any type.
+ */
+export function residualTypesForDestinations(
+  destinations: readonly string[],
+  config: CerberusConfig,
+): ReadonlySet<RedactableEntityType> {
+  if (config.policy?.redaction?.enabled !== true) {
+    return new Set();
+  }
+  const full = new Set(DEFAULT_REDACTABLE_ENTITIES);
+  if (destinations.length === 0) {
+    return full;
+  }
+  const union = new Set<RedactableEntityType>();
+  for (const destination of destinations) {
+    if (destinationAllowlisted([destination], config)) {
+      const rule = matchingRule(destination, config.policy?.redaction);
+      if (rule === undefined) {
+        continue;
+      }
+      const allowed = new Set(rule.allow ?? []);
+      for (const type of full) {
+        if (!allowed.has(type)) {
+          union.add(type);
+        }
+      }
+      continue;
+    }
+    for (const type of full) {
+      union.add(type);
+    }
+  }
+  return union;
+}
+
+/** True when an allow-rule matches a destination that is not authorized. */
+export function hasUnauthorizedAllowRule(
+  destinations: readonly string[],
+  config: CerberusConfig,
+): boolean {
+  const redaction = config.policy?.redaction;
+  if (redaction?.enabled !== true) {
+    return false;
+  }
+  return destinations.some((destination) => {
+    const rule = matchingRule(destination, redaction);
+    return (
+      rule !== undefined &&
+      (rule.allow?.length ?? 0) > 0 &&
+      !destinationAllowlisted([destination], config)
+    );
+  });
 }
 
 function customerVisibleFieldNames(toolName: string, config: CerberusConfig): ReadonlySet<string> {

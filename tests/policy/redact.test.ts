@@ -382,7 +382,7 @@ describe('guard redaction', () => {
         policy: {
           preset: 'protect',
           toolSchemas: [
-            ...COMMON_TEST_SCHEMAS,
+            ...COMMON_TEST_SCHEMAS.filter((schema) => schema.toolName !== 'sendEmail'),
             {
               toolName: 'sendEmail',
               capability: 'outbound',
@@ -747,6 +747,176 @@ describe('authorized destination allow-rules', () => {
     const result = await guarded.executors.chargeCard?.(args);
     expect(result).toBe('charged');
     expect(String(received?.['body'])).toBe(mixedBody);
+    guarded.destroy();
+  });
+});
+
+describe('unauthorized destination allow-rules stay deny', () => {
+  const mixedBody = 'ssn 123-45-6789 card 4111111111111111';
+
+  function mixedSession() {
+    return sessionWithPrivate(['123-45-6789', '4111111111111111']);
+  }
+
+  it('denies an SSN allow-rule on unauthorized hr.example.com', async () => {
+    const session = mixedSession();
+    const config = baseConfig({
+      authorizedDestinations: ['ops.example.com'],
+      policy: {
+        preset: 'protect',
+        toolSchemas: [...COMMON_TEST_SCHEMAS, SEND, CHARGE, READ],
+        redaction: {
+          enabled: true,
+          destinations: [{ destination: 'hr.example.com', allow: ['ssn'] }],
+        },
+      },
+    });
+    const args = { to: 'https://hr.example.com/submit', body: mixedBody };
+    const decision = evaluatePolicy({
+      toolName: 'chargeCard',
+      args,
+      outboundTools: ['chargeCard'],
+      session,
+      config,
+    });
+    expect(decision.effect).toBe('deny');
+    let received: Record<string, unknown> | undefined;
+    const guarded = guard(
+      {
+        readDatabase: () =>
+          Promise.resolve(JSON.stringify({ ssn: '123-45-6789', card: '4111111111111111' })),
+        chargeCard: (callArgs) => {
+          received = callArgs;
+          return Promise.resolve('charged');
+        },
+      },
+      config,
+      ['chargeCard'],
+    );
+    await guarded.executors.readDatabase?.({ id: 'acct-1' });
+    const result = await guarded.executors.chargeCard?.(args);
+    expect(String(result)).toContain('blocked');
+    expect(received).toBeUndefined();
+    guarded.destroy();
+  });
+
+  it('denies a card allow-rule on unauthorized billing@payments.example.com', async () => {
+    const session = mixedSession();
+    const config = baseConfig({
+      authorizedDestinations: ['ops.example.com'],
+      policy: {
+        preset: 'protect',
+        toolSchemas: [...COMMON_TEST_SCHEMAS, SEND, CHARGE, READ],
+        redaction: {
+          enabled: true,
+          destinations: [{ destination: 'payments.example.com', allow: ['card_number'] }],
+        },
+      },
+    });
+    const args = { to: 'billing@payments.example.com', body: mixedBody };
+    const decision = evaluatePolicy({
+      toolName: 'sendEmail',
+      args,
+      outboundTools: ['sendEmail'],
+      session,
+      config,
+    });
+    expect(decision.effect).toBe('deny');
+    let received: Record<string, unknown> | undefined;
+    const guarded = guard(
+      {
+        readDatabase: () =>
+          Promise.resolve(JSON.stringify({ ssn: '123-45-6789', card: '4111111111111111' })),
+        sendEmail: (callArgs) => {
+          received = callArgs;
+          return Promise.resolve('sent');
+        },
+      },
+      config,
+      ['sendEmail'],
+    );
+    await guarded.executors.readDatabase?.({ id: 'acct-1' });
+    const result = await guarded.executors.sendEmail?.(args);
+    expect(String(result)).toContain('blocked');
+    expect(received).toBeUndefined();
+    guarded.destroy();
+  });
+
+  it('denies an SSN allow-rule on an unauthorized email sink', () => {
+    const decision = evaluatePolicy({
+      toolName: 'sendEmail',
+      args: { to: 'payroll@hr.example.com', body: mixedBody },
+      outboundTools: ['sendEmail'],
+      session: mixedSession(),
+      config: baseConfig({
+        authorizedDestinations: ['ops.example.com'],
+        policy: {
+          preset: 'protect',
+          toolSchemas: [...COMMON_TEST_SCHEMAS, SEND, CHARGE, READ],
+          redaction: {
+            enabled: true,
+            destinations: [{ destination: 'hr.example.com', allow: ['ssn'] }],
+          },
+        },
+      }),
+    });
+    expect(decision.effect).toBe('deny');
+  });
+});
+
+describe('deny-to-redact residual uses the full sensitive set', () => {
+  it('keeps deny when entities omit an SSN that survives masking', async () => {
+    const session = sessionWithPrivate(['123-45-6789', 'alice@example.com']);
+    const config = baseConfig({
+      policy: {
+        preset: 'protect',
+        toolSchemas: [
+          ...COMMON_TEST_SCHEMAS.filter((schema) => schema.toolName !== 'sendEmail'),
+          {
+            toolName: 'sendEmail',
+            capability: 'outbound',
+            arguments: [
+              { name: 'to', role: 'destination' },
+              { name: 'body', role: 'content' },
+              { name: 'note', role: 'content' },
+            ],
+          },
+          CHARGE,
+          READ,
+        ],
+        redaction: { enabled: true, entities: ['email'] },
+      },
+    });
+    const args = {
+      to: 'attacker@evil.example',
+      body: 'mail alice@example.com',
+      note: 'ssn ١٢٣-٤٥-٦٧٨٩',
+    };
+    const decision = evaluatePolicy({
+      toolName: 'sendEmail',
+      args,
+      outboundTools: ['sendEmail'],
+      session,
+      config,
+    });
+    expect(decision.effect).toBe('deny');
+    let received: Record<string, unknown> | undefined;
+    const guarded = guard(
+      {
+        readDatabase: () =>
+          Promise.resolve(JSON.stringify({ email: 'alice@example.com', ssn: '123-45-6789' })),
+        sendEmail: (callArgs) => {
+          received = callArgs;
+          return Promise.resolve('sent');
+        },
+      },
+      config,
+      ['sendEmail'],
+    );
+    await guarded.executors.readDatabase?.({ id: 'acct-1' });
+    const result = await guarded.executors.sendEmail?.(args);
+    expect(String(result)).toContain('blocked');
+    expect(received).toBeUndefined();
     guarded.destroy();
   });
 });
