@@ -243,26 +243,22 @@ export function analyzeContextWindow(
   const alwaysInspect: AlwaysInspectRegions = config.alwaysInspectRegions ?? {};
   const totalTokens = estimateTokens(content);
 
-  // No overflow — inspect everything. Scores are unused on this path.
+  // No overflow — inspect everything
   if (totalTokens <= limit) {
-    const inspectedSegments: ContentSegment[] =
-      content.length === 0
-        ? []
-        : [
-            {
-              text: content,
-              index: 0,
-              score: 1,
-              region: classifyRegion(content),
-              inspected: true,
-            },
-          ];
+    const rawSegments = splitIntoSegments(content);
+    const segments: ContentSegment[] = rawSegments.map((text, index) => ({
+      text,
+      index,
+      score: scoreSegment(text, index, rawSegments.length),
+      region: classifyRegion(text),
+      inspected: true,
+    }));
 
     return {
       overflow: false,
       totalTokens,
       limit,
-      inspectedSegments,
+      inspectedSegments: segments,
       droppedSegments: [],
       inspectedContent: content,
       blocked: false,

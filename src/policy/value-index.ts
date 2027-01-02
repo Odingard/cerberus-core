@@ -1,8 +1,8 @@
 /**
- * Cached canonical forms of session private/privileged values.
+ * Canonical forms of session private/privileged values.
  *
  * Matching still uses the same substring and digit rules as the unindexed
- * loops. The index only avoids repeating toLowerCase/digit extraction.
+ * loops. Forms are rebuilt from the current set contents on every call.
  */
 
 import { asciiLower, digitsOnly } from './ascii.js';
@@ -14,13 +14,6 @@ export interface IndexedValue {
   readonly reversedDigits: string;
 }
 
-interface CachedIndex {
-  readonly fingerprint: string;
-  readonly values: readonly IndexedValue[];
-}
-
-const indexes = new WeakMap<ReadonlySet<string>, CachedIndex>();
-
 function reverseDigits(digits: string): string {
   let out = '';
   for (let i = digits.length - 1; i >= 0; i -= 1) {
@@ -29,17 +22,8 @@ function reverseDigits(digits: string): string {
   return out;
 }
 
-function fingerprint(values: ReadonlySet<string>): string {
-  return `${String(values.size)}:${[...values].join('\0')}`;
-}
-
-/** Return canonical forms for every value in the set, rebuilding when contents change. */
+/** Return canonical forms for every value currently in the set. */
 export function indexedValues(values: ReadonlySet<string>): readonly IndexedValue[] {
-  const nextFingerprint = fingerprint(values);
-  const cached = indexes.get(values);
-  if (cached !== undefined && cached.fingerprint === nextFingerprint) {
-    return cached.values;
-  }
   const next: IndexedValue[] = [];
   for (const raw of values) {
     const lower = asciiLower(raw);
@@ -51,7 +35,6 @@ export function indexedValues(values: ReadonlySet<string>): readonly IndexedValu
       reversedDigits: reverseDigits(digits),
     });
   }
-  indexes.set(values, { fingerprint: nextFingerprint, values: next });
   return next;
 }
 

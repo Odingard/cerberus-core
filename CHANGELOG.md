@@ -7,10 +7,10 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Guarded tool-call overhead is lower after caching tool-name normalization,
-  catalog lookup, and per-call argument inspection. Redaction and
-  `inspectOutput` reuse compiled digit-gap patterns. Detection decisions and
-  masked output are unchanged.
+- Guarded tool-call overhead is lower after caching tool-name normalization
+  and catalog lookup. Argument inspection is recomputed from the current
+  object contents. Redaction and `inspectOutput` reuse compiled digit-gap
+  patterns. Detection decisions and masked output are unchanged.
 
 ### Added
 

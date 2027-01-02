@@ -106,11 +106,7 @@ function deny(counters: LimitCounters, reason: string): LimitConsumeResult {
 
 function pruneEvents(events: readonly LimitEvent[], now: number, windowMs: number): LimitEvent[] {
   const windowStart = now - windowMs;
-  let start = 0;
-  while (start < events.length && (events[start]?.at ?? 0) <= windowStart) {
-    start += 1;
-  }
-  return start === 0 ? [...events] : events.slice(start);
+  return events.filter((event) => event.at > windowStart);
 }
 
 function sumEvents(events: readonly LimitEvent[]): {

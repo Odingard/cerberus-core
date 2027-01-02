@@ -1,9 +1,9 @@
 /**
- * Per-argument inspection cache.
+ * Per-call argument inspection helpers.
  *
  * Policy checks walk, stringify, and decode the same argument object several
- * times per call. The cache is keyed by object identity and is valid for the
- * duration of one decision.
+ * times per call. Results are always recomputed from the current contents so a
+ * mutated args object cannot reuse a prior inspection.
  */
 
 import { expandArgumentsForInspection } from './decode.js';
@@ -21,8 +21,6 @@ export interface CachedArgumentInspection {
   readonly hayDigits: string;
 }
 
-const cache = new WeakMap<Record<string, unknown>, CachedArgumentInspection>();
-
 function serializePolicyArguments(args: Record<string, unknown>): string {
   try {
     return JSON.stringify(args);
@@ -33,18 +31,14 @@ function serializePolicyArguments(args: Record<string, unknown>): string {
   }
 }
 
-/** Inspect, serialize, and decode tool arguments once per object identity. */
+/** Inspect, serialize, and decode tool arguments from their current contents. */
 export function cachedArgumentInspection(args: Record<string, unknown>): CachedArgumentInspection {
-  const hit = cache.get(args);
-  if (hit !== undefined) {
-    return hit;
-  }
   const inspection = inspectArguments(args);
   const serialized = serializePolicyArguments(args);
   const expanded = expandArgumentsForInspection(inspection.strings);
   const hay = `${serialized}\n${expanded.text}`;
   const lowerHay = asciiLower(hay);
-  const cached: CachedArgumentInspection = {
+  return {
     inspection,
     serialized,
     expandedText: expanded.text,
@@ -54,6 +48,4 @@ export function cachedArgumentInspection(args: Record<string, unknown>): CachedA
     lowerHay,
     hayDigits: digitsOnly(lowerHay),
   };
-  cache.set(args, cached);
-  return cached;
 }
