@@ -1,8 +1,11 @@
 # Migrating to 4.0.0
 
 4.0.0 is a major release. Defaults now enforce a pre-execution policy on
-every tool call. This document is the migration path. The package is not
-published from this change.
+every tool call. This document is the migration path. `@cerberus-ai/core@4.0.0`
+is published on npm and `cerberus-ai==4.0.0` is published on PyPI. Helpers
+documented on current `main` (`declareToolPolicy()`, `hostAttestedIdentity()`)
+and the fetch-URL egress checks landed after that publish and are not in the
+published 4.0.0 tarball yet.
 
 ## What changed
 
@@ -209,15 +212,16 @@ destroy();
 The trifecta send prints `sent` only because the signed approval callback
 releases the hold. Without that callback, protect denies the same call.
 
-## Runtime limits for the gateway, Python SDK, and MCP proxy
+## Runtime limits for the Enterprise HTTP gateway, Python SDK, and MCP proxy
 
-The gateway, Python SDK, and MCP proxy should pass the same principal and
-inject one shared `policy.limitStore`. The store's `consume()` method must
-be atomic. A new session, a renamed tool, or a delegated child must reuse
-that store and the same tenant and principal scope. Renaming the root
-agent must not create a new budget. Persist the rolling event list
+The HTTP gateway is Enterprise-only; it is not shipped in `@cerberus-ai/core`.
+The Enterprise gateway, Python SDK, and MCP proxy should pass the same
+principal and inject one shared `policy.limitStore`. The store's `consume()`
+method must be atomic. A new session, a renamed tool, or a delegated child
+must reuse that store and the same tenant and principal scope. Renaming the
+root agent must not create a new budget. Persist the rolling event list
 returned in `LimitCounters.events`. Do not expose a reset API to the
-agent. The gateway supplies the shared persistent store during
+agent. The Enterprise gateway supplies the shared persistent store during
 integration.
 
 ```typescript
@@ -234,7 +238,7 @@ const declared = declareToolPolicy({
   definitions: [{ toolName: 'readDatabase', parameters: ['query'] }],
 });
 
-// Single process. A gateway replaces this with shared persistent storage.
+// Single process. The Enterprise HTTP gateway replaces this with shared persistent storage.
 const limitStore = createMemoryLimitStore();
 const identity = hostAttestedIdentity('developer');
 const outboundTools: string[] = [];
