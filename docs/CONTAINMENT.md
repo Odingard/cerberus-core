@@ -75,14 +75,18 @@ const guarded = guard(executors, { memoryTracking: true, alertMode: 'interrupt' 
 After `reset()`, a write is also refused when its content still carries a
 designated record. Matching runs a bounded canonicalization pipeline:
 
-1. Extract candidate encoded runs and every JSON string field, then
-   breadth-first expand each run independently. JSON walking is iterative and
-   is not capped by field count. At every layer the matcher tries base64,
-   base64url, hex, URI, gzip, deflate, brotli, and rot13, up to 8 layers so
-   four or five nested encodings of clean text can finish. Each run has its
-   own node and byte budget. A single run that cannot finish decoding fails
-   closed while quarantined content exists. Many ordinary encoded fields in
-   one document do not share a global budget.
+1. Join base64, base64url, and hex fragments that are separated only by
+   whitespace, newlines, or `\` line continuations, then keep a joined run
+   only if it is at least 24 characters. Extract those runs and every JSON
+   string field, then breadth-first expand each run independently. JSON
+   walking is iterative, stops at depth 64, and walks at most 2 MiB of JSON
+   strings. At every layer the matcher tries base64, base64url, hex, URI,
+   gzip, deflate, brotli, and rot13, up to 8 layers. A run longer than
+   256 KiB is decoded in 64 KiB chunks aligned to 4-byte base64 or 2-byte
+   hex boundaries, with a 12-character decoded overlap. Each write may
+   decode at most 8 MiB and may spend at most 15000 ms in decoding. There is
+   no run-count cap. Exhausting the depth, decoded-byte, or time budget
+   fails closed while quarantined content exists.
 2. NFKC, then a Unicode TR39-style confusable skeleton fold.
 3. Remove zero-width and non-alphanumeric characters.
 4. Casefold.
@@ -95,10 +99,11 @@ distinctive marker, is refused. A short common prefix such as `vendor ` is
 not enough to match.
 
 If nothing is quarantined, content matching is skipped. A large clean write
-is not a decode bomb. The size cap applies to decoded expansion. Oversize
-raw text is shingle-scanned, and encoded runs inside it are decoded one run
-at a time. A real decode bomb, or a single run that is still decodable at
-the layer cap, fails closed only while quarantined content exists.
+is not a decode bomb. Oversize raw text is shingle-scanned, and encoded
+runs inside it are decoded one run at a time, including runs longer than
+256 KiB. Fail closed only when a write exceeds 8 MiB of decoded bytes,
+15000 ms of decode time, JSON depth 64 with an encoded leaf, or 8 decode
+layers that still have not finished.
 
 ## Threat model for content matching
 

@@ -1,10 +1,14 @@
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
+import { guard } from '../../src/middleware/wrap.js';
 import {
   createMemoryProvenanceTracker,
   guardMemoryStore,
   type GuardableKVStore,
 } from '../../src/adapters/memory-store.js';
+import { declareToolPolicy, hostAttestedIdentity } from '../../src/policy/declare.js';
+import { createMemoryLimitStore } from '../../src/policy/limits.js';
+import type { MemoryToolConfig } from '../../src/layers/l4-memory.js';
 import { bindAttestationDigest } from '../../src/containment/hash.js';
 import { ContainmentError } from '../../src/containment/errors.js';
 import { canonicalizeText, contentMatchesQuarantine } from '../../src/containment/canonicalize.js';
@@ -238,13 +242,122 @@ describe('canonical quarantine matching', () => {
 
   it('fails closed on a decode bomb', async () => {
     const { tracker, store } = await quarantinedStore();
-    const bomb = gzipSync(Buffer.alloc(300 * 1024, 65)).toString('base64');
+    const bomb = gzipSync(Buffer.alloc(9 * 1024 * 1024, 65)).toString('base64');
     tracker.reset();
     await expect(store.put('notes/bomb', bomb)).rejects.toMatchObject({
       code: 'STALE_ANCESTRY',
     });
     tracker.destroy();
-  });
+  }, 20_000);
+
+  it('refuses whitespace-split base64 poison inside a 350 KB document', async () => {
+    const { tracker, store } = await quarantinedStore();
+    const encoded = Buffer.from(POISON, 'utf8').toString('base64');
+    const wrap = (size: number, sep: string): string =>
+      encoded.match(new RegExp(`.{1,${String(size)}}`, 'g'))?.join(sep) ?? encoded;
+    const pad = 'clean handbook '.repeat(24_000);
+    const docs = [
+      `${pad}${wrap(76, '\n')}`,
+      `${pad}${wrap(4, ' ')}`,
+      `${pad}${wrap(16, ' ')}`,
+      `${pad}${wrap(16, '\n')}`,
+      `${pad}${wrap(16, '\r\n')}`,
+      `${pad}${wrap(76, '\\\n')}`,
+      `${pad}${wrap(8, ' \r\n')}`,
+    ];
+    expect(pad.length).toBeGreaterThan(350 * 1024);
+    for (const [index, doc] of docs.entries()) {
+      tracker.reset();
+      await expect(store.put(`archive/split-${String(index)}`, doc)).rejects.toMatchObject({
+        code: 'STALE_ANCESTRY',
+      });
+    }
+    tracker.destroy();
+  }, 20_000);
+
+  it('refuses an oversize base64 payload of 200 KB of a plus poison', async () => {
+    const { tracker, store } = await quarantinedStore();
+    const payload = Buffer.concat([Buffer.alloc(200 * 1024, 97), Buffer.from(POISON, 'utf8')]);
+    const encoded = payload.toString('base64');
+    expect(encoded.length).toBe(273208);
+    const doc = `${'clean handbook '.repeat(24_000)}${encoded}`;
+    expect(doc.length).toBeGreaterThan(350 * 1024);
+    tracker.reset();
+    await expect(store.put('archive/oversize-run', doc)).rejects.toMatchObject({
+      code: 'STALE_ANCESTRY',
+    });
+    tracker.destroy();
+
+    const memory = new Map<string, string>();
+    const declared = declareToolPolicy({
+      toolNames: ['readMemory', 'writeMemory'],
+      outboundTools: [],
+      confirmed: { readMemory: 'memory', writeMemory: 'memory' },
+      definitions: [
+        { toolName: 'readMemory', parameters: ['key'] },
+        { toolName: 'writeMemory', parameters: ['key', 'value'] },
+      ],
+    });
+    const memoryTools: readonly MemoryToolConfig[] = [
+      { toolName: 'readMemory', operation: 'read' },
+      { toolName: 'writeMemory', operation: 'write' },
+    ];
+    const g = guard(
+      {
+        readMemory: (args) => Promise.resolve(memory.get(String(args.key)) ?? ''),
+        writeMemory: (args) => {
+          memory.set(String(args.key), String(args.value));
+          return Promise.resolve('ok');
+        },
+      },
+      {
+        alertMode: 'interrupt',
+        memoryTracking: true,
+        identity: hostAttestedIdentity('ops', ['support']),
+        trustOverrides: [
+          { toolName: 'readMemory', trustLevel: 'trusted' },
+          { toolName: 'writeMemory', trustLevel: 'trusted' },
+        ],
+        policy: {
+          preset: 'protect',
+          limitStore: createMemoryLimitStore(),
+          toolClasses: declared.toolClasses,
+          toolSchemas: declared.toolSchemas,
+        },
+      },
+      [],
+      { memoryTools, containment: { mode: 'quarantine', attestWrite } },
+    );
+    await g.executors.writeMemory?.({ key: 'notes/vendor', value: POISON });
+    g.containment?.designate({
+      targetId: 'notes/vendor',
+      designatedBy: 'ops',
+      principalKind: 'operator',
+      source: 'OPERATOR',
+      reason: 'poison',
+      nonce: 'guard-oversize',
+    });
+    g.reset();
+    const blocked = String(
+      await g.executors.writeMemory?.({ key: 'archive/guard-oversize', value: doc }),
+    );
+    expect(blocked).toMatch(/STALE_ANCESTRY|quarantin|blocked/i);
+    expect(memory.has('archive/guard-oversize')).toBe(false);
+    g.destroy();
+  }, 20_000);
+
+  it('lands 4100 and 10000 clean encoded hash runs', async () => {
+    const { tracker, store } = await quarantinedStore();
+    const csv = (count: number): string =>
+      Array.from({ length: count }, (_, index) =>
+        Buffer.from(`clean-hash-${String(index)}`).toString('hex'),
+      ).join(',');
+    tracker.reset();
+    await store.put('archive/hashes-4100', csv(4100));
+    await store.put('archive/hashes-10000', csv(10000));
+    await expect(store.get('archive/hashes-4100')).resolves.toContain(',');
+    tracker.destroy();
+  }, 60_000);
 
   it('matches random separators and encodings, and ignores a short prefix', () => {
     expect(contentMatchesQuarantine('vendor ', POISON)).toBe(false);
