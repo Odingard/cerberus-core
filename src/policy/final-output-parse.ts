@@ -149,7 +149,15 @@ function pushSpan(
 }
 
 function isWs(char: string | undefined): boolean {
-  return char === ' ' || char === '\t' || char === '\n' || char === '\r' || char === '\f';
+  return (
+    char === ' ' ||
+    char === '\t' ||
+    char === '\n' ||
+    char === '\r' ||
+    char === '\f' ||
+    char === '\v' ||
+    char === '\u00a0'
+  );
 }
 
 function skipWs(text: string, index: number): number {
@@ -175,7 +183,7 @@ function decodeHtmlEntities(value: string): string {
 
 function decodeUriOnce(value: string): string {
   try {
-    return decodeURIComponent(value.replace(/\+/g, '%20'));
+    return decodeURIComponent(value);
   } catch {
     return value;
   }
@@ -291,7 +299,11 @@ function isNumericIpv4Host(host: string): boolean {
 }
 
 function isBracketedIpv6Host(host: string): boolean {
-  return /^\[[0-9a-f:.]+\]$/iu.test(host) && host.includes(':');
+  return /^\[[0-9a-f:.]+(?:%[\w.~-]+)?\]$/iu.test(host) && host.includes(':');
+}
+
+function stripIpv6Zone(host: string): string {
+  return host.replace(/%[\w.~-]+(?=\]$)/u, '');
 }
 
 function isUnbracketedIpv6Host(host: string): boolean {
@@ -461,7 +473,20 @@ export function looksLikeBareHostPath(value: string): boolean {
   if (parts === undefined) {
     return false;
   }
+  if (parts.userinfo.length > 0 && !userinfoHasDestinationSuffix(parts.rest)) {
+    return false;
+  }
   return hostLooksLikeDestination(parts.host, parts.rest.length > 0);
+}
+
+function userinfoHasDestinationSuffix(rest: string): boolean {
+  return (
+    rest.startsWith('/') ||
+    rest.startsWith('\\') ||
+    rest.startsWith('?') ||
+    rest.startsWith('#') ||
+    /^:\d/u.test(rest)
+  );
 }
 
 /** Convert a scheme-less destination into an https URL the classifier can parse. */
@@ -478,6 +503,8 @@ export function bareDestinationToUrl(value: string): string | undefined {
   const ipv4 = canonicalIpv4(host);
   if (ipv4 !== undefined) {
     host = ipv4;
+  } else if (isBracketedIpv6Host(host)) {
+    host = stripIpv6Zone(host);
   } else if (isUnbracketedIpv6Host(host)) {
     host = `[${host}]`;
   } else {
@@ -1164,6 +1191,34 @@ function matchBareUrl(text: string, index: number): BareUrlMatch {
   return { end: -1, skipTo: index + 1 };
 }
 
+function bareIpv4Token(raw: string): boolean {
+  const decoded = normalizeBareDestination(decodeBareDestination(raw).trim());
+  return isIpv4Host(decoded) || isNumericIpv4Host(decoded);
+}
+
+function orphanDestinationEnd(text: string, from: number): number {
+  let index = from;
+  while (
+    index < text.length &&
+    (text[index] === ' ' ||
+      text[index] === '\t' ||
+      text[index] === '\n' ||
+      text[index] === '\r' ||
+      text[index] === '\v' ||
+      text[index] === '\u00a0')
+  ) {
+    index += 1;
+  }
+  const start = text[index];
+  if (start !== '/' && start !== '?' && start !== '#') {
+    return from;
+  }
+  while (index < text.length && !isWs(text[index])) {
+    index += 1;
+  }
+  return index;
+}
+
 function parseBareUrls(text: string, spans: FinalOutputSpan[]): void {
   let index = 0;
   while (index < text.length) {
@@ -1178,6 +1233,30 @@ function parseBareUrls(text: string, spans: FinalOutputSpan[]): void {
     }
     const match = matchBareUrl(text, index);
     if (match.end < 0) {
+      const firstCode = text.charCodeAt(index);
+      const maybeIpv4 = firstCode >= 48 && firstCode <= 57;
+      const tokenEnd = maybeIpv4 ? scanToken(text, index) : index;
+      const token = maybeIpv4 ? text.slice(index, tokenEnd) : '';
+      const pathEnd = maybeIpv4 ? orphanDestinationEnd(text, tokenEnd) : index;
+      if (
+        maybeIpv4 &&
+        tokenEnd > index &&
+        pathEnd > tokenEnd &&
+        atTokenBoundary(text, index) &&
+        bareIpv4Token(token)
+      ) {
+        pushSpan(spans, {
+          start: index,
+          end: pathEnd,
+          url: collapseTarget(
+            `${decodeBareDestination(token)}${text.slice(tokenEnd, pathEnd).trim()}`,
+          ),
+          kind: 'bare-url',
+          autoLoad: false,
+        });
+        index = pathEnd;
+        continue;
+      }
       index = Math.max(index + 1, match.skipTo);
       continue;
     }
@@ -1244,7 +1323,7 @@ function lastUnclosed(text: string, open: string, close: string): number {
 /** Hold a trailing label that may still become a scheme-less host/path URL. */
 export function incompleteBareHostTail(text: string): number {
   const match =
-    /(?:^|[\s"'<(])((?:[\p{L}\p{N}._~:/?#[\]!$&'()*+,;=%\\。．｡-]|&#\d*;?|&#x[0-9a-f]*;?)+(?:[ \t]+(?:[/?#][^\s]*)?)?|[ \t]+[/?#][^\s]*)$/iu.exec(
+    /(?:^|[\s"'<(])((?:[\p{L}\p{N}._~:/?#[\]!$&'()*+,;=%\\@。．｡-]|&#\d*;?|&#x[0-9a-f]*;?)+(?:[ \t\r\n\v\u00a0]+(?:[/?#][^\s]*)?)?|[ \t\r\n\v\u00a0]+[/?#][^\s]*)$/iu.exec(
       text,
     );
   if (match === null || match.index === undefined) {

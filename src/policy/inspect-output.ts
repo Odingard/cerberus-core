@@ -460,21 +460,27 @@ function redactSessionValues(text: string, session: InspectOutputSession): strin
   return `${out}${text.slice(cursor)}`;
 }
 
+function isOrphanGap(char: string | undefined): boolean {
+  return (
+    char === ' ' ||
+    char === '\t' ||
+    char === '\n' ||
+    char === '\r' ||
+    char === '\v' ||
+    char === '\u00a0'
+  );
+}
+
 function orphanPathEnd(text: string, from: number): number {
   let index = from;
-  while (index < text.length && (text[index] === ' ' || text[index] === '\t')) {
+  while (index < text.length && isOrphanGap(text[index])) {
     index += 1;
   }
   const start = text[index];
   if (start !== '/' && start !== '?' && start !== '#') {
     return from;
   }
-  while (
-    index < text.length &&
-    text[index] !== ' ' &&
-    text[index] !== '\t' &&
-    text[index] !== '\n'
-  ) {
+  while (index < text.length && !isOrphanGap(text[index])) {
     index += 1;
   }
   return index;
