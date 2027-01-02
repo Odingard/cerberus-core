@@ -101,13 +101,15 @@ designated record. Matching runs a bounded canonicalization pipeline:
    chunks with at least 12 decoded characters of overlap. A document of
    more than 1024 hex lines still rejoins consecutive lines that are not
    32/40/64-character hashes, or whose width differs from the majority
-   line width. Decoded bytes are scanned for printable ranges and gzip
-   members even when the whole chunk is not text. Gzip members are
-   inflated even when trailing bytes follow the member. UTF-16 and UTF-32
-   payloads are decoded. Each write may spend at most
-   `containment.decodeBudgetMs` milliseconds, default 2000, counted from
-   the start of the guarded write through strip, extract, decode, and
-   match. The default budget is sized for clean writes up to about 2 MiB,
+   line width. Consecutive majority-width hash lines are joined and
+   decoded once, and only text or printable ranges are kept. Decoded
+   bytes are scanned for printable ranges and gzip members even when the
+   whole chunk is not text. Gzip members are inflated even when trailing
+   bytes follow the member. UTF-16 and UTF-32 payloads are decoded. Each
+   write may spend at most `containment.decodeBudgetMs` milliseconds,
+   default 2000, counted from the start of the guarded write through
+   strip, extract, decode, match, and the check immediately before
+   commit. A write that reaches the budget does not land. The default budget is sized for clean writes up to about 2 MiB,
    including a 2 MiB SHA-256 hash file. Larger writes, such as 50,000
    SHA-256 lines (about 3.25 MiB), can exhaust the budget and fail closed
    while quarantined content exists. Raise `decodeBudgetMs` when a host

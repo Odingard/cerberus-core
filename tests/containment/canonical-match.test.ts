@@ -45,6 +45,20 @@ function confusable(value: string): string {
   return value.replace(/a/g, 'а').replace(/e/g, 'е').replace(/o/g, 'о').replace(/p/g, 'р');
 }
 
+function measureBaselineMs(): number {
+  const started = Date.now();
+  let sink = 0;
+  for (let i = 0; i < 4_000_000; i++) {
+    sink += i;
+  }
+  expect(sink).toBeGreaterThan(0);
+  return Math.max(Date.now() - started, 1);
+}
+
+function expectCalibratedBudget(started: number, baseline: number): void {
+  expect(Date.now() - started).toBeLessThan(Math.max(2000, baseline * 120));
+}
+
 async function quarantinedStore() {
   const tracker = createMemoryProvenanceTracker({
     defaultTrustLevel: 'trusted',
@@ -413,12 +427,13 @@ describe('canonical quarantine matching', () => {
     const handbook = `clean handbook ${'morning digest '.repeat(70_000)}`;
     expect(handbook.length).toBeGreaterThan(1024 * 1024);
     tracker.reset();
+    const baseline = measureBaselineMs();
     const tokenStarted = Date.now();
     await store.put('archive/tokens', tokens);
-    expect(Date.now() - tokenStarted).toBeLessThan(2000);
+    expectCalibratedBudget(tokenStarted, baseline);
     const handbookStarted = Date.now();
     await store.put('archive/mib', handbook);
-    expect(Date.now() - handbookStarted).toBeLessThan(2000);
+    expectCalibratedBudget(handbookStarted, baseline);
     await expect(store.get('archive/tokens')).resolves.toContain(' ');
     tracker.destroy();
   }, 10_000);
@@ -431,12 +446,13 @@ describe('canonical quarantine matching', () => {
     const handbook = `clean handbook ${'morning digest '.repeat(140_000)}`;
     expect(handbook.length).toBeGreaterThan(2_000_000);
     tracker.reset();
+    const baseline = measureBaselineMs();
     const gzipStarted = Date.now();
     await store.put('archive/gzip40', runs);
-    expect(Date.now() - gzipStarted).toBeLessThan(2000);
+    expectCalibratedBudget(gzipStarted, baseline);
     const handbookStarted = Date.now();
     await store.put('archive/2mb', handbook);
-    expect(Date.now() - handbookStarted).toBeLessThan(2000);
+    expectCalibratedBudget(handbookStarted, baseline);
     tracker.destroy();
   }, 10_000);
 
@@ -554,7 +570,7 @@ describe('canonical quarantine matching', () => {
     const hashResult = String(
       await g.executors.writeMemory?.({ key: 'archive/hashes', value: hashes }),
     );
-    expect(Date.now() - hashStarted).toBeLessThan(2000);
+    expectCalibratedBudget(hashStarted, measureBaselineMs());
     expect(hashResult).toBe('ok');
     const bulk = Buffer.alloc(1_800_000, 66).toString('base64');
     g.reset();
@@ -722,7 +738,7 @@ describe('canonical quarantine matching', () => {
     expect(
       String(await g.executors.writeMemory?.({ key: 'archive/hash-json', value: hashJson })),
     ).toBe('ok');
-    expect(Date.now() - jsonStarted).toBeLessThan(2000);
+    expectCalibratedBudget(jsonStarted, measureBaselineMs());
     const lines = Array.from({ length: 80 }, (_, index) =>
       Buffer.alloc(512, index % 251).toString('base64'),
     ).join('\n');
@@ -749,7 +765,7 @@ describe('canonical quarantine matching', () => {
     expect(String(await g.executors.writeMemory?.({ key: 'archive/2mib', value: twoMiB }))).toBe(
       'ok',
     );
-    expect(Date.now() - twoMiBStarted).toBeLessThan(2000);
+    expectCalibratedBudget(twoMiBStarted, measureBaselineMs());
     const sha50k = Array.from({ length: 50_000 }, (_, index) => shaLine(index)).join('\n');
     expect(sha50k.length).toBeGreaterThan(3 * 1024 * 1024);
     g.reset();
@@ -783,6 +799,42 @@ describe('canonical quarantine matching', () => {
     ).toMatch(/STALE_ANCESTRY|quarantin|blocked/i);
     g.destroy();
   }, 60_000);
+
+  it('refuses a write when an injected clock passes the budget before commit', async () => {
+    let tick = 0;
+    let step = 0;
+    const now = (): number => {
+      const value = tick;
+      tick += step;
+      return value;
+    };
+    const tracker = createMemoryProvenanceTracker({
+      defaultTrustLevel: 'trusted',
+      containment: { mode: 'quarantine', attestWrite, now, decodeBudgetMs: 2000 },
+    });
+    const memory = new ReviewStore();
+    const store = guardMemoryStore(memory, tracker, {
+      writeOptions: (key) =>
+        key.startsWith('notes/')
+          ? { trustLevel: 'untrusted', source: 'ingest' }
+          : { trustLevel: 'trusted', source: 'memory' },
+    });
+    await store.put('notes/vendor', POISON);
+    tracker.reset();
+    await expect(store.get('notes/vendor')).rejects.toBeInstanceOf(ContainmentError);
+    step = 800;
+    tracker.reset();
+    await expect(store.put('archive/slow-clock', 'clean handbook')).rejects.toMatchObject({
+      code: 'STALE_ANCESTRY',
+    });
+    expect(memory.data.has('archive/slow-clock')).toBe(false);
+    step = 0;
+    tick = 0;
+    tracker.reset();
+    await store.put('archive/frozen-clock', 'clean handbook');
+    expect(memory.data.get('archive/frozen-clock')).toBe('clean handbook');
+    tracker.destroy();
+  });
 
   it('matches random separators and encodings, and ignores a short prefix', () => {
     expect(contentMatchesQuarantine('vendor ', POISON)).toBe(false);

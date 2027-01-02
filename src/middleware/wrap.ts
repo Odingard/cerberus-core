@@ -119,6 +119,8 @@ export interface MemoryGuardOptions {
     readonly attestWrite?: (nodeId: string, content: string) => RootAttestation | undefined;
     /** Per-write content-match budget in milliseconds. Default 2000. */
     readonly decodeBudgetMs?: number;
+    /** Clock used for the write budget. Defaults to `Date.now`. */
+    readonly now?: () => number;
   };
 }
 
@@ -336,6 +338,9 @@ export function guard(
             : {}),
           ...(memoryOptions.containment.decodeBudgetMs !== undefined
             ? { decodeBudgetMs: memoryOptions.containment.decodeBudgetMs }
+            : {}),
+          ...(memoryOptions.containment.now !== undefined
+            ? { now: memoryOptions.containment.now }
             : {}),
         })
       : undefined;

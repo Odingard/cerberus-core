@@ -34,7 +34,9 @@ follows [Semantic Versioning](https://semver.org/).
   signed quorum, or successor rebuild. Content matching joins wrapped
   encodings, including width-1 wraps, and refuses a write that carries a
   distinctive quarantined token. The per-write decode budget defaults to
-  2000 ms and is configurable with `decodeBudgetMs`.
+  2000 ms and is configurable with `decodeBudgetMs`. The clock is checked
+  again immediately before commit, and a write that reaches the budget
+  does not land.
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
   Destination rules can redact one sink and allow another. Audit records keep

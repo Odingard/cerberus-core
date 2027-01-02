@@ -97,6 +97,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
   const membership = new Set<string>();
   const quarantineCarry = new Set<string>();
   const preparedContent = new Map<string, PreparedQuarantineContent>();
+  const writeStartedAt = new Map<string, number>();
   for (const key of store.keys()) {
     if (key.startsWith(MEMBER_PREFIX)) {
       membership.add(key.slice(MEMBER_PREFIX.length));
@@ -397,7 +398,34 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     });
   };
 
-  const admitWrite = (input: WriteAdmissionInput): void => {
+  const budgetExceeded = (startedAt: number): boolean =>
+    membership.size > 0 && now() - startedAt >= decodeBudgetMs;
+
+  const refuseOverBudget = (nodeId: string): never => {
+    throw new ContainmentError(
+      'STALE_ANCESTRY',
+      receipt(
+        nodeId,
+        'write content derives from a quarantined record',
+        designationFor(nodeId),
+        'STALE_ANCESTRY',
+      ),
+    );
+  };
+
+  const admitWrite = (input: WriteAdmissionInput, resume = false): void => {
+    if (!resume || !writeStartedAt.has(input.nodeId)) {
+      writeStartedAt.set(input.nodeId, now());
+    }
+    try {
+      admitWriteBody(input);
+    } catch (error: unknown) {
+      writeStartedAt.delete(input.nodeId);
+      throw error;
+    }
+  };
+
+  const admitWriteBody = (input: WriteAdmissionInput): void => {
     for (const dep of input.deps) {
       if (graph.getNode(dep) === undefined && ledger.getLatestWrite(dep) === undefined) {
         throw new ContainmentError(
@@ -438,7 +466,8 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
         );
       }
     }
-    if (input.content !== undefined && derivesFromQuarantine(input.content)) {
+    const startedAt = writeStartedAt.get(input.nodeId) ?? now();
+    if (input.content !== undefined && derivesFromQuarantine(input.content, startedAt)) {
       throw new ContainmentError(
         'STALE_ANCESTRY',
         receipt(
@@ -449,15 +478,28 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
         ),
       );
     }
+    if (budgetExceeded(startedAt)) {
+      refuseOverBudget(input.nodeId);
+    }
   };
 
   const commitWrite = (input: WriteAdmissionInput): void => {
-    admitWrite(input);
+    const startedAt = writeStartedAt.get(input.nodeId) ?? now();
+    if (budgetExceeded(startedAt)) {
+      writeStartedAt.delete(input.nodeId);
+      refuseOverBudget(input.nodeId);
+    }
+    admitWrite(input, true);
+    if (budgetExceeded(writeStartedAt.get(input.nodeId) ?? startedAt)) {
+      writeStartedAt.delete(input.nodeId);
+      refuseOverBudget(input.nodeId);
+    }
     noteWrite(input);
     if (input.content !== undefined) {
       store.put(`${CONTENT_PREFIX}${input.nodeId}`, input.content);
     }
     store.delete(`${RELEASE_PREFIX}${input.nodeId}`);
+    writeStartedAt.delete(input.nodeId);
   };
 
   const isReleased = (nodeId: string): boolean => {
@@ -559,16 +601,15 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     return prepared;
   };
 
-  const copiesQuarantine = (content: string): boolean => {
+  const copiesQuarantine = (content: string, startedAt = now()): boolean => {
     if (membership.size === 0) {
       return false;
     }
     if (content === lastMatchedContent) {
-      return lastMatch;
+      return lastMatch || budgetExceeded(startedAt);
     }
-    const startedAt = Date.now();
-    const expanded = expandContentForms(content, startedAt, decodeBudgetMs);
-    if (expanded.bomb || Date.now() - startedAt > decodeBudgetMs) {
+    const expanded = expandContentForms(content, startedAt, decodeBudgetMs, now);
+    if (expanded.bomb || budgetExceeded(startedAt)) {
       return true;
     }
     for (const member of membership) {
@@ -578,11 +619,11 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
         lastMatch = true;
         return true;
       }
-      if (Date.now() - startedAt > decodeBudgetMs) {
+      if (budgetExceeded(startedAt)) {
         return true;
       }
     }
-    if (Date.now() - startedAt > decodeBudgetMs) {
+    if (budgetExceeded(startedAt)) {
       return true;
     }
     lastMatchedContent = content;
@@ -590,7 +631,8 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     return false;
   };
 
-  const derivesFromQuarantine = (content: string): boolean => copiesQuarantine(content);
+  const derivesFromQuarantine = (content: string, startedAt = now()): boolean =>
+    copiesQuarantine(content, startedAt);
 
   const decideRead = (nodeId: string): ReadDecision => {
     if (!membership.has(nodeId) && !quarantinedAncestor(nodeId)) {
@@ -726,7 +768,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     release,
     isQuarantined: (nodeId: string): boolean =>
       membership.has(nodeId) || quarantinedAncestor(nodeId),
-    contentBlocked: (content: string): boolean => copiesQuarantine(content),
+    contentBlocked: (content: string): boolean => copiesQuarantine(content, now()),
     members: (): readonly string[] => [...membership].sort(),
     blastRadius,
     decideRead,
