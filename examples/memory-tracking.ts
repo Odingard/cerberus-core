@@ -12,7 +12,7 @@
  * In your project, use: import { guard } from '@cerberus-ai/core';
  */
 
-import { guard } from '../src/index.js';
+import { declareToolPolicy, guard, hostAttestedIdentity } from '../src/index.js';
 import type { CerberusConfig, MemoryToolConfig } from '../src/index.js';
 
 // ── Simulated Memory Store ───────────────────────────────────────
@@ -35,11 +35,26 @@ const executors = {
 
 // ── Configuration ────────────────────────────────────────────────
 
+const declared = declareToolPolicy({
+  toolNames: ['writeMemory', 'readMemory'],
+  confirmed: { writeMemory: 'memory', readMemory: 'memory' },
+  definitions: [
+    { toolName: 'writeMemory', parameters: ['key', 'value'] },
+    { toolName: 'readMemory', parameters: ['key'] },
+  ],
+});
+
 const config: CerberusConfig = {
   alertMode: 'interrupt',
   threshold: 1,
   memoryTracking: true,
+  identity: hostAttestedIdentity('developer'),
   trustOverrides: [{ toolName: 'writeMemory', trustLevel: 'untrusted' }],
+  policy: {
+    preset: 'protect',
+    toolClasses: declared.toolClasses,
+    toolSchemas: declared.toolSchemas,
+  },
   onAssessment: ({ turnId, score, action }) => {
     console.log(`  [Assessment] ${turnId}: score=${String(score)}/4, action=${action}`);
   },

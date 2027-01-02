@@ -19,6 +19,7 @@ import type { ProvenanceLedger } from '../graph/ledger.js';
 import type { CoverageReport } from '../engine/coverage.js';
 import { guard } from '../middleware/wrap.js';
 import type { MemoryGuardOptions } from '../middleware/wrap.js';
+import { withFrameworkToolDefinitions } from '../policy/framework-definitions.js';
 
 /**
  * Minimal structural interface for a Vercel AI SDK tool.
@@ -107,13 +108,19 @@ export function guardVercelAI(
     }
   }
 
-  // Delegate to core guard()
-  const guardResult = guard(
-    executors,
+  const outboundTools = config.outboundTools ?? [];
+  const cerberus = withFrameworkToolDefinitions(
     config.cerberus,
-    config.outboundTools ?? [],
-    config.memoryOptions,
+    Object.entries(tools).map(([name, tool]) => ({
+      name,
+      ...(tool.parameters !== undefined ? { parameters: tool.parameters } : {}),
+      ...(tool.description !== undefined ? { description: tool.description } : {}),
+    })),
+    outboundTools,
   );
+
+  // Delegate to core guard()
+  const guardResult = guard(executors, cerberus, outboundTools, config.memoryOptions);
 
   // Reconstruct tool map with wrapped execute functions
   const wrappedTools: VercelAIToolMap = {};

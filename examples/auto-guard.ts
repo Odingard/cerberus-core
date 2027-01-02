@@ -33,7 +33,30 @@ async function main(): Promise<void> {
   console.log('=== Cerberus Zero-Config (autoGuard) Example ===\n');
 
   // One line. Coverage automatic, classification inferred, observe-only.
-  const { executors: secured, classifications, effectiveConfig, destroy } = autoGuard(executors);
+  const {
+    executors: secured,
+    classifications,
+    effectiveConfig,
+    destroy,
+  } = autoGuard(executors, {
+    toolDefinitions: [
+      { toolName: 'readCustomerData', parameters: [] },
+      { toolName: 'fetchWebpage', parameters: ['url'] },
+      { toolName: 'sendEmail', parameters: ['to', 'body'] },
+    ],
+    config: {
+      identity: {
+        principal: {
+          id: 'developer',
+          kind: 'human',
+          roles: [],
+          verified: true,
+          verification: 'host-attested',
+        },
+        verify: () => true,
+      },
+    },
+  });
 
   console.log(`\nRunning in "${String(effectiveConfig.alertMode)}" mode (observe-only).\n`);
 

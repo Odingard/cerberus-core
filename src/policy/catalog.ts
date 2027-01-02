@@ -8,6 +8,7 @@
 
 import type { ToolPolicySchema } from './schema.js';
 import { DEFAULT_CUSTOMER_VISIBLE_FIELDS } from './customer-self.js';
+import { toolNamesMatch } from './tool-name.js';
 
 export interface ConnectorCatalogEntry extends ToolPolicySchema {
   readonly connectorId: string;
@@ -179,6 +180,14 @@ export interface McpServerPin {
   readonly attestation: string;
 }
 
+/** Catalog row whose connector.operation name matches after normalization. */
+export function catalogEntryForToolName(toolName: string): ConnectorCatalogEntry | undefined {
+  const matches = CONNECTOR_CATALOG.filter((entry) =>
+    toolNamesMatch(`${entry.connectorId}.${entry.operation}`, toolName),
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 /** Resolve a catalog schema from verified connector identity and operation. */
 export function resolveCatalogSchema(input: {
   readonly toolName: string;
@@ -194,7 +203,7 @@ export function resolveCatalogSchema(input: {
       input.mcpVerifier?.(input.mcpPin) !== true ||
       input.presentedSchemaHash === undefined ||
       input.presentedSchemaHash !== input.mcpPin.schemaHash ||
-      input.mcpPin.toolName !== input.toolName
+      !toolNamesMatch(input.mcpPin.toolName, input.toolName)
     ) {
       return undefined;
     }
@@ -206,9 +215,13 @@ export function resolveCatalogSchema(input: {
   ) {
     return undefined;
   }
-  const operation = input.operation ?? input.toolName.split('.').slice(1).join('.');
+  const named = catalogEntryForToolName(input.toolName);
+  const operation =
+    input.operation ?? named?.operation ?? input.toolName.split('.').slice(1).join('.');
   const match = CONNECTOR_CATALOG.find(
-    (entry) => entry.connectorId === input.connector?.connectorId && entry.operation === operation,
+    (entry) =>
+      toolNamesMatch(entry.connectorId, input.connector?.connectorId ?? '') &&
+      toolNamesMatch(entry.operation, operation),
   );
   if (match === undefined) {
     return undefined;

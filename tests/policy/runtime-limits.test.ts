@@ -122,6 +122,81 @@ describe('runtime limits', () => {
     g.destroy();
   });
 
+  it('counts declared array-item amounts toward the spend budget', async () => {
+    let ran = false;
+    const g = guard(
+      {
+        refund: () => {
+          ran = true;
+          return Promise.resolve('ok');
+        },
+      },
+      {
+        identity: IDENTITY,
+        policy: {
+          holdHighImpact: false,
+          limits: { maxSpend: 10 },
+          toolSchemas: [
+            {
+              toolName: 'refund',
+              capability: 'financial',
+              arguments: [
+                { name: 'amount', role: 'amount' },
+                { name: 'items', role: 'content' },
+                { name: 'items.amount', role: 'amount' },
+              ],
+            },
+          ],
+        },
+      },
+      [],
+    );
+    const blocked = await g.executors.refund?.({
+      amount: 4,
+      items: [{ amount: 4 }, { amount: 4 }],
+    });
+    expect(ran).toBe(false);
+    expect(blocked).toContain('blocked before execution');
+    g.destroy();
+  });
+
+  it('honors an exact non-amount role over an index-free amount declaration', async () => {
+    let ran = false;
+    const g = guard(
+      {
+        refund: () => {
+          ran = true;
+          return Promise.resolve('ok');
+        },
+      },
+      {
+        identity: IDENTITY,
+        policy: {
+          holdHighImpact: false,
+          limits: { maxSpend: 10 },
+          toolSchemas: [
+            {
+              toolName: 'refund',
+              capability: 'financial',
+              arguments: [
+                { name: 'items', role: 'content' },
+                { name: 'items.value', role: 'amount' },
+                { name: 'items[0].value', role: 'content' },
+              ],
+            },
+          ],
+        },
+      },
+      [],
+    );
+    const allowed = await g.executors.refund?.({
+      items: [{ value: 'batch-label' }, { value: 4 }],
+    });
+    expect(allowed).toBe('ok');
+    expect(ran).toBe(true);
+    g.destroy();
+  });
+
   it('denies spend above the configured budget', async () => {
     const g = guard(
       { refund: () => Promise.resolve('ok') },

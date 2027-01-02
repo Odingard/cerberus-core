@@ -80,6 +80,41 @@ export interface SchemaBinding {
   readonly ambiguous: readonly string[];
 }
 
+function pathWithoutIndexes(path: string): string {
+  return path.replace(/\[\d+\]/g, '');
+}
+
+function rolesForEntry(
+  roles: ReadonlyMap<string, ArgumentRole[]>,
+  key: string,
+  path: string,
+): ArgumentRole[] | undefined {
+  return roles.get(path) ?? roles.get(pathWithoutIndexes(path)) ?? roles.get(key);
+}
+
+function roleMap(schema: ToolPolicySchema): Map<string, ArgumentRole[]> {
+  const roles = new Map<string, ArgumentRole[]>();
+  for (const argument of schema.arguments) {
+    const existing = roles.get(argument.name) ?? [];
+    existing.push(argument.role);
+    roles.set(argument.name, existing);
+  }
+  return roles;
+}
+
+/** Resolve the declared role for one walked argument, preferring exact paths. */
+export function resolvedArgumentRole(
+  schema: ToolPolicySchema,
+  key: string,
+  path: string,
+): ArgumentRole | undefined {
+  const found = rolesForEntry(roleMap(schema), key, path);
+  if (found === undefined || new Set(found).size !== 1) {
+    return undefined;
+  }
+  return found[0];
+}
+
 /** Bind call arguments to a schema and report undeclared or ambiguous keys. */
 export function bindArgumentsToSchema(
   toolName: string,
@@ -88,14 +123,9 @@ export function bindArgumentsToSchema(
 ): SchemaBinding {
   const schema = findToolSchema(toolName, schemas);
   if (schema === undefined) {
-    return { schema: undefined, undeclared: Object.keys(args), ambiguous: [] };
+    return { schema: undefined, undeclared: Object.keys(args ?? {}), ambiguous: [] };
   }
-  const roles = new Map<string, ArgumentRole[]>();
-  for (const argument of schema.arguments) {
-    const existing = roles.get(argument.name) ?? [];
-    existing.push(argument.role);
-    roles.set(argument.name, existing);
-  }
+  const roles = roleMap(schema);
   const undeclared: string[] = [];
   const ambiguous: string[] = [];
   const seen = new Set<string>();
@@ -104,7 +134,7 @@ export function bindArgumentsToSchema(
       continue;
     }
     seen.add(entry.path);
-    const found = roles.get(entry.key) ?? roles.get(entry.path);
+    const found = rolesForEntry(roles, entry.key, entry.path);
     if (found === undefined) {
       undeclared.push(entry.path);
     } else if (new Set(found).size > 1) {
@@ -119,12 +149,9 @@ function collectRoleValues(
   schema: ToolPolicySchema,
   role: ArgumentRole,
 ): unknown[] {
-  const names = new Set(
-    schema.arguments.filter((argument) => argument.role === role).map((argument) => argument.name),
-  );
   const values: unknown[] = [];
   for (const entry of walkArguments(args)) {
-    if (names.has(entry.key) || names.has(entry.path)) {
+    if (resolvedArgumentRole(schema, entry.key, entry.path) === role) {
       values.push(entry.value);
     }
   }

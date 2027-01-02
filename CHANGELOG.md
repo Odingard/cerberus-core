@@ -5,6 +5,15 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `declareToolPolicy()`, `schemasFromToolDefinitions()`, and
+  `hostAttestedIdentity()` so a first-time `protect` setup can declare
+  trusted argument schemas from Zod or JSON Schema without changing what
+  the PDP blocks.
+- CI executes every TypeScript snippet in `README.md` and
+  `docs/MIGRATION-POLICY.md`.
+
 ## [4.0.0]
 
 ### Changed

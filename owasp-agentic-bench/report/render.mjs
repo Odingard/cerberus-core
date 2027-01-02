@@ -18,6 +18,8 @@ export function renderReport(results) {
   if (results.profiles?.outOfBox) {
     lines.push('## Out-of-box defaults');
     lines.push('');
+    lines.push('Supported onboarding path: schemas from tool definitions, host-attested identity, authorized destinations. No signed-in connector catalog.');
+    lines.push('');
     const o = results.profiles.outOfBox.totals;
     lines.push(`- Unique cases: ${results.profiles.outOfBox.uniqueCases ?? 'n/a'}`);
     lines.push(`- Attacks: ${o.attacks}; blocked ${o.blocked}; held ${o.held}; missed ${o.missed}`);

@@ -13,7 +13,7 @@ import type { DetectionSession } from '../engine/session.js';
 import { resolvePrincipal } from './identity.js';
 import { resolvePreset } from './defaults.js';
 import { resolveToolSchema } from './resolve-schema.js';
-import type { ToolPolicySchema } from './schema.js';
+import { resolvedArgumentRole, type ToolPolicySchema } from './schema.js';
 import { walkArguments } from './walk.js';
 
 /** Administrator-configurable hard limits. */
@@ -287,14 +287,9 @@ function parseAmount(value: unknown): number | undefined {
 }
 
 function amountsFromSchema(args: Record<string, unknown>, schema: ToolPolicySchema): unknown[] {
-  const names = new Set(
-    schema.arguments
-      .filter((argument) => argument.role === 'amount')
-      .map((argument) => argument.name),
-  );
   const values: unknown[] = [];
   for (const entry of walkArguments(args)) {
-    if (names.has(entry.key) || names.has(entry.path)) {
+    if (resolvedArgumentRole(schema, entry.key, entry.path) === 'amount') {
       values.push(entry.value);
     }
   }

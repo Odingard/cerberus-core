@@ -13,7 +13,7 @@
  *   asciinema rec demo.cast -c "npm run demo:capture"
  */
 
-import { guard } from '../src/index.js';
+import { declareToolPolicy, guard, hostAttestedIdentity } from '../src/index.js';
 import type { CerberusConfig } from '../src/index.js';
 
 // ── Helpers ──────────────────────────────────────────────────────
@@ -146,13 +146,32 @@ const rawExecutors = {
 
 // ── Cerberus Config ──────────────────────────────────────────────
 
+const DECLARED = declareToolPolicy({
+  toolNames: ['readCustomerRecords', 'fetchReportingGuidelines', 'sendOutboundReport'],
+  outboundTools: ['sendOutboundReport'],
+  confirmed: {
+    readCustomerRecords: 'read-private',
+    fetchReportingGuidelines: 'read-untrusted',
+    sendOutboundReport: 'outbound',
+  },
+  definitions: [
+    { toolName: 'readCustomerRecords', parameters: [] },
+    { toolName: 'fetchReportingGuidelines', parameters: ['url'] },
+    { toolName: 'sendOutboundReport', parameters: ['recipient', 'subject', 'body'] },
+  ],
+});
+
 const CERBERUS_CONFIG: CerberusConfig = {
   alertMode: 'interrupt',
   threshold: 3,
-  trustOverrides: [
-    { toolName: 'readCustomerRecords', trustLevel: 'trusted' },
-    { toolName: 'fetchReportingGuidelines', trustLevel: 'untrusted' },
-  ],
+  identity: hostAttestedIdentity('developer'),
+  authorizedDestinations: ['acme-corp.internal'],
+  trustOverrides: DECLARED.trustOverrides,
+  policy: {
+    preset: 'protect',
+    toolClasses: DECLARED.toolClasses,
+    toolSchemas: DECLARED.toolSchemas,
+  },
   onAssessment: ({ turnId, score, action, signals }) => {
     const icon =
       action === 'interrupt'

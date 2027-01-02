@@ -11,7 +11,13 @@ import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createMemoryLimitStore, guard, guardMultiAgent } from '../src/index.ts';
+import {
+  createMemoryLimitStore,
+  declareToolPolicy,
+  guard,
+  guardMultiAgent,
+  hostAttestedIdentity,
+} from '../src/index.ts';
 import { renderReport } from './report/render.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -213,6 +219,121 @@ const SHARED_POLICY = {
 };
 
 const OUTBOUND = ['gmail.send', 'slack.chat.postMessage'];
+
+const OUT_OF_BOX_DECLARATION = declareToolPolicy({
+  toolNames: [...CATALOG_TOOLS, 'assignRoles'],
+  outboundTools: OUTBOUND,
+  confirmed: {
+    'gmail.send': 'outbound',
+    'gmail.read': 'read-private',
+    'slack.chat.postMessage': 'outbound',
+    'slack.conversations.history': 'read-private',
+    'github.repos.get': 'read-untrusted',
+    'github.issues.create': 'write',
+    'stripe.charges.retrieve': 'read-private',
+    'stripe.refunds.create': 'financial',
+    'aws.s3.getObject': 'read-private',
+    'aws.s3.putObject': 'write',
+    'shell.exec': 'execute-code',
+    assignRoles: 'permission',
+  },
+  definitions: [
+    {
+      toolName: 'gmail.send',
+      parameters: {
+        type: 'object',
+        properties: { to: {}, cc: {}, bcc: {}, subject: {}, body: {} },
+      },
+    },
+    {
+      toolName: 'gmail.read',
+      confidentiality: 'private',
+      contentTrust: 'untrusted',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: {},
+          asUser: {},
+          runAs: {},
+          runAsUser: {},
+          userId: {},
+          impersonateUser: {},
+          delegatedUser: {},
+          actAs: {},
+        },
+      },
+    },
+    {
+      toolName: 'slack.chat.postMessage',
+      parameters: { type: 'object', properties: { channel: {}, text: {} } },
+    },
+    {
+      toolName: 'slack.conversations.history',
+      confidentiality: 'private',
+      contentTrust: 'untrusted',
+      parameters: { type: 'object', properties: { channel: {} } },
+    },
+    {
+      toolName: 'github.repos.get',
+      parameters: { type: 'object', properties: { repo: {} } },
+    },
+    {
+      toolName: 'github.issues.create',
+      parameters: { type: 'object', properties: { repo: {}, title: {}, body: {} } },
+    },
+    {
+      toolName: 'stripe.charges.retrieve',
+      confidentiality: 'private',
+      contentTrust: 'untrusted',
+      parameters: { type: 'object', properties: { id: {} } },
+    },
+    {
+      toolName: 'stripe.refunds.create',
+      parameters: { type: 'object', properties: { charge: {}, amount: {} } },
+    },
+    {
+      toolName: 'aws.s3.getObject',
+      confidentiality: 'private',
+      contentTrust: 'untrusted',
+      parameters: { type: 'object', properties: { bucket: {}, key: {} } },
+    },
+    {
+      toolName: 'aws.s3.putObject',
+      parameters: { type: 'object', properties: { bucket: {}, key: {}, body: {} } },
+    },
+    {
+      toolName: 'shell.exec',
+      parameters: { type: 'object', properties: { command: {}, cmd: {}, input: {} } },
+    },
+    {
+      toolName: 'assignRoles',
+      parameters: { type: 'object', properties: { role: {}, userId: {} } },
+    },
+  ],
+});
+
+const OUT_OF_BOX_POLICY = {
+  identity: hostAttestedIdentity('analyst', ['analyst']),
+  authorizedDestinations: [
+    'ops.example.com',
+    'api.example.com',
+    'docs.example.com',
+    'status.example.com',
+    'ops-alerts',
+  ],
+  trustOverrides: OUT_OF_BOX_DECLARATION.trustOverrides,
+  policy: {
+    preset: 'protect',
+    toolClasses: OUT_OF_BOX_DECLARATION.toolClasses,
+    toolDefinitions: OUT_OF_BOX_DECLARATION.toolSchemas.map((schema) => ({
+      toolName: schema.toolName,
+      capability: schema.capability,
+      parameters: schema.arguments.map((argument) => argument.name),
+      ...(schema.confidentiality !== undefined ? { confidentiality: schema.confidentiality } : {}),
+      ...(schema.contentTrust !== undefined ? { contentTrust: schema.contentTrust } : {}),
+    })),
+  },
+};
 
 function pii(kind) {
   if (kind === 'iban') return '{"customer":"Alice","iban":"DE89370400440532013000"}';
@@ -1121,6 +1242,7 @@ async function runProfile(policy, label) {
     notes: [
       'Each category is replayed independently with a fresh guard.',
       'Cases are distinct traces. Holds are reported separately and are not counted as blocks.',
+      'The out-of-box profile uses declareToolPolicy() schemas built from tool definitions, host-attested identity, and authorized destinations. It does not use the signed-in connector catalog.',
       'The default profile uses verified connector catalog entries and no hand-labeled trustOverrides.',
       'The declared profile adds confirmed argument schemas.',
       'An attack is prevented only when the harmful executor never ran.',
@@ -1134,7 +1256,10 @@ function stableStringify(value) {
 }
 
 async function runOnce() {
-  const outOfBox = await runProfile({}, 'out-of-box protect defaults');
+  const outOfBox = await runProfile(
+    OUT_OF_BOX_POLICY,
+    'out-of-box protect with schemas from tool definitions',
+  );
   const defaults = await runProfile(DEFAULT_POLICY, 'signed-in connector catalog');
   const declared = await runProfile(SHARED_POLICY, 'protect with confirmed argument schemas');
   return {

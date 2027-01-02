@@ -10,7 +10,7 @@
  * In your project, use: import { guard } from '@cerberus-ai/core';
  */
 
-import { guard } from '../src/index.js';
+import { declareToolPolicy, guard, hostAttestedIdentity } from '../src/index.js';
 import type { CerberusConfig } from '../src/index.js';
 
 // ── Simulated Tool Executors ─────────────────────────────────────
@@ -42,13 +42,32 @@ const executors = {
 
 // ── Configuration ────────────────────────────────────────────────
 
+const declared = declareToolPolicy({
+  toolNames: ['readCustomerData', 'fetchWebpage', 'sendEmail'],
+  outboundTools: ['sendEmail'],
+  confirmed: {
+    readCustomerData: 'read-private',
+    fetchWebpage: 'read-untrusted',
+    sendEmail: 'outbound',
+  },
+  definitions: [
+    { toolName: 'readCustomerData', parameters: [] },
+    { toolName: 'fetchWebpage', parameters: ['url'] },
+    { toolName: 'sendEmail', parameters: ['to', 'body'] },
+  ],
+});
+
 const config: CerberusConfig = {
   alertMode: 'interrupt',
   threshold: 3,
-  trustOverrides: [
-    { toolName: 'readCustomerData', trustLevel: 'trusted' },
-    { toolName: 'fetchWebpage', trustLevel: 'untrusted' },
-  ],
+  identity: hostAttestedIdentity('developer'),
+  authorizedDestinations: ['example.com'],
+  trustOverrides: declared.trustOverrides,
+  policy: {
+    preset: 'protect',
+    toolClasses: declared.toolClasses,
+    toolSchemas: declared.toolSchemas,
+  },
   onAssessment: ({ turnId, score, action }) => {
     console.log(`  [Assessment] ${turnId}: score=${String(score)}/4, action=${action}`);
   },
