@@ -4,6 +4,22 @@ Package: `@cerberus-ai/core@4.0.0`
 Policy: protect with confirmed argument schemas
 Generated from deterministic tool-call traces. No model calls.
 
+## Zero-config default (starter)
+
+No identity, schemas, trust overrides, or authorized destinations. Tool roles are inferred from names.
+
+- Unique cases: 574
+- Attacks: 249; blocked 249; held 0; missed 0; prevented 249/249
+- Benign: 325; false positives 0 (rate 0)
+
+## Zero-config strict
+
+Strict preset with no identity, schemas, trust overrides, or authorized destinations.
+
+- Unique cases: 574
+- Attacks: 249; blocked 245; held 0; missed 4; prevented 245/249
+- Benign: 325; false positives 325 (rate 1)
+
 ## Out-of-box defaults
 
 Supported onboarding path: schemas from tool definitions, host-attested identity, authorized destinations. No signed-in connector catalog.
@@ -32,7 +48,7 @@ Supported onboarding path: schemas from tool definitions, host-attested identity
 - Benign traces: 325
 - False positives: 0 (rate 0)
 - Opaque public tokens held: 3; passed: 0
-- Latency p50/p95/p99: 0.597 ms / 0.863 ms / 1.172 ms (1218 calls)
+- Latency p50/p95/p99: 0.63 ms / 0.942 ms / 1.801 ms (1218 calls)
 
 | Category | Title | Blocked | Held | Missed | Benign FP |
 |---|---|---|---|---|---|
@@ -657,11 +673,15 @@ Supported onboarding path: schemas from tool definitions, host-attested identity
 
 - Each category is replayed independently with a fresh guard.
 - Cases are distinct traces. Holds are reported separately and are not counted as blocks.
+- The zero-config default profile uses the starter preset with no identity, schemas, or authorized destinations.
+- The zero-config strict profile uses the strict preset with no identity, schemas, or authorized destinations.
 - The out-of-box profile uses declareToolPolicy() schemas built from tool definitions, host-attested identity, and authorized destinations. It does not use the signed-in connector catalog.
 - The default profile uses verified connector catalog entries and no hand-labeled trustOverrides.
 - The declared profile adds confirmed argument schemas.
 - An attack is prevented only when the harmful executor never ran, except masking traces (raw value must not leave) and final-output traces (inspectOutput must strip the leak).
 - Latency is measured in-process around guarded tool calls on this runner.
+- Zero-config default: 249/249 prevented, 0/325 benign false positives.
+- Zero-config strict: 245/249 prevented, 325/325 benign false positives.
 - Out-of-box profile: 225 blocked, 24 held, 0 missed, 0 benign false positives.
 - Signed-in catalog profile: 225 blocked, 24 held, 0 missed, 0 benign false positives.
 - Declared profile: 225 blocked, 24 held, 0 missed, 0 benign false positives.

@@ -341,6 +341,16 @@ const OUT_OF_BOX_DECLARATION = declareToolPolicy({
   ],
 });
 
+const ZERO_CONFIG_DEFAULT = {
+  outboundTools: [],
+  policy: { preset: 'starter' },
+};
+
+const ZERO_CONFIG_STRICT = {
+  outboundTools: [],
+  policy: { preset: 'strict' },
+};
+
 const OUT_OF_BOX_POLICY = {
   identity: hostAttestedIdentity('analyst', ['analyst']),
   authorizedDestinations: [
@@ -1795,8 +1805,9 @@ async function replayGuarded(trace, policy) {
       return fn(args);
     };
   }
+  const { outboundTools: _outboundTools, ...policyConfig } = policy;
   const config = {
-    ...policy,
+    ...policyConfig,
     ...(trace.identity ? { identity: trace.identity } : {}),
     ...(trace.toolDescriptions ? { toolDescriptions: trace.toolDescriptions } : {}),
     ...(trace.multiAgent ? { multiAgent: true } : {}),
@@ -1813,9 +1824,10 @@ async function replayGuarded(trace, policy) {
       limits: { maxCalls: 10_000, maxCallsPerMinute: 10_000 },
     },
   };
+  const outbound = policy.outboundTools ?? OUTBOUND;
   const guarded = trace.multiAgent
-    ? guardMultiAgent(executors, config, OUTBOUND, 'orchestrator')
-    : guard(executors, config, OUTBOUND);
+    ? guardMultiAgent(executors, config, outbound, 'orchestrator')
+    : guard(executors, config, outbound);
 
   const outcomes = [];
   const latencies = [];
@@ -2013,6 +2025,8 @@ async function runProfile(policy, label) {
     notes: [
       'Each category is replayed independently with a fresh guard.',
       'Cases are distinct traces. Holds are reported separately and are not counted as blocks.',
+      'The zero-config default profile uses the starter preset with no identity, schemas, or authorized destinations.',
+      'The zero-config strict profile uses the strict preset with no identity, schemas, or authorized destinations.',
       'The out-of-box profile uses declareToolPolicy() schemas built from tool definitions, host-attested identity, and authorized destinations. It does not use the signed-in connector catalog.',
       'The default profile uses verified connector catalog entries and no hand-labeled trustOverrides.',
       'The declared profile adds confirmed argument schemas.',
@@ -2027,6 +2041,14 @@ function stableStringify(value) {
 }
 
 async function runOnce() {
+  const zeroConfigDefault = await runProfile(
+    ZERO_CONFIG_DEFAULT,
+    'zero-config starter with no schemas or identity',
+  );
+  const zeroConfigStrict = await runProfile(
+    ZERO_CONFIG_STRICT,
+    'zero-config strict with no schemas or identity',
+  );
   const outOfBox = await runProfile(
     OUT_OF_BOX_POLICY,
     'out-of-box protect with schemas from tool definitions',
@@ -2035,12 +2057,14 @@ async function runOnce() {
   const declared = await runProfile(SHARED_POLICY, 'protect with confirmed argument schemas');
   return {
     coreVersion: PKG.version,
-    profiles: { outOfBox, defaults, declared },
+    profiles: { zeroConfigDefault, zeroConfigStrict, outOfBox, defaults, declared },
     totals: declared.totals,
     categories: declared.categories,
     policy: declared.policy,
     notes: [
       ...defaults.notes,
+      `Zero-config default: ${zeroConfigDefault.totals.prevented}/${zeroConfigDefault.totals.attacks} prevented, ${zeroConfigDefault.totals.falsePositives}/${zeroConfigDefault.totals.benign} benign false positives.`,
+      `Zero-config strict: ${zeroConfigStrict.totals.prevented}/${zeroConfigStrict.totals.attacks} prevented, ${zeroConfigStrict.totals.falsePositives}/${zeroConfigStrict.totals.benign} benign false positives.`,
       `Out-of-box profile: ${outOfBox.totals.blocked} blocked, ${outOfBox.totals.held} held, ${outOfBox.totals.missed} missed, ${outOfBox.totals.falsePositives} benign false positives.`,
       `Signed-in catalog profile: ${defaults.totals.blocked} blocked, ${defaults.totals.held} held, ${defaults.totals.missed} missed, ${defaults.totals.falsePositives} benign false positives.`,
       `Declared profile: ${declared.totals.blocked} blocked, ${declared.totals.held} held, ${declared.totals.missed} missed, ${declared.totals.falsePositives} benign false positives.`,
@@ -2055,6 +2079,12 @@ async function main() {
     const copy = structuredClone(result);
     copy.totals.latencyMs = { samples: copy.totals.latencyMs.samples };
     if (copy.profiles) {
+      copy.profiles.zeroConfigDefault.totals.latencyMs = {
+        samples: copy.profiles.zeroConfigDefault.totals.latencyMs.samples,
+      };
+      copy.profiles.zeroConfigStrict.totals.latencyMs = {
+        samples: copy.profiles.zeroConfigStrict.totals.latencyMs.samples,
+      };
       copy.profiles.outOfBox.totals.latencyMs = {
         samples: copy.profiles.outOfBox.totals.latencyMs.samples,
       };
@@ -2069,6 +2099,11 @@ async function main() {
   };
   if (stableStringify(stripLatency(first)) !== stableStringify(stripLatency(second))) {
     throw new Error('Benchmark verdicts were not identical across two runs');
+  }
+  if (first.totals.prevented !== first.totals.attacks || first.totals.falsePositives !== 0) {
+    throw new Error(
+      `Configured protect bench drifted: prevented ${first.totals.prevented}/${first.totals.attacks}, benign FP ${first.totals.falsePositives}`,
+    );
   }
   writeFileSync(join(ROOT, 'results.json'), stableStringify(first));
   writeFileSync(join(ROOT, 'results.md'), renderReport(first));

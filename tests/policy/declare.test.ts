@@ -190,7 +190,10 @@ describe('declareToolPolicy quickstart path', () => {
   it('still denies a tool with no declared schema', async () => {
     const g = guard(
       { readDatabase: () => Promise.resolve(CUSTOMER) },
-      { trustOverrides: [{ toolName: 'readDatabase', trustLevel: 'trusted' }] },
+      {
+        policy: { preset: 'protect' },
+        trustOverrides: [{ toolName: 'readDatabase', trustLevel: 'trusted' }],
+      },
       [],
     );
     const blocked = await g.executors.readDatabase?.({ query: 'x' });
@@ -203,6 +206,7 @@ describe('declareToolPolicy quickstart path', () => {
       { sendEmail: () => Promise.resolve('sent') },
       {
         policy: {
+          preset: 'protect',
           toolSchemas: declared.toolSchemas.filter((schema) => schema.toolName === 'sendEmail'),
         },
       },

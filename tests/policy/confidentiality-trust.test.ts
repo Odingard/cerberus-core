@@ -138,6 +138,7 @@ describe('confidentiality and content trust', () => {
         {
           identity: IDENTITY,
           policy: {
+            preset: 'protect',
             ...verifiedConnector(connectorId, scopes),
             toolSchemas: [SEND],
           },
@@ -188,7 +189,7 @@ describe('confidentiality and content trust', () => {
           return Promise.resolve('ok');
         },
       },
-      { identity: IDENTITY },
+      { identity: IDENTITY, policy: { preset: 'protect' } },
       [],
     );
     const out = await g.executors.updateAccount?.({
@@ -1151,6 +1152,7 @@ describe('confidentiality and content trust', () => {
       {
         identity: IDENTITY,
         policy: {
+          preset: 'protect',
           toolSchemas: [
             {
               toolName: 'readCrm',

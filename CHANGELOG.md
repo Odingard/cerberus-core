@@ -28,6 +28,9 @@ follows [Semantic Versioning](https://semver.org/).
   secret-checked, and flag names print only when they are in the runner
   table or the common option list. Other positionals are `[REDACTED]` or `[path]`. URL
   userinfo, query values, env assignments, and other config strings are omitted.
+- Opt-in `starter` preset for zero-config onboarding: inferred tool roles,
+  schemas from framework tool definitions, and `localDeveloperIdentity()`.
+  The default preset for `guard()` and `autoGuard()` remains `protect`.
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
   Destination rules can redact one sink and allow another. Audit records keep
@@ -54,6 +57,9 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Default `guard()` preset is `starter` instead of `protect`. Explicit
+  `preset: 'protect'` keeps the previous fail-closed schema and identity
+  checks.
 - Injection detection reads text as a model would (invisible, tag, and
   full-width characters) and covers more phrasings.
 

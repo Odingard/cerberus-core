@@ -196,7 +196,7 @@ describe('guardLangChain', () => {
       cerberus: {
         alertMode: 'alert',
         unknownToolPolicy: 'ignore',
-        policy: { toolSchemas: COMMON_TEST_SCHEMAS },
+        policy: { preset: 'protect', toolSchemas: COMMON_TEST_SCHEMAS },
       },
       outboundTools: OUTBOUND_TOOLS,
     });

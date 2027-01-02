@@ -30,6 +30,7 @@ import {
 import {
   allowUnisolatedCode,
   isLegacyPreset,
+  isStarterPreset,
   resolvePreset,
   shouldHoldHighImpact,
 } from './defaults.js';
@@ -264,6 +265,45 @@ function decideUrlEgress(input: {
     }
   }
   return undefined;
+}
+
+const STARTER_DESTINATION_KEYS =
+  /^(to|cc|bcc|recipient|recipients|dest|destination|channel|email|mailto|webhook|endpoint|url|uri)$/i;
+
+const STARTER_COMMAND_KEYS = /^(command|cmd|script|shell|code|input)$/i;
+
+function commandsFromUnschematizedArgs(args: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const [key, value] of Object.entries(args)) {
+    if (!STARTER_COMMAND_KEYS.test(key)) {
+      continue;
+    }
+    if (typeof value === 'string' && value.length > 0) {
+      out.push(value);
+    }
+  }
+  return out;
+}
+
+function destinationsFromUnschematizedArgs(args: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const [key, value] of Object.entries(args)) {
+    if (!STARTER_DESTINATION_KEYS.test(key)) {
+      continue;
+    }
+    const stack: unknown[] = [value];
+    while (stack.length > 0) {
+      const current = stack.pop();
+      if (typeof current === 'string' && current.length > 0) {
+        out.push(current);
+      } else if (Array.isArray(current)) {
+        for (const entry of current) {
+          stack.push(entry);
+        }
+      }
+    }
+  }
+  return out;
 }
 
 const DLP_REASON_MARKERS: readonly string[] = [
@@ -542,8 +582,18 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
     false,
   );
   const binding = bindArgumentsToSchema(input.toolName, input.args, schema ? [schema] : undefined);
-  const commands = schema !== undefined ? commandsFromSchema(input.args, schema) : [];
-  const destinations = schema !== undefined ? destinationsFromSchema(input.args, schema) : [];
+  const commands =
+    schema !== undefined
+      ? commandsFromSchema(input.args, schema)
+      : isStarterPreset(preset)
+        ? commandsFromUnschematizedArgs(input.args)
+        : [];
+  const destinations =
+    schema !== undefined
+      ? destinationsFromSchema(input.args, schema)
+      : isStarterPreset(preset)
+        ? destinationsFromUnschematizedArgs(input.args)
+        : [];
   const egressTargets =
     input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0
       ? collectEgressTargets(input.args, schema)
@@ -861,7 +911,13 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
     return taintedBeforeHold;
   }
 
-  if (outboundCall && restrictedSession && !customerSelf && !allRecipientsAuthorizedForData) {
+  if (
+    outboundCall &&
+    restrictedSession &&
+    !customerSelf &&
+    !allRecipientsAuthorizedForData &&
+    !isStarterPreset(preset)
+  ) {
     reasons.push('Outbound recipients are not authorized for private or untrusted session data.');
     if (holdRestrictedOutbound) {
       signals.push('POLICY_HOLD');
@@ -983,7 +1039,7 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
     );
   }
 
-  if (capability === 'unclassified') {
+  if (capability === 'unclassified' && !isStarterPreset(preset)) {
     reasons.push('Unknown tools require a confirmed capability declaration.');
     if (preset === 'strict') {
       signals.push('POLICY_DENIED');

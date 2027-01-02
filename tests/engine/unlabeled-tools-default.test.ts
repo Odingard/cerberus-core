@@ -25,7 +25,7 @@ function makeExecutors(): Record<string, (args: Record<string, unknown>) => Prom
 
 const LABELED_READ: CerberusConfig = {
   trustOverrides: [{ toolName: 'readDatabase', trustLevel: 'trusted' }],
-  policy: { toolSchemas: COMMON_TEST_SCHEMAS },
+  policy: { preset: 'protect', toolSchemas: COMMON_TEST_SCHEMAS },
 };
 
 async function runTrifecta(config: CerberusConfig): Promise<ReturnType<typeof guard>> {

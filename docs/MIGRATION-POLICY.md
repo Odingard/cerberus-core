@@ -10,9 +10,12 @@ published 4.0.0 tarball yet.
 ## What changed
 
 - Every guarded call is decided before the executor runs.
-- Unknown tools are held until an owner confirms a capability declaration.
-- Name inference is advisory only. Use `suggestToolCapabilities()` and
-  `confirmToolCapabilities()`.
+- The default preset is `starter`: tool roles are inferred from names,
+  framework Zod or JSON Schema contracts become argument schemas, and a
+  missing identity binds `localDeveloperIdentity()`. `protect` still holds
+  unknown tools until an owner confirms a capability declaration.
+- Under `protect`, name inference is advisory only. Use
+  `suggestToolCapabilities()` and `confirmToolCapabilities()`.
 - `autoGuard()` defaults to `alertMode: 'interrupt'`.
 - `alertMode: 'log' | 'alert'` no longer disables high-impact holds.
 - Approvals require a verified human `approverId` and an HMAC signature

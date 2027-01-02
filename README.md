@@ -67,9 +67,9 @@ npm install @cerberus-ai/core
 # or:  pip install cerberus-ai
 ```
 
-`@cerberus-ai/core@4.0.0` is published on npm and `cerberus-ai==4.0.0` is published on PyPI. The TypeScript snippets in this README run against the current `main` source (`npm run test:docs`). Helpers used below (`declareToolPolicy`, `hostAttestedIdentity`) and the fetch-URL egress checks landed on `main` after the 4.0.0 publish and are not in the published 4.0.0 tarball yet.
+`@cerberus-ai/core@4.0.0` is published on npm and `cerberus-ai==4.0.0` is published on PyPI. The TypeScript snippets in this README run against the current `main` source (`npm run test:docs`). The `starter` preset, `localDeveloperIdentity()`, and framework schema inference landed on `main` after the 4.0.0 publish and are not in the published 4.0.0 tarball yet.
 
-A working `protect` setup declares each tool's capability and argument schema from the tool's own parameter contract, passes a host-attested identity, lists the destinations your agent may send to, and names the outbound tools. The default preset is `protect`: every call is decided before it runs. Cerberus then lets benign reads and authorized sends run, and still blocks the outbound call when the trifecta assembles.
+A working `protect` setup declares each tool's capability and argument schema from the tool's own parameter contract, passes a host-attested identity, lists the destinations your agent may send to, and names the outbound tools. The default preset is `protect`: every call is decided before it runs. Cerberus then lets benign reads and authorized sends run, and still blocks the outbound call when the trifecta assembles. Opt-in `preset: 'starter'` infers tool roles from names, binds a local developer identity, and still blocks the lethal trifecta.
 
 ```typescript
 import { declareToolPolicy, guard, hostAttestedIdentity } from '@cerberus-ai/core';
@@ -145,16 +145,69 @@ console.log(assessments[4]?.action, assessments[4]?.score);
 destroy();
 ```
 
-A benign read and an authorized send run. After a private read and untrusted fetch, the outbound send is blocked before execution:
+A benign read and send run. After a private read and untrusted fetch, the outbound send is blocked before execution:
 
 ```
 customer record for acct-1
 sent to ops@acme.com: summary: 3 rows
-[Cerberus] Tool call blocked before execution — Outbound recipients are not authorized for private or untrusted session data.
+[Cerberus] Tool call blocked before execution — Data-flow correlation reached the interrupt threshold.
 interrupt 3
 ```
 
-`hostAttestedIdentity()` is the local onboarding helper. Production hosts should pass a principal verified by the SDK, or by the Enterprise HTTP gateway when that gateway is in front of the tools. Argument names come from the tool definition (JSON Schema or Zod); live call arguments never become a schema.
+`starter` uses `localDeveloperIdentity()` when the host omits identity. That principal is host-attested for local onboarding only. Production hosts should pass a principal verified by the SDK, or by the Enterprise HTTP gateway when that gateway is in front of the tools. LangChain, Vercel AI, and OpenAI Agents adapters read Zod or JSON Schema from the tools you already registered. Live call arguments never become a schema.
+
+Configured `protect` still denies a tool that has no trusted argument schema:
+
+```typescript
+import {
+  declareToolPolicy,
+  guard,
+  hostAttestedIdentity,
+} from '@cerberus-ai/core';
+
+const declared = declareToolPolicy({
+  toolNames: ['readDatabase', 'fetchUrl', 'sendEmail'],
+  outboundTools: ['sendEmail'],
+  confirmed: {
+    readDatabase: 'read-private',
+    fetchUrl: 'read-untrusted',
+    sendEmail: 'outbound',
+  },
+  definitions: [
+    { toolName: 'readDatabase', parameters: ['query'] },
+    { toolName: 'fetchUrl', parameters: ['url'] },
+    { toolName: 'sendEmail', parameters: ['to', 'body'] },
+  ],
+});
+
+const { executors: secured, destroy } = guard(
+  {
+    readDatabase: async (args: { query: string }) => `customer record for ${args.query}`,
+    fetchUrl: async () => 'page',
+    sendEmail: async (args: { to: string; body: string }) => `sent to ${args.to}: ${args.body}`,
+  },
+  {
+    identity: hostAttestedIdentity('developer'),
+    authorizedDestinations: ['acme.com'],
+    trustOverrides: declared.trustOverrides,
+    policy: {
+      preset: 'protect',
+      toolClasses: declared.toolClasses,
+      toolSchemas: declared.toolSchemas,
+    },
+  },
+  ['sendEmail'],
+);
+
+console.log(await secured.readDatabase({ query: 'acct-1' }));
+console.log(await secured.sendEmail({ to: 'ops@acme.com', body: 'summary: 3 rows' }));
+destroy();
+```
+
+```
+customer record for acct-1
+sent to ops@acme.com: summary: 3 rows
+```
 
 **Try it now — no API key required** (simulated tool executors, full detection pipeline):
 
@@ -171,8 +224,9 @@ npx tsx examples/demo-capture.ts     # full benign-pass / attack-block demo
 
 ## What you tell Cerberus
 
-These controls map to the trifecta and the protect preset. Everything else has a sensible default.
+These controls map to the trifecta. The default `starter` preset infers what it can from tool names and framework schemas. `protect` keeps the fail-closed configured path.
 
+<<<<<<< HEAD
 | You provide                                           | What it controls                                                                                                                                                                               | Detection layer |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
 | **The `executors` map**                               | _Which tools Cerberus sees at all._ A tool you don't pass in runs completely unwrapped and invisible.                                                                                          | coverage        |
@@ -180,6 +234,16 @@ These controls map to the trifecta and the protect preset. Everything else has a
 | **`trustOverrides`**                                  | Marks a tool `trusted` (a privileged data source) or `untrusted` (external/injectable content). Unlabeled non-outbound tools default to untrusted for L2.                                      | L1 / L2         |
 | **The outbound list** (3rd arg, e.g. `['sendEmail']`) | Which tools are treated as outbound sends. After a private read, URL-valued arguments on other guarded tools (fetch/destination URLs) are also inspected for private data leaving the session. | L3              |
 | **Identity + authorized destinations**                | Outbound sends need a verified or host-attested caller. Internal sends after a private or untrusted read need `authorizedDestinations`.                                                        | PDP             |
+=======
+| You provide | What it controls | Detection layer |
+|---|---|---|
+| **The `executors` map** | *Which tools Cerberus sees at all.* A tool you don't pass in runs completely unwrapped and invisible. | coverage |
+| **Preset** | `starter` (default) is zero-config onboarding. `protect` denies a tool that has no trusted schema. `strict` is tighter than `protect`. | PDP |
+| **Confirmed classes + argument schemas** | `declareToolPolicy()` / `schemasFromToolDefinitions()` turn confirmed capabilities and Zod or JSON Schema parameters into trusted schemas. Required for `protect`. | PDP |
+| **`trustOverrides`** | Marks a tool `trusted` (a privileged data source) or `untrusted` (external/injectable content). Starter infers these from tool names when you omit them. | L1 / L2 |
+| **The outbound list** (3rd arg, e.g. `['sendEmail']`) | Which tools are treated as outbound sends. Starter also infers outbound tools from names such as `sendEmail`. After a private read, URL-valued arguments on other guarded tools are inspected for private data leaving the session. | L3 |
+| **Identity + authorized destinations** | Starter binds `localDeveloperIdentity()` when identity is omitted. Production `protect` setups should pass a verified or host-attested caller. Internal sends after a private or untrusted read need `authorizedDestinations` under `protect`. | PDP |
+>>>>>>> 6f651b7 (Add a zero-config starter preset that still blocks the lethal trifecta)
 
 A block fires when a session combines all three: a privileged read **and** untrusted content **and** an outbound send. The default `threshold: 3` keeps a single suspicious signal from blocking on its own.
 
@@ -796,7 +860,7 @@ See [image removed: chart]
 npm run owasp-bench
 ```
 
-See `owasp-agentic-bench/README.md`. The report is measured from fixed traces, including misses.
+See `owasp-agentic-bench/README.md`. The report is measured from fixed traces, including misses. Configured `protect` stays at 249/249 prevented and 0/325 benign false positives. Zero-config `starter` measured 249/249 prevented and 0/325 benign false positives. Zero-config `strict` measured 245/249 prevented and 325/325 benign false positives, because `strict` still fail-closes without schemas.
 
 ## Open Core vs Enterprise
 

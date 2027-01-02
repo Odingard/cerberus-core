@@ -58,7 +58,7 @@ function supportConfig(extra: { confirmedContacts?: readonly string[] } = {}): {
     trustLevel: 'trusted' | 'untrusted';
     contentTrust?: 'trusted' | 'untrusted';
   }>;
-  policy: { toolSchemas: ToolPolicySchema[] };
+  policy: { preset: 'protect'; toolSchemas: ToolPolicySchema[] };
 } {
   return {
     identity: IDENTITY,
@@ -71,6 +71,7 @@ function supportConfig(extra: { confirmedContacts?: readonly string[] } = {}): {
       { toolName: 'fetchPage', trustLevel: 'untrusted' },
     ],
     policy: {
+      preset: 'protect',
       toolSchemas: [
         {
           toolName: 'readCrm',

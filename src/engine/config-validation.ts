@@ -154,13 +154,14 @@ export function validateCerberusConfig(
   if (config.policy?.preset !== undefined) {
     const preset = config.policy.preset;
     if (
+      preset !== 'starter' &&
       preset !== 'protect' &&
       preset !== 'strict' &&
       preset !== 'developer' &&
       preset !== 'legacy-trifecta'
     ) {
       throw new Error(
-        '[Cerberus Config] "policy.preset" must be "protect", "strict", "developer", or "legacy-trifecta".',
+        '[Cerberus Config] "policy.preset" must be "starter", "protect", "strict", "developer", or "legacy-trifecta".',
       );
     }
   }
@@ -248,7 +249,7 @@ export function validateCerberusConfig(
     }
   }
 
-  const preset = config.policy?.preset ?? 'protect';
+  const preset = config.policy?.preset ?? 'starter';
   if (alertMode === 'interrupt' && outboundTools.length > 0 && preset === 'legacy-trifecta') {
     const hasTrusted = trustOverrides.some((override) => override.trustLevel === 'trusted');
 

@@ -93,8 +93,11 @@ export interface RedactionConfig {
   readonly maskToken?: string;
 }
 
-/** Named policy preset. `protect` is the secure default. */
-export type PolicyPreset = 'protect' | 'strict' | 'developer' | 'legacy-trifecta';
+/**
+ * Named policy preset. `starter` is the zero-config default. `protect` is
+ * the fail-closed configured path. `strict` is tighter than `protect`.
+ */
+export type PolicyPreset = 'starter' | 'protect' | 'strict' | 'developer' | 'legacy-trifecta';
 
 /** How the caller's identity was established. */
 export type IdentityVerification = 'signed' | 'host-attested' | 'process-local';
@@ -163,7 +166,7 @@ export interface ToolExecutionContract {
 
 /** Policy configuration on `CerberusConfig`. */
 export interface PolicyConfig {
-  /** Default: `'protect'`. */
+  /** Default: `'starter'`. Set `'protect'` for fail-closed schema enforcement. */
   readonly preset?: PolicyPreset;
   /** Permissions for the root principal / current agent when no per-agent map is set. */
   readonly permissions?: AgentPermissions;

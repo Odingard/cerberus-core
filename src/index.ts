@@ -107,6 +107,8 @@ export {
   schemaFromToolDefinition,
   schemasFromToolDefinitions,
 } from './policy/declare.js';
+export { applyStarterOnboarding, localDeveloperIdentity } from './policy/starter.js';
+export type { StarterOnboarding } from './policy/starter.js';
 export type {
   DeclareToolPolicyInput,
   DeclaredToolPolicy,
@@ -169,7 +171,7 @@ export type {
   SessionSnapshotErrorCode,
 } from './engine/session-snapshot.js';
 
-// Zero-config onboarding (spike): auto-wrap + auto-classify + observe-only default.
+// Zero-config onboarding: auto-wrap + auto-classify + starter enforcement.
 export { autoGuard } from './middleware/auto-guard.js';
 export type { AutoGuardOptions, AutoGuardResult } from './middleware/auto-guard.js';
 export {

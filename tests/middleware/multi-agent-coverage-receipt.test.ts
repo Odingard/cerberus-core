@@ -24,6 +24,7 @@ const baseConfig: CerberusConfig = {
   multiAgent: true,
   agentType: 'orchestrator',
   trustOverrides: [{ toolName: 'readDb', trustLevel: 'trusted' }],
+  policy: { preset: 'protect' },
 };
 
 describe('guardMultiAgent — coverage bound into the signed receipt', () => {

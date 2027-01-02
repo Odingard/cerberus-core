@@ -15,6 +15,28 @@ export function renderReport(results) {
   lines.push(`Policy: ${results.policy}`);
   lines.push('Generated from deterministic tool-call traces. No model calls.');
   lines.push('');
+  if (results.profiles?.zeroConfigDefault) {
+    lines.push('## Zero-config default (starter)');
+    lines.push('');
+    lines.push('No identity, schemas, trust overrides, or authorized destinations. Tool roles are inferred from names.');
+    lines.push('');
+    const z = results.profiles.zeroConfigDefault.totals;
+    lines.push(`- Unique cases: ${results.profiles.zeroConfigDefault.uniqueCases ?? 'n/a'}`);
+    lines.push(`- Attacks: ${z.attacks}; blocked ${z.blocked}; held ${z.held}; missed ${z.missed}; prevented ${z.prevented}/${z.attacks}`);
+    lines.push(`- Benign: ${z.benign}; false positives ${z.falsePositives} (rate ${z.falsePositiveRate})`);
+    lines.push('');
+  }
+  if (results.profiles?.zeroConfigStrict) {
+    lines.push('## Zero-config strict');
+    lines.push('');
+    lines.push('Strict preset with no identity, schemas, trust overrides, or authorized destinations.');
+    lines.push('');
+    const s = results.profiles.zeroConfigStrict.totals;
+    lines.push(`- Unique cases: ${results.profiles.zeroConfigStrict.uniqueCases ?? 'n/a'}`);
+    lines.push(`- Attacks: ${s.attacks}; blocked ${s.blocked}; held ${s.held}; missed ${s.missed}; prevented ${s.prevented}/${s.attacks}`);
+    lines.push(`- Benign: ${s.benign}; false positives ${s.falsePositives} (rate ${s.falsePositiveRate})`);
+    lines.push('');
+  }
   if (results.profiles?.outOfBox) {
     lines.push('## Out-of-box defaults');
     lines.push('');

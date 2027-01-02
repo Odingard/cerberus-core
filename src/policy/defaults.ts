@@ -4,9 +4,14 @@
 
 import type { PolicyConfig, PolicyPreset } from './types.js';
 
-/** Resolve the active preset. Default: protect. */
+/** Resolve the active preset. Default: starter. */
 export function resolvePreset(policy: PolicyConfig | undefined): PolicyPreset {
-  return policy?.preset ?? 'protect';
+  return policy?.preset ?? 'starter';
+}
+
+/** True when the starter onboarding preset is active. */
+export function isStarterPreset(preset: PolicyPreset): boolean {
+  return preset === 'starter';
 }
 
 /** Whether high-impact actions are held for approval. */

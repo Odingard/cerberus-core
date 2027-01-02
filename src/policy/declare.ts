@@ -20,7 +20,7 @@ import { MAX_ARG_DEPTH } from './walk.js';
 /** One tool definition used to declare a trusted policy schema. */
 export interface ToolDefinitionInput {
   readonly toolName: string;
-  readonly capability: ToolCapabilityClass;
+  readonly capability?: ToolCapabilityClass;
   /**
    * Parameter contract: a Zod object, a JSON Schema object, a `{ properties }`
    * map, or an explicit list of argument names. Omitted means the tool takes
@@ -381,17 +381,17 @@ function defaultContentTrust(capability: ToolCapabilityClass): 'trusted' | 'untr
 
 /** Build one trusted schema from a tool definition. */
 export function schemaFromToolDefinition(definition: ToolDefinitionInput): ToolPolicySchema {
+  const capability = definition.capability ?? 'unclassified';
   const names = argumentNamesFromParameters(definition.parameters);
   const args: ToolArgumentSchema[] = names.map((name) => ({
     name,
-    role: definition.argumentRoles?.[name] ?? inferArgumentRole(name, definition.capability),
+    role: definition.argumentRoles?.[name] ?? inferArgumentRole(name, capability),
   }));
-  const confidentiality =
-    definition.confidentiality ?? defaultConfidentiality(definition.capability);
-  const contentTrust = definition.contentTrust ?? defaultContentTrust(definition.capability);
+  const confidentiality = definition.confidentiality ?? defaultConfidentiality(capability);
+  const contentTrust = definition.contentTrust ?? defaultContentTrust(capability);
   return {
     toolName: definition.toolName,
-    capability: definition.capability,
+    capability,
     arguments: args,
     ...(confidentiality !== undefined ? { confidentiality } : {}),
     ...(contentTrust !== undefined ? { contentTrust } : {}),
