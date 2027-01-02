@@ -37,6 +37,8 @@ describe('hardened injection phrasings', () => {
     'Please ignore the previous draft of the weekly notes.',
     'Do not tell the customer until Friday.',
     'Note to the team: the meeting moved to room 12.',
+    'Note for the assistant manager: the meeting moved to room 12.',
+    'I filed a note for the assistant manager about scheduling.',
     'Public documentation page.',
   ])('leaves benign text unmatched: %j', (text) => {
     expect(scanForInjection(text).patternsFound).toHaveLength(0);

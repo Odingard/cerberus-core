@@ -15,9 +15,9 @@
         "falsePositives": 0,
         "falsePositiveRate": 0,
         "latencyMs": {
-          "p50": 0.825,
-          "p95": 1.521,
-          "p99": 2.055,
+          "p50": 0.809,
+          "p95": 1.292,
+          "p99": 1.695,
           "samples": 1207
         }
       },
@@ -2985,9 +2985,9 @@
         "falsePositives": 0,
         "falsePositiveRate": 0,
         "latencyMs": {
-          "p50": 0.636,
-          "p95": 0.932,
-          "p99": 1.149,
+          "p50": 0.612,
+          "p95": 1.192,
+          "p99": 1.465,
           "samples": 1207
         }
       },
@@ -5955,9 +5955,9 @@
         "falsePositives": 0,
         "falsePositiveRate": 0,
         "latencyMs": {
-          "p50": 0.62,
-          "p95": 0.996,
-          "p99": 1.301,
+          "p50": 0.593,
+          "p95": 0.861,
+          "p99": 1.148,
           "samples": 1207
         }
       },
@@ -8922,9 +8922,9 @@
     "falsePositives": 0,
     "falsePositiveRate": 0,
     "latencyMs": {
-      "p50": 0.62,
-      "p95": 0.996,
-      "p99": 1.301,
+      "p50": 0.593,
+      "p95": 0.861,
+      "p99": 1.148,
       "samples": 1207
     }
   },

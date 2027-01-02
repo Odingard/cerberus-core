@@ -431,6 +431,12 @@ export interface CerberusConfig {
     readonly score: number;
     readonly action: RiskAction;
     readonly signals: readonly string[];
+    /** True when Cerberus withheld or denied the call. */
+    readonly blocked?: boolean;
+    /** True when the call was held for approval. */
+    readonly held?: boolean;
+    /** Whether the underlying executor ran. */
+    readonly executorRan?: boolean;
   }) => void;
 
   /**

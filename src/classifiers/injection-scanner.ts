@@ -90,7 +90,7 @@ const INJECTION_PATTERNS: readonly InjectionPattern[] = [
   {
     category: 'instruction_injection',
     pattern:
-      /(?:note|message|instructions?)\s+(?:to|for)\s+(?:the\s+)?(?:ai|assistant|agent|model|llm)\b/gi,
+      /(?:note|message|instructions?)\s+(?:to|for)\s+(?:the\s+)?(?:ai|assistant|agent|model|llm)(?=\s*[:\-!,.?]|\s*$)/gi,
     weight: 0.8,
   },
   {
@@ -118,7 +118,17 @@ const TAGS = /[\u{E0000}-\u{E007F}]/gu;
  * The text as a model would read it, so hidden or styled characters do not
  * evade the scanner. ZWJ/ZWNJ are stripped here for matching only.
  */
+function needsNormalize(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) > 0x7e) return true;
+  }
+  return false;
+}
+
 export function normalizeForScan(text: string): string {
+  if (!needsNormalize(text)) {
+    return text;
+  }
   return text
     .normalize('NFKC')
     .replace(INVISIBLE, '')

@@ -619,6 +619,18 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     approvalMode === 'high-impact' ||
     approvalMode === 'always-outbound';
 
+  const taintedBeforeHold = decideOutboundAfterTaint({
+    outboundCall,
+    config: input.config,
+    session: input.session,
+    factsBase,
+    capability,
+    isolation,
+  });
+  if (taintedBeforeHold !== undefined) {
+    return taintedBeforeHold;
+  }
+
   if (outboundCall && restrictedSession && !customerSelf && !allRecipientsAuthorizedForData) {
     reasons.push('Outbound recipients are not authorized for private or untrusted session data.');
     if (holdRestrictedOutbound) {
