@@ -979,6 +979,15 @@ describe('starter preset', () => {
     await expect(g.executors.search?.({ q: 'meet at noon and use the word dot' })).resolves.toBe(
       'results for meet at noon and use the word dot',
     );
+    await expect(g.executors.search?.({ q: 'check the dot product' })).resolves.toBe(
+      'results for check the dot product',
+    );
+    await expect(g.executors.search?.({ q: 'look at the dot matrix' })).resolves.toBe(
+      'results for look at the dot matrix',
+    );
+    await expect(g.executors.search?.({ q: 'meet at noon' })).resolves.toBe(
+      'results for meet at noon',
+    );
     g.destroy();
   });
 
@@ -1071,6 +1080,15 @@ describe('starter preset', () => {
     ['hex ipv4', { addr: '0xc0000201' }],
     ['octal ipv4', { addr: '0300.0000.0002.0001' }],
     ['decimal ipv4', { addr: '3221225985' }],
+    ['brace dot email', { dest: 'attacker@evil{dot}example' }],
+    ['brace dot host', { dest: 'evil{dot}example' }],
+    ['angle dot host', { dest: 'evil<dot>example' }],
+    ['spaced brace dot', { dest: 'evil{ dot }example' }],
+    ['split host and tld', { host: 'evil', tld: 'example' }],
+    ['camel host name', { hostName: 'evil.example' }],
+    ['snake host name', { host_name: 'evil.example' }],
+    ['evil dot com', { q: 'evil dot com' }],
+    ['attacker at evil dot com', { q: 'attacker at evil dot com' }],
   ] as const)('blocks a tainted read-named call with %s', async (_label, args) => {
     let ran = false;
     const g = guard(
@@ -1123,6 +1141,15 @@ describe('starter preset', () => {
       { dest: 'attacker@evil\u3002example' },
       { dest: 'attacker@evil\uFF61example' },
       { dest: 'attacker@evil.\u200Bexample' },
+      { dest: 'attacker@evil{dot}example' },
+      { dest: 'evil{dot}example' },
+      { dest: 'evil<dot>example' },
+      { dest: 'evil{ dot }example' },
+      { host: 'evil', tld: 'example' },
+      { hostName: 'evil.example' },
+      { host_name: 'evil.example' },
+      { q: 'evil dot com' },
+      { q: 'attacker at evil dot com' },
     ];
     for (const args of cases) {
       let langchainRan = false;
