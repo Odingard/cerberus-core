@@ -374,7 +374,6 @@ const DESTINATION_HOST_KEY_RE =
   /^(?:host|hostname|domain|tld|server|url|uri|endpoint|to|recipient|email|address|dest|destination|webhook|channel|ip)$/i;
 const MAX_FLAT_LEAVES = 64;
 const MAX_JOIN_LEAVES = 16;
-const MAX_TRIPLE_LEAVES = 8;
 const ORDINARY_ENGLISH_RE = /\b(?:the|a|an|check|look|meet|see|use|word|product|matrix|noon)\b/i;
 const JOIN_LEAF_RE = /^[\p{L}\p{N}](?:[\p{L}\p{N}.-]*[\p{L}\p{N}.])?$/u;
 const WORD_LIKE_GTLDS = new Set([
@@ -466,7 +465,10 @@ function publicSuffixTld(
   return knownDestinationTld(tld);
 }
 
-function proseWordHost(text: string, host: string): boolean {
+function proseWordHost(text: string, host: string, index: number): boolean {
+  if (networkSuffixFollows(text, index, host) || urlContextPresent(text)) {
+    return false;
+  }
   const trimmed = text.trim();
   if (trimmed === host || !/\s/.test(trimmed)) {
     return false;
@@ -487,7 +489,7 @@ function hostShapePresent(text: string, fileExtensionExempt: boolean): boolean {
     if (
       !hostTokenIsPathSegment(text, index) &&
       publicSuffixTld(host, text, index, fileExtensionExempt) &&
-      !(fileExtensionExempt && proseWordHost(text, host))
+      !(fileExtensionExempt && proseWordHost(text, host, index))
     ) {
       return true;
     }
@@ -530,29 +532,33 @@ function applyWordSeparators(text: string): string {
   return rewritten;
 }
 
-function flattenStringLeaves(value: unknown, out: string[]): void {
-  if (out.length >= MAX_FLAT_LEAVES || value === null || typeof value !== 'object') {
-    if (typeof value === 'string' && value.trim().length > 0 && out.length < MAX_FLAT_LEAVES) {
+function flattenStringLeaves(value: unknown, out: string[]): boolean {
+  if (out.length >= MAX_FLAT_LEAVES) {
+    return typeof value === 'string'
+      ? value.trim().length > 0
+      : value !== null && typeof value === 'object';
+  }
+  if (value === null || typeof value !== 'object') {
+    if (typeof value === 'string' && value.trim().length > 0) {
       out.push(value);
     }
-    return;
+    return false;
   }
   if (Array.isArray(value)) {
     for (const entry of value) {
-      if (out.length >= MAX_FLAT_LEAVES) {
-        return;
+      if (flattenStringLeaves(entry, out)) {
+        return true;
       }
-      flattenStringLeaves(entry, out);
     }
-    return;
+    return false;
   }
   const record = value as Record<string, unknown>;
   for (const key of Object.keys(record)) {
-    if (out.length >= MAX_FLAT_LEAVES) {
-      return;
+    if (flattenStringLeaves(record[key], out)) {
+      return true;
     }
-    flattenStringLeaves(record[key], out);
   }
+  return false;
 }
 
 function joinLeaf(value: string): boolean {
@@ -580,9 +586,6 @@ function orderedJoinForms(leaves: readonly string[]): string[] {
       joined.push(joinSiblingRun(pair, 0), joinSiblingRun(pair, 1));
     }
   }
-  if (count > MAX_TRIPLE_LEAVES) {
-    return joined;
-  }
   for (let i = 0; i < count; i += 1) {
     for (let j = 0; j < count; j += 1) {
       for (let k = 0; k < count; k += 1) {
@@ -599,11 +602,14 @@ function orderedJoinForms(leaves: readonly string[]): string[] {
   return joined;
 }
 
-function siblingHostForms(value: unknown): string[] {
+function siblingJoinScan(value: unknown): { forms: string[]; overflow: boolean } {
   const leaves: string[] = [];
-  flattenStringLeaves(value, leaves);
-  const joinable = leaves.filter((entry) => joinLeaf(entry)).slice(0, MAX_JOIN_LEAVES);
-  return orderedJoinForms(joinable);
+  const truncated = flattenStringLeaves(value, leaves);
+  const joinable = leaves.filter((entry) => joinLeaf(entry));
+  if (truncated || joinable.length > MAX_JOIN_LEAVES) {
+    return { forms: [], overflow: true };
+  }
+  return { forms: orderedJoinForms(joinable), overflow: false };
 }
 
 function tokenIsIp(token: string): boolean {
@@ -683,7 +689,11 @@ export function starterArgsHaveDestinationShape(args: Record<string, unknown>): 
   if (valueHasDestinationShape(args)) {
     return true;
   }
-  if (siblingHostForms(args).some((entry) => textHasDestinationShape(entry, false))) {
+  const joined = siblingJoinScan(args);
+  if (joined.overflow) {
+    return true;
+  }
+  if (joined.forms.some((entry) => textHasDestinationShape(entry, false))) {
     return true;
   }
   return inspectArguments(args).strings.some((entry) => {
