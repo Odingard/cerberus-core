@@ -37,9 +37,9 @@ follows [Semantic Versioning](https://semver.org/).
   2000 ms and is configurable with `decodeBudgetMs`. The budget covers
   only canonicalize and match work, and that work finishes before the
   host tool runs. A write that reaches the budget does not land. Decode
-  is uniform across hex, base64, URI, quoted-printable, gzip, zlib, raw
-  deflate, and brotli, including nested encodings inside hash documents
-  and JSON keys.
+  is uniform across hex, base64, base32, URI, quoted-printable, HTML
+  entities, JavaScript escapes, gzip, zlib, raw deflate, and brotli,
+  including nested encodings inside hash documents and JSON keys.
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
   Destination rules can redact one sink and allow another. Audit records keep

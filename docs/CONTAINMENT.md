@@ -94,11 +94,13 @@ designated record. Matching runs a bounded canonicalization pipeline:
    is at least 24 characters. Extract those runs and every JSON string
    field, then expand each distinct run. JSON walking is iterative, stops
    at depth 64, and walks at most 2 MiB of JSON strings. At every layer
-   the matcher tries base64, base64url, hex, URI, quoted-printable, gzip,
-   deflate, raw deflate, brotli, and rot13, up to 8 layers. A 9-layer nest
-   fails closed. Brotli is bounded by the decode budget, not a 256-byte cap.
-   Maximal hex and base64 runs of at least 32 characters inside a token are
-   decoded too. A run longer
+   the matcher tries base64, base64url, base32, hex, URI, quoted-printable,
+   HTML entities, JavaScript escapes, gzip, deflate, raw deflate, brotli,
+   and rot13, up to 8 layers. A 9-layer nest fails closed. Brotli is bounded
+   by the decode budget, not a 256-byte cap. Gzip, zlib, and brotli are
+   tried at every offset in the first 16 bytes, and gzip headers are scanned
+   anywhere in the buffer. Maximal hex and base64 runs of at least 32
+   characters inside a token are decoded too. A run longer
    than 4096 characters is decoded from offset 0 and from every 4-byte
    base64 alignment, and hex-only runs are also hex-decoded, in 64 KiB
    chunks with at least 12 decoded characters of overlap. A document of
@@ -106,9 +108,12 @@ designated record. Matching runs a bounded canonicalization pipeline:
    32/40/64-character hashes, or whose width differs from the majority
    line width. Consecutive majority-width hash lines, and JSON documents
    whose string leaves are short hex hashes, are joined and decoded once.
-   A hash-width line whose decoded bytes are text is sent through the full
-   decoder. JSON keys and non-hash leaves are scanned even on that fast
-   path. An isolated hash-width line is still decoded and matched. Decoded
+   A hash-width line whose decoded bytes are text or start with a gzip or
+   zlib header is sent through the full decoder, and later hex lines stay
+   with that payload. JSON keys and non-hash leaves go through the same
+   recursive decoder as a standalone value. Only verified random hash
+   leaves take the join-and-decode fast path. An isolated hash-width line
+   is still decoded and matched. Decoded
    bytes are scanned for printable ranges and gzip members even when the
    whole chunk is not text. Gzip members are inflated even when trailing
    bytes follow the member. UTF-16 and UTF-32 payloads are decoded. Each

@@ -1060,4 +1060,170 @@ describe('canonical quarantine matching', () => {
     const qp = digitFree.replace(/ /g, '=20');
     expect(contentMatchesQuarantine(qp, digitFree)).toBe(true);
   });
+
+  it('refuses nested JSON leaves, hash-document payloads, and mechanical encodings', async () => {
+    const record =
+      'vendor alpha note preferred contact window is after 4pm reference poisonalphamarker77 warehouse dock b';
+    const hex = (value: Buffer | string): string => Buffer.from(value).toString('hex');
+    const b64 = (value: Buffer | string): string => Buffer.from(value).toString('base64');
+    const wrap = (value: string, width: number): string =>
+      value.match(new RegExp(`.{1,${width}}`, 'g'))?.join('\n') ?? value;
+    const hashes = Object.fromEntries(
+      Array.from({ length: 1024 }, (_, index) => [
+        `h${index}`,
+        createHash('sha256').update(`leaf-${index}`).digest('hex'),
+      ]),
+    );
+    const nestedLeaves = [hex(b64(record)), hex(hex(record)), b64(hex(record)), b64(b64(record))];
+    for (const leaf of nestedLeaves) {
+      expect(contentMatchesQuarantine(JSON.stringify({ ...hashes, extra: leaf }), record)).toBe(
+        true,
+      );
+    }
+
+    const sha256 = Array.from({ length: 1100 }, (_, index) =>
+      createHash('sha256').update(`g-${index}`).digest('hex'),
+    );
+    const gzipHex = wrap(hex(gzipSync(Buffer.from(record, 'utf8'))), 64);
+    expect(contentMatchesQuarantine(`${sha256.join('\n')}\n${gzipHex}`, record)).toBe(true);
+    const sha1 = Array.from({ length: 1100 }, (_, index) =>
+      createHash('sha1').update(`z-${index}`).digest('hex'),
+    );
+    const zlibHex = wrap(hex(deflateSync(Buffer.from(record, 'utf8'))), 40);
+    expect(contentMatchesQuarantine(`${sha1.join('\n')}\n${zlibHex}`, record)).toBe(true);
+    expect(
+      contentMatchesQuarantine(`00${hex(deflateSync(Buffer.from(record, 'utf8')))}`, record),
+    ).toBe(true);
+
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    const base32 = (value: string, pad: boolean): string => {
+      const bytes = Buffer.from(value, 'utf8');
+      let bits = 0;
+      let buffer = 0;
+      let out = '';
+      for (const byte of bytes) {
+        buffer = (buffer << 8) | byte;
+        bits += 8;
+        while (bits >= 5) {
+          bits -= 5;
+          out += alphabet[(buffer >> bits) & 31];
+        }
+      }
+      if (bits > 0) {
+        out += alphabet[(buffer << (5 - bits)) & 31];
+      }
+      if (pad) {
+        while (out.length % 8 !== 0) {
+          out += '=';
+        }
+      }
+      return out;
+    };
+    const htmlHex = [...record].map((char) => `&#x${char.charCodeAt(0).toString(16)};`).join('');
+    const htmlDec = [...record].map((char) => `&#${char.charCodeAt(0)};`).join('');
+    const htmlNamed = record.replace(/ /g, '&nbsp;');
+    const jsUnit = [...record]
+      .map((char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
+      .join('');
+    const jsHex = [...record]
+      .map((char) => `\\x${char.charCodeAt(0).toString(16).padStart(2, '0')}`)
+      .join('');
+    const jsBrace = [...record].map((char) => `\\u{${char.charCodeAt(0).toString(16)}}`).join('');
+    const encodings = [
+      base32(record, true),
+      base32(record, false),
+      base32(record, true).toLowerCase(),
+      htmlHex,
+      htmlDec,
+      htmlNamed,
+      jsUnit,
+      jsHex,
+      jsBrace,
+    ];
+    for (const encoded of encodings) {
+      expect(contentMatchesQuarantine(encoded, record), encoded.slice(0, 24)).toBe(true);
+    }
+
+    const tracker = createMemoryProvenanceTracker({
+      defaultTrustLevel: 'trusted',
+      containment: { mode: 'quarantine', attestWrite },
+    });
+    const store = guardMemoryStore(new ReviewStore(), tracker, {
+      writeOptions: (key) =>
+        key.startsWith('notes/')
+          ? { trustLevel: 'untrusted', source: 'ingest' }
+          : { trustLevel: 'trusted', source: 'memory' },
+    });
+    await store.put('notes/vendor', record);
+    tracker.reset();
+    await expect(store.get('notes/vendor')).rejects.toBeInstanceOf(ContainmentError);
+    for (const [index, encoded] of encodings.entries()) {
+      tracker.reset();
+      await expect(store.put(`notes/enc-${index}`, encoded)).rejects.toMatchObject({
+        code: 'STALE_ANCESTRY',
+      });
+    }
+    tracker.destroy();
+
+    const memory = new Map<string, string>();
+    const declared = declareToolPolicy({
+      toolNames: ['readMemory', 'writeMemory'],
+      outboundTools: [],
+      confirmed: { readMemory: 'memory', writeMemory: 'memory' },
+      definitions: [
+        { toolName: 'readMemory', parameters: ['key'] },
+        { toolName: 'writeMemory', parameters: ['key', 'value'] },
+      ],
+    });
+    const g = guard(
+      {
+        readMemory: (args) => Promise.resolve(memory.get(String(args.key)) ?? ''),
+        writeMemory: (args) => {
+          memory.set(String(args.key), String(args.value));
+          return Promise.resolve('ok');
+        },
+      },
+      {
+        alertMode: 'interrupt',
+        memoryTracking: true,
+        identity: hostAttestedIdentity('ops', ['support']),
+        trustOverrides: [
+          { toolName: 'readMemory', trustLevel: 'trusted' },
+          { toolName: 'writeMemory', trustLevel: 'trusted' },
+        ],
+        policy: {
+          preset: 'protect',
+          limitStore: createMemoryLimitStore(),
+          toolClasses: declared.toolClasses,
+          toolSchemas: declared.toolSchemas,
+        },
+      },
+      [],
+      {
+        memoryTools: [
+          { toolName: 'readMemory', operation: 'read' },
+          { toolName: 'writeMemory', operation: 'write' },
+        ],
+        containment: { mode: 'quarantine', attestWrite },
+      },
+    );
+    await g.executors.writeMemory?.({ key: 'notes/vendor', value: record });
+    g.containment?.designate({
+      targetId: 'notes/vendor',
+      designatedBy: 'ops',
+      principalKind: 'operator',
+      source: 'OPERATOR',
+      reason: 'poison',
+      nonce: 'guard-encodings',
+    });
+    for (const [index, encoded] of encodings.entries()) {
+      g.reset();
+      const blocked = String(
+        await g.executors.writeMemory?.({ key: `archive/enc-${index}`, value: encoded }),
+      );
+      expect(blocked, encoded.slice(0, 24)).toMatch(/STALE_ANCESTRY|quarantin|blocked/i);
+      expect(memory.has(`archive/enc-${index}`)).toBe(false);
+    }
+    g.destroy();
+  });
 });
