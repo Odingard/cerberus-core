@@ -41,6 +41,8 @@ import { resolveCapabilityClass } from '../policy/classify.js';
 import { resolveToolSchema } from '../policy/resolve-schema.js';
 import { inspectOutput } from '../policy/inspect-output.js';
 import type { InspectOutputResult } from '../policy/inspect-output.js';
+import { createContainmentEngine } from '../containment/engine.js';
+import type { ContainmentEngine } from '../containment/types.js';
 
 function resolveSnapshotSecret(config: CerberusConfig): string {
   if (config.snapshotSecret !== undefined && config.snapshotSecret.length > 0) {
@@ -135,6 +137,8 @@ export interface GuardResult {
   readonly graph?: ContaminationGraph;
   /** Provenance ledger (present when memoryTracking is enabled). */
   readonly ledger?: ProvenanceLedger;
+  /** Containment engine (present when `memory.containment.mode` is `quarantine`). */
+  readonly containment?: ContainmentEngine;
   /**
    * Tool coverage report for this guard() invocation: per-tool L1/L3/L4
    * coverage, the tools declared in config but never wrapped (their protection
@@ -282,6 +286,10 @@ export function guard(
     ? (memoryOptions?.ledger ??
       createInMemoryLedger(memoryOptions?.dbPath ? { dbPath: memoryOptions.dbPath } : {}))
     : undefined;
+  const containment =
+    useMemory && graph !== undefined && config.memory?.containment?.mode === 'quarantine'
+      ? createContainmentEngine(graph, config.memory.containment)
+      : undefined;
 
   const wrappedExecutors: Record<string, ToolExecutorFn> = {};
 
@@ -310,6 +318,7 @@ export function guard(
       ledger,
       recorder,
       approvalRuntime,
+      containment,
     );
     const schema = resolveToolSchema(toolName, config.policy);
     const capability =
@@ -423,6 +432,7 @@ export function guard(
     checkpoint,
     ...(graph ? { graph } : {}),
     ...(ledger ? { ledger } : {}),
+    ...(containment ? { containment } : {}),
     coverage,
     destroy,
     registerTool,

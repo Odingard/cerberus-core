@@ -11,6 +11,7 @@ import type { VerdictWeightConfig } from '../intelligence-validation/types.js';
 import type { Signer, SignerVerifier, Verifier } from '../crypto/signer.js';
 import type { RelevanceScorer } from '../layers/read-relevance.js';
 import type { ApprovalFacts, IdentityConfig, PolicyConfig } from '../policy/types.js';
+import type { MemoryContainmentConfig } from '../containment/types.js';
 
 export type {
   IdentityConfig,
@@ -234,6 +235,15 @@ export interface CerberusConfig {
 
   /** Enable Layer 4 memory contamination tracking. Default: false. */
   readonly memoryTracking?: boolean;
+
+  /**
+   * Opt-in memory features. `containment.mode: 'quarantine'` seals an L4
+   * seed and its descendants and refuses only those reads. Omitted = off,
+   * byte-identical to a guard with no containment config.
+   */
+  readonly memory?: {
+    readonly containment?: MemoryContainmentConfig;
+  };
 
   /**
    * Read-relevance (content-derivation) gate for the L4 observed-read →

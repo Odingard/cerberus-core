@@ -406,6 +406,16 @@ export {
   defaultStoreContent,
   langGraphNodeId,
 } from './adapters/memory-store.js';
+export { createContainmentEngine, createMemoryContainmentStore } from './containment/index.js';
+export type {
+  ContainmentEngine,
+  ContainmentReceipt,
+  ContainmentStore,
+  DesignationRequest,
+  MemoryContainmentConfig,
+  ReleaseRequest,
+  RootAttestation,
+} from './containment/index.js';
 export type {
   MemoryProvenanceTracker,
   MemoryProvenanceTrackerOptions,

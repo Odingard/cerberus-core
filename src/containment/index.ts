@@ -1,0 +1,33 @@
+export {
+  createContainmentEngine,
+  parseRootAttestation,
+  parseRecordCriticality,
+  observedWriteDeps,
+} from './engine.js';
+export { createMemoryContainmentStore } from './store.js';
+export type {
+  ContainmentActionResult,
+  ContainmentAuthorization,
+  ContainmentAuthorizationRequest,
+  ContainmentAuthorizer,
+  ContainmentEngine,
+  ContainmentHealth,
+  ContainmentPrincipalType,
+  ContainmentReadDecision,
+  ContainmentReceipt,
+  ContainmentSnapshot,
+  ContainmentStatusCode,
+  ContainmentStore,
+  ContainmentWriteDecision,
+  ContinuityKind,
+  ContinuityRecord,
+  Designation,
+  DesignationRequest,
+  DesignationSource,
+  MemoryContainmentConfig,
+  QuarantineLogEntry,
+  QuarantineLogKind,
+  RecordCriticality,
+  ReleaseRequest,
+  RootAttestation,
+} from './types.js';

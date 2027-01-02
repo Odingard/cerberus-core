@@ -130,6 +130,17 @@ export function validateCerberusConfig(
     );
   }
 
+  if (config.memory?.containment !== undefined) {
+    if (config.memory.containment.mode !== 'quarantine') {
+      throw new Error('[Cerberus Config] "memory.containment.mode" must be "quarantine".');
+    }
+    if (config.memoryTracking !== true) {
+      throw new Error(
+        '[Cerberus Config] "memory.containment" requires "memoryTracking" so L4 can designate a seed.',
+      );
+    }
+  }
+
   const outboundTools = options.outboundTools ?? [];
   const wrappedTools = options.wrappedTools ?? [];
   const labeledTools = new Set(trustOverrides.map((override) => override.toolName));

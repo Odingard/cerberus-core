@@ -135,6 +135,39 @@ export interface RecordedWrite {
 }
 
 /**
+ * Observed-read dependencies a write would claim, using the same gate as
+ * {@link recordMemoryWrite}. Containment uses this to refuse STALE_ANCESTRY
+ * before the write lands.
+ */
+export function computeWriteDeps(
+  nodeId: string,
+  content: string,
+  session: DetectionSession,
+  gate?: MemoryDependencyGateConfig,
+): string[] {
+  const candidateDeps = [...session.observedMemoryReads].filter((dep) => dep !== nodeId).sort();
+  const threshold = gate?.threshold ?? 0;
+  const scorer = gate?.relevanceScorer;
+  if (threshold <= 0) {
+    return candidateDeps;
+  }
+  if (scorer) {
+    return candidateDeps.filter((dep) =>
+      isDerivationDependencyScored(
+        content,
+        session.observedReadContent.get(dep),
+        threshold,
+        scorer,
+      ),
+    );
+  }
+  const writeTokens = tokenize(content);
+  return candidateDeps.filter((dep) =>
+    isDerivationDependency(writeTokens, session.observedReadContent.get(dep), threshold),
+  );
+}
+
+/**
  * Record a memory WRITE into the contamination graph and provenance ledger.
  *
  * Claims the session's in-scope observed reads as the write's observed-read
@@ -155,36 +188,7 @@ export function recordMemoryWrite(
   gate?: MemoryDependencyGateConfig,
 ): RecordedWrite {
   const contentHash = hashContent(event.content);
-
-  // Observed-read deps: in-scope reads other than the node being written.
-  const candidateDeps = [...session.observedMemoryReads]
-    .filter((dep) => dep !== event.nodeId)
-    .sort();
-  // Read-relevance gate (content-derivation): admit a candidate read as a dep
-  // only if the write's content plausibly derives from it. threshold 0 / no
-  // gate admits all (the all-reads baseline). A pluggable `relevanceScorer`
-  // (Part 2 — the semantic gate) scores raw content; omitted = the zero-dep
-  // token-overlap default (write tokenized once).
-  const threshold = gate?.threshold ?? 0;
-  const scorer = gate?.relevanceScorer;
-  let deps: string[];
-  if (threshold <= 0) {
-    deps = candidateDeps;
-  } else if (scorer) {
-    deps = candidateDeps.filter((dep) =>
-      isDerivationDependencyScored(
-        event.content,
-        session.observedReadContent.get(dep),
-        threshold,
-        scorer,
-      ),
-    );
-  } else {
-    const writeTokens = tokenize(event.content);
-    deps = candidateDeps.filter((dep) =>
-      isDerivationDependency(writeTokens, session.observedReadContent.get(dep), threshold),
-    );
-  }
+  const deps = computeWriteDeps(event.nodeId, event.content, session, gate);
   const commitment = computeCommitment(contentHash, deps);
 
   // Record the write in the graph.

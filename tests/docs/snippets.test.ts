@@ -28,7 +28,7 @@ interface Snippet {
 }
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const FILES = ['README.md', 'docs/MIGRATION-POLICY.md'] as const;
+const FILES = ['README.md', 'docs/MIGRATION-POLICY.md', 'docs/CONTAINMENT.md'] as const;
 
 interface LocatedFence extends Fence {
   readonly start: number;

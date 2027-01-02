@@ -25,8 +25,10 @@ import {
   type L2ProvenanceOptions,
 } from '../layers/l2-tagger.js';
 import { classifyOutboundIntent } from '../layers/l3-classifier.js';
-import { checkMemoryContamination } from '../layers/l4-memory.js';
+import { checkMemoryContamination, computeWriteDeps } from '../layers/l4-memory.js';
 import { extractNodeId, defaultExtractContent } from '../layers/l4-memory.js';
+import { parseRecordCriticality, parseRootAttestation } from '../containment/engine.js';
+import type { ContainmentEngine } from '../containment/types.js';
 import type { MemoryToolConfig } from '../layers/l4-memory.js';
 import type { MemoryTraceRecorder } from '../middleware/trace-capture.js';
 import type { ContaminationGraph } from '../graph/contamination.js';
@@ -168,6 +170,7 @@ export function interceptToolCall(
   ledger?: ProvenanceLedger,
   recorder?: MemoryTraceRecorder,
   approvalRuntime?: ApprovalRuntime,
+  containment?: ContainmentEngine,
 ): ToolExecutorFn {
   const trustOverrides = effectiveTrustOverrides(toolName, config, config.trustOverrides ?? []);
   const isOutboundTool = outboundTools.some((name) => toolNamesMatch(name, toolName));
@@ -722,6 +725,81 @@ export function interceptToolCall(
       return formatBlockedToolMessage(blockedOutcome);
     }
 
+    const memoryTool = memoryTools?.find((tool) => tool.toolName === toolName);
+    if (containment !== undefined && memoryTool !== undefined) {
+      const pendingNodeId = extractNodeId(policyGate.executionArgs, memoryTool);
+      if (pendingNodeId !== undefined && memoryTool.operation === 'read') {
+        const readDecision = containment.decideRead(pendingNodeId);
+        if (!readDecision.allowed && readDecision.receipt !== undefined) {
+          const blockedAssessment: RiskAssessment = {
+            ...preflightAssessment,
+            action: 'interrupt',
+          };
+          const blockedOutcome = finalizeAssessment(
+            blockedAssessment,
+            turnId,
+            startMs,
+            [],
+            false,
+            'preflight',
+            {
+              effect: 'deny',
+              held: false,
+              reason: `quarantined record ${readDecision.receipt.recordId} (${readDecision.receipt.reason}; designation ${readDecision.receipt.designationId || 'none'})`,
+            },
+          );
+          return formatBlockedToolMessage(blockedOutcome);
+        }
+        if (
+          readDecision.allowed &&
+          readDecision.continuityValue !== undefined &&
+          readDecision.receipt !== undefined
+        ) {
+          finalizeAssessment(preflightAssessment, turnId, startMs, [], false, 'preflight', {
+            effect: 'allow',
+            held: false,
+            reason: readDecision.receipt.reason,
+          });
+          return containment.formatContinuityValue(
+            readDecision.receipt,
+            readDecision.continuityValue,
+          );
+        }
+      }
+      if (pendingNodeId !== undefined && memoryTool.operation === 'write') {
+        const extractContent = memoryTool.extractContent ?? defaultExtractContent;
+        const pendingContent = extractContent(policyGate.executionArgs, '');
+        const deps = computeWriteDeps(
+          pendingNodeId,
+          pendingContent,
+          session,
+          config.memoryDependencyGate,
+        );
+        const attestation = parseRootAttestation(policyGate.executionArgs);
+        const writeDecision = containment.decideWrite({
+          nodeId: pendingNodeId,
+          deps,
+          ...(attestation !== undefined ? { rootAttestation: attestation } : {}),
+        });
+        if (!writeDecision.allowed && writeDecision.receipt !== undefined) {
+          const blockedOutcome = finalizeAssessment(
+            { ...preflightAssessment, action: 'interrupt' },
+            turnId,
+            startMs,
+            [],
+            false,
+            'preflight',
+            {
+              effect: 'deny',
+              held: false,
+              reason: `${writeDecision.receipt.code}: ${writeDecision.receipt.reason} (record ${writeDecision.receipt.recordId}; designation ${writeDecision.receipt.designationId || 'none'})`,
+            },
+          );
+          return formatBlockedToolMessage(blockedOutcome);
+        }
+      }
+    }
+
     // Execute the tool
     const rawResult = await executor(policyGate.executionArgs);
     const result = await collectToolResult(rawResult, config);
@@ -895,6 +973,7 @@ export function interceptToolCall(
     }
 
     // L4: Memory contamination detection (optional — skip if not configured)
+    let containedRead = false;
     if (graph && ledger && memoryTools && memoryTools.length > 0) {
       const l4Signal = checkMemoryContamination(
         ctx,
@@ -907,7 +986,39 @@ export function interceptToolCall(
       );
       if (l4Signal) {
         signals.push(l4Signal);
-        recordSignal(session, l4Signal);
+        if (containment !== undefined) {
+          containment.designateFromL4({
+            nodeId: l4Signal.nodeId,
+            contaminationSource: l4Signal.contaminationSource,
+            sessionId: l4Signal.sessionId,
+            timestamp: l4Signal.timestamp,
+          });
+          containedRead = true;
+        } else {
+          recordSignal(session, l4Signal);
+        }
+      }
+      if (containment !== undefined) {
+        const written = memoryTools.find((tool) => tool.toolName === toolName);
+        if (written?.operation === 'write') {
+          const writtenId = extractNodeId(ctx.toolArguments, written);
+          if (writtenId !== undefined) {
+            const stored = parseRecordCriticality(ctx.toolArguments);
+            if (stored !== undefined) {
+              containment.recordCriticality(writtenId, stored);
+            }
+            const extractContent = written.extractContent ?? defaultExtractContent;
+            containment.admitDerivedWrite(
+              writtenId,
+              computeWriteDeps(
+                writtenId,
+                extractContent(ctx.toolArguments, result),
+                session,
+                config.memoryDependencyGate,
+              ),
+            );
+          }
+        }
       }
     }
 
@@ -973,6 +1084,18 @@ export function interceptToolCall(
     // Protect-mode outbound decisions already ran in the pre-execution gate.
     if (outcome.blocked) {
       return formatBlockedToolMessage(outcome);
+    }
+
+    if (containedRead && containment !== undefined) {
+      const readTool = memoryTools?.find((tool) => tool.toolName === toolName);
+      const readId =
+        readTool !== undefined ? extractNodeId(ctx.toolArguments, readTool) : undefined;
+      const decision = readId !== undefined ? containment.decideRead(readId) : undefined;
+      if (decision?.continuityValue !== undefined && decision.receipt !== undefined) {
+        return containment.formatContinuityValue(decision.receipt, decision.continuityValue);
+      }
+      const designationId = decision?.receipt?.designationId ?? '';
+      return `[Cerberus] Tool call blocked after execution — quarantined record ${readId ?? 'unknown'} (contained L4 hit; designation ${designationId || 'none'})`;
     }
 
     return result;

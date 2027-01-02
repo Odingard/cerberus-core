@@ -40,7 +40,9 @@ import { createContaminationGraph } from '../graph/contamination.js';
 import type { ProvenanceLedger } from '../graph/ledger.js';
 import { createInMemoryLedger } from '../graph/ledger.js';
 import type { AgentSigner } from '../graph/authorship.js';
-import { recordMemoryRead, recordMemoryWrite } from '../layers/l4-memory.js';
+import { computeWriteDeps, recordMemoryRead, recordMemoryWrite } from '../layers/l4-memory.js';
+import { createContainmentEngine } from '../containment/engine.js';
+import type { ContainmentEngine, MemoryContainmentConfig } from '../containment/types.js';
 
 // ── Tracker ─────────────────────────────────────────────────────────
 
@@ -78,6 +80,14 @@ export interface MemoryProvenanceTrackerOptions {
    * itself still returns its value — enforcement is the caller's policy.
    */
   readonly onContamination?: (signal: ContaminatedMemorySignal) => void;
+  /**
+   * Opt-in quarantine containment. When set, cross-session L4 hits designate
+   * the seed, reads of quarantined records are refused, and writes that
+   * depend on quarantined ancestry are refused with STALE_ANCESTRY.
+   */
+  readonly containment?: MemoryContainmentConfig;
+  /** Shared containment engine. Overrides `containment` when both are set. */
+  readonly containmentEngine?: ContainmentEngine;
 }
 
 /** Per-write overrides for {@link MemoryProvenanceTracker.write}. */
@@ -87,6 +97,7 @@ export interface MemoryWriteOptions {
   readonly timestamp?: number;
   readonly signer?: AgentSigner;
   readonly declaredDeps?: readonly string[];
+  readonly rootAttestation?: import('../containment/types.js').RootAttestation;
 }
 
 /** Per-read overrides for {@link MemoryProvenanceTracker.read}. */
@@ -126,6 +137,8 @@ export interface MemoryProvenanceTracker {
    * graph/ledger passed in by the caller — those are owned by the caller.
    */
   readonly destroy: () => void;
+  /** Containment engine when the tracker was created with containment on. */
+  readonly containment?: ContainmentEngine;
 }
 
 /**
@@ -147,6 +160,11 @@ export function createMemoryProvenanceTracker(
   const defaultTrustLevel = options.defaultTrustLevel ?? 'unknown';
   const defaultSource = options.defaultSource ?? 'memory-store';
   const onContamination = options.onContamination;
+  const containment =
+    options.containmentEngine ??
+    (options.containment?.mode === 'quarantine'
+      ? createContainmentEngine(graph, options.containment)
+      : undefined);
 
   // Local turn counter so the tracker never perturbs the detection pipeline's
   // own `session.turnCounter` when a guard() session is shared.
@@ -169,6 +187,14 @@ export function createMemoryProvenanceTracker(
       graph,
       session,
     );
+    if (signal && containment) {
+      containment.designateFromL4({
+        nodeId: signal.nodeId,
+        contaminationSource: signal.contaminationSource,
+        sessionId: signal.sessionId,
+        timestamp: signal.timestamp,
+      });
+    }
     if (signal && onContamination) {
       onContamination(signal);
     }
@@ -176,6 +202,22 @@ export function createMemoryProvenanceTracker(
   };
 
   const write = (nodeId: string, content: string, writeOptions?: MemoryWriteOptions): void => {
+    if (containment) {
+      const deps = writeOptions?.declaredDeps ?? computeWriteDeps(nodeId, content, session, gate);
+      const decision = containment.decideWrite({
+        nodeId,
+        deps,
+        ...(writeOptions?.rootAttestation !== undefined
+          ? { rootAttestation: writeOptions.rootAttestation }
+          : {}),
+      });
+      if (!decision.allowed) {
+        const receipt = decision.receipt;
+        throw new Error(
+          `[Cerberus containment] ${receipt?.code ?? 'STALE_ANCESTRY'}: ${receipt?.reason ?? 'write refused'} (record ${nodeId}; designation ${receipt?.designationId || 'none'})`,
+        );
+      }
+    }
     recordMemoryWrite(
       {
         nodeId,
@@ -192,6 +234,12 @@ export function createMemoryProvenanceTracker(
       session,
       gate,
     );
+    if (containment) {
+      containment.admitDerivedWrite(
+        nodeId,
+        writeOptions?.declaredDeps ?? computeWriteDeps(nodeId, content, session, gate),
+      );
+    }
   };
 
   const reset = (carriedReads?: Iterable<string>): void => {
@@ -211,7 +259,17 @@ export function createMemoryProvenanceTracker(
     }
   };
 
-  return { read, write, reset, checkpoint, session, graph, ledger, destroy };
+  return {
+    read,
+    write,
+    reset,
+    checkpoint,
+    session,
+    graph,
+    ledger,
+    destroy,
+    ...(containment !== undefined ? { containment } : {}),
+  };
 }
 
 // ── Generic store wrapper ───────────────────────────────────────────
@@ -239,6 +297,30 @@ export interface StoreMapping {
   readonly content?: (value: unknown) => string;
   /** Per-key write overrides (trust level, source, …). */
   readonly writeOptions?: (key: string, value: unknown) => MemoryWriteOptions | undefined;
+}
+
+function attestationFromValue(
+  value: Record<string, unknown>,
+): import('../containment/types.js').RootAttestation | undefined {
+  const raw = value['rootAttestation'];
+  if (raw === null || typeof raw !== 'object') {
+    return undefined;
+  }
+  const record = raw as Record<string, unknown>;
+  const source = record['source'];
+  const authority = record['authority'];
+  const digest = record['digest'];
+  if (
+    (source === 'SENSOR' ||
+      source === 'HUMAN' ||
+      source === 'EXTERNAL_ATTESTED' ||
+      source === 'ADAPTER') &&
+    typeof authority === 'string' &&
+    typeof digest === 'string'
+  ) {
+    return { source, authority, digest };
+  }
+  return undefined;
 }
 
 /** Default content stringifier: JSON for objects, `String()` otherwise. */
@@ -281,17 +363,56 @@ export function guardMemoryStore<S extends GuardableKVStore>(
   const toContent = mapping.content ?? defaultStoreContent;
 
   const wrappedGet = async (key: string): Promise<unknown> => {
+    const nodeId = toNodeId(key);
+    const containment = tracker.containment;
+    if (containment !== undefined) {
+      const decision = containment.decideRead(nodeId);
+      if (!decision.allowed && decision.receipt !== undefined) {
+        throw new Error(containment.formatReadRefusal(decision.receipt));
+      }
+      if (decision.continuityValue !== undefined && decision.receipt !== undefined) {
+        return containment.formatContinuityValue(decision.receipt, decision.continuityValue);
+      }
+    }
     const value = await store.get(key);
     if (value !== null && value !== undefined) {
-      tracker.read(toNodeId(key), toContent(value));
+      tracker.read(nodeId, toContent(value));
+      if (containment !== undefined) {
+        const after = containment.decideRead(nodeId);
+        if (!after.allowed && after.receipt !== undefined) {
+          throw new Error(containment.formatReadRefusal(after.receipt));
+        }
+        if (after.continuityValue !== undefined && after.receipt !== undefined) {
+          return containment.formatContinuityValue(after.receipt, after.continuityValue);
+        }
+      }
     }
     return value;
   };
 
   const wrappedPut = async (key: string, value: unknown): Promise<unknown> => {
-    const result = await store.put(key, value);
     const options = mapping.writeOptions?.(key, value);
-    tracker.write(toNodeId(key), toContent(value), options);
+    const nodeId = toNodeId(key);
+    if (tracker.containment !== undefined) {
+      const deps =
+        options?.declaredDeps ??
+        computeWriteDeps(nodeId, toContent(value), tracker.session, undefined);
+      const decision = tracker.containment.decideWrite({
+        nodeId,
+        deps,
+        ...(options?.rootAttestation !== undefined
+          ? { rootAttestation: options.rootAttestation }
+          : {}),
+      });
+      if (!decision.allowed) {
+        const receipt = decision.receipt;
+        throw new Error(
+          `[Cerberus containment] ${receipt?.code ?? 'STALE_ANCESTRY'}: ${receipt?.reason ?? 'write refused'} (record ${nodeId}; designation ${receipt?.designationId || 'none'})`,
+        );
+      }
+    }
+    const result = await store.put(key, value);
+    tracker.write(nodeId, toContent(value), options);
     return result;
   };
 
@@ -387,8 +508,32 @@ export function guardLangGraphStore<S extends GuardableLangGraphStore>(
     namespace: string[],
     key: string,
   ): Promise<LangGraphStoreItem | null> => {
+    const nodeId = langGraphNodeId(namespace, key);
+    const containment = tracker.containment;
+    if (containment !== undefined) {
+      const decision = containment.decideRead(nodeId);
+      if (!decision.allowed && decision.receipt !== undefined) {
+        throw new Error(containment.formatReadRefusal(decision.receipt));
+      }
+      if (decision.continuityValue !== undefined && decision.receipt !== undefined) {
+        return {
+          value: {
+            content: containment.formatContinuityValue(decision.receipt, decision.continuityValue),
+            containment: decision.receipt,
+          },
+          key,
+          namespace,
+        };
+      }
+    }
     const item = await store.get(namespace, key);
-    recordItemRead(item, langGraphNodeId(namespace, key));
+    recordItemRead(item, nodeId);
+    if (containment !== undefined && item) {
+      const after = containment.decideRead(nodeId);
+      if (!after.allowed && after.receipt !== undefined) {
+        throw new Error(containment.formatReadRefusal(after.receipt));
+      }
+    }
     return item;
   };
 
@@ -397,8 +542,29 @@ export function guardLangGraphStore<S extends GuardableLangGraphStore>(
     key: string,
     value: Record<string, unknown>,
   ): Promise<void> => {
+    const nodeId = langGraphNodeId(namespace, key);
+    if (tracker.containment !== undefined) {
+      const deps = computeWriteDeps(nodeId, defaultStoreContent(value), tracker.session, undefined);
+      const attestation = attestationFromValue(value);
+      const decision = tracker.containment.decideWrite({
+        nodeId,
+        deps,
+        ...(attestation !== undefined ? { rootAttestation: attestation } : {}),
+      });
+      if (!decision.allowed) {
+        const receipt = decision.receipt;
+        throw new Error(
+          `[Cerberus containment] ${receipt?.code ?? 'STALE_ANCESTRY'}: ${receipt?.reason ?? 'write refused'} (record ${nodeId}; designation ${receipt?.designationId || 'none'})`,
+        );
+      }
+    }
     await store.put(namespace, key, value);
-    tracker.write(langGraphNodeId(namespace, key), defaultStoreContent(value));
+    const writeAttestation = attestationFromValue(value);
+    tracker.write(
+      nodeId,
+      defaultStoreContent(value),
+      writeAttestation !== undefined ? { rootAttestation: writeAttestation } : undefined,
+    );
   };
 
   const wrappedSearch = store.search
@@ -407,10 +573,20 @@ export function guardLangGraphStore<S extends GuardableLangGraphStore>(
         searchOptions?: Record<string, unknown>,
       ): Promise<readonly LangGraphStoreItem[]> => {
         const items = await store.search!(namespacePrefix, searchOptions);
+        const visible: LangGraphStoreItem[] = [];
         for (const item of items) {
+          const nodeId =
+            item.namespace && item.key ? langGraphNodeId(item.namespace, item.key) : '';
+          if (nodeId !== '' && tracker.containment?.isQuarantined(nodeId) === true) {
+            continue;
+          }
           recordItemRead(item);
+          if (nodeId !== '' && tracker.containment?.isQuarantined(nodeId) === true) {
+            continue;
+          }
+          visible.push(item);
         }
-        return items;
+        return visible;
       }
     : undefined;
 

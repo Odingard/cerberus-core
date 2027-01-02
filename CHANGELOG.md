@@ -7,6 +7,10 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Opt-in memory containment (`memory.containment.mode: 'quarantine'`): L4 or
+  operator designation, blast-radius quarantine, scoped read refusal,
+  last-clean checkpoint continuity, and a hash-chained quarantine log.
+  Off by default.
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
   Destination rules can redact one sink and allow another. Audit records keep
