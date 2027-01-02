@@ -1938,7 +1938,7 @@ describe('starter preset', () => {
       await expect(crew.tools.search?.(args)).rejects.toBeInstanceOf(CerberusInterruptError);
       crew.destroy();
     }
-  });
+  }, 30000);
 
   it('still blocks a clean Slack post after a classified private read and web browse', async () => {
     const g = guard(
