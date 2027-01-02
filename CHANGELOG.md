@@ -33,13 +33,14 @@ follows [Semantic Versioning](https://semver.org/).
   those reads. Default remains off. Phase 1 is in-memory: no durable ledger,
   signed quorum, or successor rebuild. Content matching joins wrapped
   encodings, including width-1 wraps, and refuses a write that carries a
-  distinctive quarantined token. The per-write decode budget defaults to
-  2000 ms and is configurable with `decodeBudgetMs`. The budget covers
-  only canonicalize and match work, and that work finishes before the
-  host tool runs. A write that reaches the budget does not land. Decode
-  is uniform across hex, base64, base32, URI, quoted-printable, HTML
-  entities, JavaScript escapes, gzip, zlib, raw deflate, and brotli,
-  including nested encodings inside hash documents and JSON keys.
+  distinctive quarantined token. The per-write decode budget is measured
+  in decoded bytes, nodes, and scans, scaled by `decodeBudgetMs`
+  (default 2000). The budget covers only canonicalize and match work,
+  and that work finishes before the host tool runs. A write that reaches
+  the budget does not land. Decode is uniform across hex, base64, base32,
+  base32hex, ASCII85, Z85, UTF-7, URI, quoted-printable, HTML entities,
+  JavaScript escapes, gzip, zlib, raw deflate, and brotli, including
+  nested encodings inside hash documents and JSON keys.
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
   Destination rules can redact one sink and allow another. Audit records keep

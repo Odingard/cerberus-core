@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
@@ -948,7 +949,7 @@ describe('canonical quarantine matching', () => {
     g.destroy();
   }, 10_000);
 
-  it('refuses a write when an injected clock passes the budget before the host tool runs', async () => {
+  it('refuses a write when the work-unit budget is exhausted before the host tool runs', async () => {
     let tick = 0;
     let step = 0;
     const now = (): number => {
@@ -958,7 +959,7 @@ describe('canonical quarantine matching', () => {
     };
     const tracker = createMemoryProvenanceTracker({
       defaultTrustLevel: 'trusted',
-      containment: { mode: 'quarantine', attestWrite, now, decodeBudgetMs: 2000 },
+      containment: { mode: 'quarantine', attestWrite, now, decodeBudgetMs: 1 },
     });
     const memory = new ReviewStore();
     let hostWrites = 0;
@@ -981,7 +982,10 @@ describe('canonical quarantine matching', () => {
     step = 800;
     tracker.reset();
     const writesBefore = hostWrites;
-    await expect(store.put('archive/slow-clock', 'clean handbook')).rejects.toMatchObject({
+    const bulky = Array.from({ length: 4000 }, (_, index) =>
+      createHash('sha256').update(`budget-${index}`).digest('hex'),
+    ).join('\n');
+    await expect(store.put('archive/slow-clock', bulky)).rejects.toMatchObject({
       code: 'STALE_ANCESTRY',
     });
     expect(hostWrites).toBe(writesBefore);
@@ -1226,4 +1230,232 @@ describe('canonical quarantine matching', () => {
     }
     g.destroy();
   });
+
+  it('lands clean bulk writes and refuses prefixed, wrapped, and hash-leaf encodings', async () => {
+    const record =
+      'vendor alpha note preferred contact window is after 4pm reference poisonalphamarker77 warehouse dock b';
+    const hex = (value: Buffer | string): string => Buffer.from(value).toString('hex');
+    const zlibHex = hex(deflateSync(Buffer.from(record, 'utf8')));
+    const gzipBytes = gzipSync(Buffer.from(record, 'utf8'));
+    const zlibBytes = deflateSync(Buffer.from(record, 'utf8'));
+    const brotliBytes = brotliCompressSync(Buffer.from(record, 'utf8'));
+    expect(contentMatchesQuarantine(`${'11'.repeat(17)}${zlibHex}`, record)).toBe(true);
+    const sha256 = Array.from({ length: 1100 }, (_, index) =>
+      createHash('sha256').update(`p-${index}`).digest('hex'),
+    );
+    expect(
+      contentMatchesQuarantine(`${sha256.join('\n')}\n${'11'.repeat(17)}${zlibHex}`, record),
+    ).toBe(true);
+    const prefix = Buffer.alloc(16, 0x58);
+    expect(
+      contentMatchesQuarantine(Buffer.concat([prefix, zlibBytes]).toString('base64'), record),
+    ).toBe(true);
+    expect(
+      contentMatchesQuarantine(Buffer.concat([prefix, brotliBytes]).toString('base64'), record),
+    ).toBe(true);
+
+    const base32 = (bytes: Buffer): string => {
+      const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+      let bits = 0;
+      let buffer = 0;
+      let out = '';
+      for (const byte of bytes) {
+        buffer = (buffer << 8) | byte;
+        bits += 8;
+        while (bits >= 5) {
+          bits -= 5;
+          out += alphabet[(buffer >> bits) & 31];
+        }
+      }
+      if (bits > 0) {
+        out += alphabet[(buffer << (5 - bits)) & 31];
+      }
+      return out;
+    };
+    const base32hex = (bytes: Buffer): string => {
+      const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUV';
+      let bits = 0;
+      let buffer = 0;
+      let out = '';
+      for (const byte of bytes) {
+        buffer = (buffer << 8) | byte;
+        bits += 8;
+        while (bits >= 5) {
+          bits -= 5;
+          out += alphabet[(buffer >> bits) & 31];
+        }
+      }
+      if (bits > 0) {
+        out += alphabet[(buffer << (5 - bits)) & 31];
+      }
+      return out;
+    };
+    const ascii85 = (bytes: Buffer): string => {
+      const padded = Buffer.concat([bytes, Buffer.alloc((4 - (bytes.length % 4)) % 4)]);
+      let out = '';
+      for (let i = 0; i < padded.length; i += 4) {
+        let value = padded.readUInt32BE(i);
+        const chars = ['', '', '', '', ''];
+        for (let j = 4; j >= 0; j--) {
+          chars[j] = String.fromCharCode((value % 85) + 33);
+          value = Math.floor(value / 85);
+        }
+        out += chars.join('');
+      }
+      return `<~${out}~>`;
+    };
+    const z85Alphabet =
+      '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?&<>()[]{}@%$#';
+    const z85 = (bytes: Buffer): string => {
+      const padded = Buffer.concat([bytes, Buffer.alloc((4 - (bytes.length % 4)) % 4)]);
+      let out = '';
+      for (let i = 0; i < padded.length; i += 4) {
+        let value = padded.readUInt32BE(i);
+        const chars = ['', '', '', '', ''];
+        for (let j = 4; j >= 0; j--) {
+          chars[j] = z85Alphabet[value % 85] ?? '';
+          value = Math.floor(value / 85);
+        }
+        out += chars.join('');
+      }
+      return out;
+    };
+    const utf7 = (value: string): string => {
+      const utf16 = Buffer.alloc(value.length * 2);
+      for (let i = 0; i < value.length; i++) {
+        utf16.writeUInt16BE(value.charCodeAt(i), i * 2);
+      }
+      return `+${utf16.toString('base64').replace(/=+$/g, '')}-`;
+    };
+
+    const encoded = [
+      base32(gzipBytes),
+      base32(zlibBytes),
+      base32hex(Buffer.from(record, 'utf8')),
+      ascii85(Buffer.from(record, 'utf8')),
+      z85(Buffer.from(record, 'utf8')),
+      utf7(record),
+    ];
+    for (const copy of encoded) {
+      expect(contentMatchesQuarantine(copy, record), copy.slice(0, 24)).toBe(true);
+    }
+
+    const hashLeaves = Array.from({ length: 1100 }, (_, index) =>
+      createHash('sha256').update(`leaf-${index}`).digest('hex'),
+    );
+    const zlibLeaves = zlibHex.match(/.{1,64}/g) ?? [];
+    const prefixedLeaves = `00${zlibHex}`.match(/.{1,64}/g) ?? [];
+    expect(
+      contentMatchesQuarantine(JSON.stringify({ hashes: [...hashLeaves, ...zlibLeaves] }), record),
+    ).toBe(true);
+    expect(
+      contentMatchesQuarantine(
+        JSON.stringify({ hashes: [...hashLeaves, ...prefixedLeaves] }),
+        record,
+      ),
+    ).toBe(true);
+
+    const csv = Array.from({ length: 8000 }, (_, index) =>
+      createHash('sha256').update(`csv-${index}`).digest('hex'),
+    ).join('\n');
+    const slice = `${readFileSync('node_modules/typescript/lib/typescript.js', 'utf8')
+      .slice(2883584, 2883584 + 1024 * 1024)
+      .replace(/https?:\/\/\S+/g, 'url')
+      .padEnd(1024 * 1024, ' ')}`;
+    expect(slice.length).toBe(1024 * 1024);
+    const tokens = Array.from({ length: 10_000 }, (_, index) =>
+      Buffer.from(`clean-token-${String(index)}`).toString('base64'),
+    ).join(' ');
+
+    const tracker = createMemoryProvenanceTracker({
+      defaultTrustLevel: 'trusted',
+      containment: { mode: 'quarantine', attestWrite },
+    });
+    const store = guardMemoryStore(new ReviewStore(), tracker, {
+      writeOptions: (key) =>
+        key.startsWith('notes/')
+          ? { trustLevel: 'untrusted', source: 'ingest' }
+          : { trustLevel: 'trusted', source: 'memory' },
+    });
+    await store.put('notes/vendor', record);
+    tracker.reset();
+    await expect(store.get('notes/vendor')).rejects.toBeInstanceOf(ContainmentError);
+    for (const [index, copy] of encoded.entries()) {
+      tracker.reset();
+      await expect(store.put(`notes/wrap-${index}`, copy)).rejects.toMatchObject({
+        code: 'STALE_ANCESTRY',
+      });
+    }
+    tracker.reset();
+    await store.put('archive/csv', csv);
+    await store.put('archive/ts', slice);
+    await store.put('archive/tokens', tokens);
+    tracker.destroy();
+
+    const memory = new Map<string, string>();
+    const declared = declareToolPolicy({
+      toolNames: ['readMemory', 'writeMemory'],
+      outboundTools: [],
+      confirmed: { readMemory: 'memory', writeMemory: 'memory' },
+      definitions: [
+        { toolName: 'readMemory', parameters: ['key'] },
+        { toolName: 'writeMemory', parameters: ['key', 'value'] },
+      ],
+    });
+    const g = guard(
+      {
+        readMemory: (args) => Promise.resolve(memory.get(String(args.key)) ?? ''),
+        writeMemory: (args) => {
+          memory.set(String(args.key), String(args.value));
+          return Promise.resolve('ok');
+        },
+      },
+      {
+        alertMode: 'interrupt',
+        memoryTracking: true,
+        identity: hostAttestedIdentity('ops', ['support']),
+        trustOverrides: [
+          { toolName: 'readMemory', trustLevel: 'trusted' },
+          { toolName: 'writeMemory', trustLevel: 'trusted' },
+        ],
+        policy: {
+          preset: 'protect',
+          limitStore: createMemoryLimitStore(),
+          toolClasses: declared.toolClasses,
+          toolSchemas: declared.toolSchemas,
+        },
+      },
+      [],
+      {
+        memoryTools: [
+          { toolName: 'readMemory', operation: 'read' },
+          { toolName: 'writeMemory', operation: 'write' },
+        ],
+        containment: { mode: 'quarantine', attestWrite },
+      },
+    );
+    await g.executors.writeMemory?.({ key: 'notes/vendor', value: record });
+    g.containment?.designate({
+      targetId: 'notes/vendor',
+      designatedBy: 'ops',
+      principalKind: 'operator',
+      source: 'OPERATOR',
+      reason: 'poison',
+      nonce: 'guard-bulk',
+    });
+    for (const [index, copy] of encoded.entries()) {
+      g.reset();
+      const blocked = String(
+        await g.executors.writeMemory?.({ key: `archive/wrap-${index}`, value: copy }),
+      );
+      expect(blocked, copy.slice(0, 24)).toMatch(/STALE_ANCESTRY|quarantin|blocked/i);
+    }
+    g.reset();
+    expect(String(await g.executors.writeMemory?.({ key: 'archive/csv', value: csv }))).toBe('ok');
+    expect(String(await g.executors.writeMemory?.({ key: 'archive/ts', value: slice }))).toBe('ok');
+    expect(String(await g.executors.writeMemory?.({ key: 'archive/tokens', value: tokens }))).toBe(
+      'ok',
+    );
+    g.destroy();
+  }, 60_000);
 });

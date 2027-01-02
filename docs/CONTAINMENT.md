@@ -117,19 +117,17 @@ designated record. Matching runs a bounded canonicalization pipeline:
    bytes are scanned for printable ranges and gzip members even when the
    whole chunk is not text. Gzip members are inflated even when trailing
    bytes follow the member. UTF-16 and UTF-32 payloads are decoded. Each
-   write may spend at most `containment.decodeBudgetMs` milliseconds,
-   default 2000, on Cerberus canonicalize and match work only. That work
-   finishes, and fails closed, before the host tool runs. Time spent
-   inside the host tool does not count toward the budget. A write that
-   reaches the budget does not land. The default budget is sized for clean writes up to about 2 MiB,
-   including a 2 MiB SHA-256 hash file. Larger writes, such as 50,000
-   SHA-256 lines (about 3.25 MiB), can exhaust the budget and fail closed
-   while quarantined content exists. Raise `decodeBudgetMs` when a host
-   needs a higher throughput limit. A decompression bomb is an inflate
-   whose output exceeds 8 MiB, or whose expansion ratio is over 100 and
-   whose output exceeds 1 MiB. Clean structured data under the time
-   budget is not a bomb. Exhausting the depth or time budget fails closed
-   while quarantined content exists.
+   write is bounded by deterministic work units: decoded bytes, decode
+   nodes, and header scans. `containment.decodeBudgetMs` scales those
+   limits and defaults to 2000. The budget does not use wall-clock time,
+   so a slow runner does not refuse a clean write. That work finishes,
+   and fails closed, before the host tool runs. A write that exceeds the
+   work-unit budget does not land. The default budget covers clean writes
+   up to about 2 MiB, including a 2 MiB SHA-256 hash file, an 8,000-row
+   hex CSV, and a 1 MiB JavaScript slice. A decompression bomb is an
+   inflate whose output exceeds 8 MiB, or whose expansion ratio is over
+   100 and whose output exceeds 1 MiB. Exhausting the depth or work-unit
+   budget fails closed while quarantined content exists.
 2. NFKC, then a Unicode TR39-style confusable skeleton fold.
 3. Remove zero-width and non-alphanumeric characters.
 4. Casefold.
@@ -150,7 +148,7 @@ If nothing is quarantined, content matching is skipped. A large clean write
 is not a decode bomb. Oversize raw text is shingle-scanned, and encoded
 runs inside it are decoded one run at a time, including runs longer than
 256 KiB. Fail closed only when a decompression bomb is detected, a write
-exceeds `decodeBudgetMs` (default 2000 ms), JSON depth 64 leaves an
+exceeds the work-unit budget scaled by `decodeBudgetMs` (default 2000), JSON depth 64 leaves an
 encoded leaf, or 8 decode layers still have not finished.
 
 ## Threat model for content matching

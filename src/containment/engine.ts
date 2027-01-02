@@ -399,21 +399,6 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     });
   };
 
-  const budgetExceeded = (startedAt: number): boolean =>
-    membership.size > 0 && now() - startedAt >= decodeBudgetMs;
-
-  const refuseOverBudget = (nodeId: string): never => {
-    throw new ContainmentError(
-      'STALE_ANCESTRY',
-      receipt(
-        nodeId,
-        'write content derives from a quarantined record',
-        designationFor(nodeId),
-        'STALE_ANCESTRY',
-      ),
-    );
-  };
-
   const admitWrite = (input: WriteAdmissionInput): void => {
     writeStartedAt.set(input.nodeId, now());
     try {
@@ -478,9 +463,6 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
           'STALE_ANCESTRY',
         ),
       );
-    }
-    if (budgetExceeded(startedAt)) {
-      refuseOverBudget(input.nodeId);
     }
   };
 
@@ -604,7 +586,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
       return lastMatch;
     }
     const expanded = expandContentForms(content, startedAt, decodeBudgetMs, now);
-    if (expanded.bomb || budgetExceeded(startedAt)) {
+    if (expanded.bomb) {
       return true;
     }
     for (const member of membership) {
@@ -614,12 +596,6 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
         lastMatch = true;
         return true;
       }
-      if (budgetExceeded(startedAt)) {
-        return true;
-      }
-    }
-    if (budgetExceeded(startedAt)) {
-      return true;
     }
     lastMatchedContent = content;
     lastMatch = false;
