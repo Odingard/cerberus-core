@@ -17,7 +17,13 @@ import type { CoverageReport } from '../engine/coverage.js';
 import { guard } from '../middleware/wrap.js';
 import type { MemoryGuardOptions } from '../middleware/wrap.js';
 import { withFrameworkToolDefinitions } from '../policy/framework-definitions.js';
-import type { InspectOutputResult } from '../policy/inspect-output.js';
+import type {
+  FinalOutputAudit,
+  InspectFinalOutputResult,
+  InspectOutputOptions,
+  InspectOutputResult,
+} from '../policy/inspect-output.js';
+import type { FinalOutputStream } from '../policy/final-output-stream.js';
 
 /**
  * Minimal structural interface a tool must satisfy.
@@ -73,6 +79,20 @@ export interface LangChainGuardResult {
   readonly coverage: CoverageReport;
   /** Inspect the agent's final answer against this session. */
   readonly inspectOutput: (text: string) => InspectOutputResult;
+  /** Inspect the agent's final answer with block, strip, or mask mode. */
+  readonly inspectFinalOutput: (
+    text: string,
+    options?: InspectOutputOptions,
+  ) => InspectFinalOutputResult;
+  /** Alias for {@link LangChainGuardResult.inspectFinalOutput}. */
+  readonly guardResponse: (
+    text: string,
+    options?: InspectOutputOptions,
+  ) => InspectFinalOutputResult;
+  /** Chunked inspector that holds a URL split across stream chunks. */
+  readonly createFinalOutputStream: (options?: InspectOutputOptions) => FinalOutputStream;
+  /** Audit record for the most recent final-answer inspection. */
+  readonly getLastFinalOutputAudit: () => FinalOutputAudit | undefined;
 }
 
 /**
@@ -133,5 +153,9 @@ export function guardLangChain(
     ...(guardResult.graph ? { graph: guardResult.graph } : {}),
     ...(guardResult.ledger ? { ledger: guardResult.ledger } : {}),
     inspectOutput: guardResult.inspectOutput,
+    inspectFinalOutput: guardResult.inspectFinalOutput,
+    guardResponse: guardResult.guardResponse,
+    createFinalOutputStream: guardResult.createFinalOutputStream,
+    getLastFinalOutputAudit: guardResult.getLastFinalOutputAudit,
   };
 }

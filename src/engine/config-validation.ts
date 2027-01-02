@@ -72,6 +72,15 @@ export function validateCerberusConfig(
     throw new Error('[Cerberus Config] "blockOutboundAfterUntrusted" must be a boolean.');
   }
 
+  if (
+    config.finalOutputMode !== undefined &&
+    config.finalOutputMode !== 'block' &&
+    config.finalOutputMode !== 'strip' &&
+    config.finalOutputMode !== 'mask'
+  ) {
+    throw new Error('[Cerberus Config] "finalOutputMode" must be "block", "strip", or "mask".');
+  }
+
   if (config.approval !== undefined) {
     const approval = config.approval;
     if (

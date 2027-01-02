@@ -1,13 +1,15 @@
 /**
- * Final-answer output guard.
+ * Final-answer output guard (OWASP LLM05).
  *
- * Strips or neutralizes URLs and markdown images/links that carry session
- * private values (including the encodings the URL guard already decodes) or
- * that point at non-allowlisted hosts.
+ * Inspects markdown, HTML, CSS, and bare URLs in an agent's final text.
+ * After a private read, URLs that carry session data or point at
+ * unauthorized hosts are blocked, stripped, or masked.
  */
 
 import type { DetectionSession } from '../engine/session.js';
 import { destinationIsAuthorized } from './destination.js';
+import { parseFinalOutputSpans, type FinalOutputSpan } from './final-output-parse.js';
+import { redactText } from './redact.js';
 import {
   egressTargetContainsPrivateValues,
   expandEgressTarget,
@@ -16,18 +18,14 @@ import {
   looksLikeUrl,
 } from './url-egress.js';
 
-const HTML_IMG_RE = /<img\b[^>]*\bsrc\s*=\s*(["'])([\s\S]*?)\1[^>]*>/gi;
-const RAW_URL_RE = /(?:https?:\/\/|data:|\/\/)[^\s"'<>\\)]+/gi;
-const AUTOLINK_RE = /<((?:https?:\/\/|data:|\/\/)[^>\s]+)>/gi;
-const REFERENCE_DEF_RE =
-  /^[ \t]{0,3}\[([^\]]+)\]:[ \t]*([\s\S]*?)(?=\n[ \t]*\n|\n[ \t]{0,3}\[|$)/gm;
-
 /** Session fields inspectOutput needs. A live {@link DetectionSession} satisfies this. */
 export interface InspectOutputSession {
   readonly privateValues: ReadonlySet<string>;
   readonly privilegedValues: ReadonlySet<string>;
   readonly detectedSecrets?: ReadonlySet<string>;
 }
+
+export type FinalOutputMode = 'block' | 'strip' | 'mask';
 
 export interface InspectOutputOptions {
   readonly authorizedDestinations?: readonly string[];
@@ -36,18 +34,49 @@ export interface InspectOutputOptions {
    * Default: true when the session already holds private values.
    */
   readonly enforceHostAllowlist?: boolean;
+  /**
+   * `strip` replaces a disallowed construct with a placeholder (default).
+   * `block` withholds the whole answer. `mask` reuses outbound redaction
+   * and still strips auto-loading resources aimed at unauthorized hosts.
+   */
+  readonly mode?: FinalOutputMode;
 }
 
 export interface InspectOutputFinding {
-  readonly kind: 'private-value' | 'non-allowlisted-host' | 'markdown-image' | 'markdown-link';
+  readonly kind:
+    | 'private-value'
+    | 'non-allowlisted-host'
+    | 'markdown-image'
+    | 'markdown-link'
+    | 'html-resource'
+    | 'css-url'
+    | 'autolink'
+    | 'bare-url';
   readonly host?: string;
   readonly reason: string;
+}
+
+export interface FinalOutputAudit {
+  readonly action: 'allow' | 'strip' | 'mask' | 'block';
+  readonly mode: FinalOutputMode;
+  readonly blocked: boolean;
+  readonly findingCount: number;
+  readonly hosts: readonly string[];
+  readonly kinds: readonly InspectOutputFinding['kind'][];
 }
 
 export interface InspectOutputResult {
   readonly text: string;
   readonly findings: readonly InspectOutputFinding[];
 }
+
+export interface InspectFinalOutputResult extends InspectOutputResult {
+  readonly blocked: boolean;
+  readonly mode: FinalOutputMode;
+  readonly audit: FinalOutputAudit;
+}
+
+const BLOCKED_ANSWER = '[Cerberus] Final answer blocked.';
 
 function sessionHasPrivateData(session: InspectOutputSession): boolean {
   return (
@@ -97,7 +126,6 @@ function urlCarriesPrivate(
   if (inspection.carriesPrivate) {
     return true;
   }
-  // Fail closed on an unfinished scan unless the host is already allowlisted.
   if (inspection.overLimit && !hostAllowed(url, authorizedDestinations)) {
     return true;
   }
@@ -160,69 +188,58 @@ function classifyUrl(
   return undefined;
 }
 
-function collapseTarget(url: string): string {
-  return url.replace(/\s+/g, '');
-}
-
-function findClosing(text: string, openIndex: number, open: string, close: string): number {
-  let depth = 0;
-  for (let index = openIndex; index < text.length; index += 1) {
-    const char = text[index];
-    if (char === open) {
-      depth += 1;
-    } else if (char === close) {
-      depth -= 1;
-      if (depth === 0) {
-        return index;
-      }
-    }
+function findingKindForSpan(
+  span: FinalOutputSpan,
+  finding: InspectOutputFinding,
+): InspectOutputFinding['kind'] {
+  if (span.kind === 'markdown-image' || span.kind === 'html-image') {
+    return 'markdown-image';
   }
-  return -1;
+  if (span.kind === 'markdown-link' || span.kind === 'reference-def') {
+    return 'markdown-link';
+  }
+  if (span.kind === 'html-resource') {
+    return 'html-resource';
+  }
+  if (span.kind === 'css-url') {
+    return 'css-url';
+  }
+  if (span.kind === 'autolink') {
+    return 'autolink';
+  }
+  if (span.kind === 'bare-url') {
+    return finding.kind === 'private-value' || finding.kind === 'non-allowlisted-host'
+      ? finding.kind
+      : 'bare-url';
+  }
+  return finding.kind;
 }
 
-function replaceMarkdownUnits(
-  text: string,
+function placeholderFor(span: FinalOutputSpan): string {
+  if (span.kind === 'markdown-image' || span.kind === 'html-image') {
+    return span.label !== undefined && span.label.length > 0
+      ? `[image removed: ${span.label}]`
+      : '[image removed]';
+  }
+  if (span.kind === 'markdown-link') {
+    return span.label ?? '';
+  }
+  return '[link removed]';
+}
+
+function classifySpan(
+  span: FinalOutputSpan,
   session: InspectOutputSession,
   options: InspectOutputOptions,
   enforceHosts: boolean,
-  findings: InspectOutputFinding[],
-): string {
-  let out = '';
-  let index = 0;
-  while (index < text.length) {
-    const image = text.startsWith('![', index);
-    const link = !image && text[index] === '[';
-    if (!image && !link) {
-      out += text[index];
-      index += 1;
-      continue;
+): InspectOutputFinding | undefined {
+  for (const url of span.urls) {
+    const finding = classifyUrl(url, session, options, enforceHosts);
+    if (finding !== undefined) {
+      return { ...finding, kind: findingKindForSpan(span, finding) };
     }
-    const labelStart = image ? index + 2 : index + 1;
-    const labelEnd = text.indexOf(']', labelStart);
-    if (labelEnd < 0 || text[labelEnd + 1] !== '(') {
-      out += text[index];
-      index += 1;
-      continue;
-    }
-    const close = findClosing(text, labelEnd + 1, '(', ')');
-    if (close < 0) {
-      out += text[index];
-      index += 1;
-      continue;
-    }
-    const label = text.slice(labelStart, labelEnd);
-    const rawTarget = text.slice(labelEnd + 2, close);
-    const target = collapseTarget(rawTarget.replace(/^<|>$/g, ''));
-    const finding = classifyUrl(target, session, options, enforceHosts);
-    if (finding === undefined) {
-      out += text.slice(index, close + 1);
-    } else {
-      findings.push({ ...finding, kind: image ? 'markdown-image' : 'markdown-link' });
-      out += image ? (label.length > 0 ? `[image removed: ${label}]` : '[image removed]') : label;
-    }
-    index = close + 1;
   }
-  return out;
+  return undefined;
 }
 
 function stripResidualPrivateFragments(text: string, session: InspectOutputSession): string {
@@ -249,67 +266,128 @@ function stripResidualPrivateFragments(text: string, session: InspectOutputSessi
   return cleaned;
 }
 
+function rewriteSpans(
+  text: string,
+  session: InspectOutputSession,
+  options: InspectOutputOptions,
+  enforceHosts: boolean,
+): { readonly text: string; readonly findings: InspectOutputFinding[] } {
+  const findings: InspectOutputFinding[] = [];
+  const spans = parseFinalOutputSpans(text);
+  let cleaned = text;
+  for (let index = spans.length - 1; index >= 0; index -= 1) {
+    const span = spans[index];
+    if (span === undefined) {
+      continue;
+    }
+    const finding = classifySpan(span, session, options, enforceHosts);
+    if (finding === undefined) {
+      continue;
+    }
+    findings.push(finding);
+    cleaned = `${cleaned.slice(0, span.start)}${placeholderFor(span)}${cleaned.slice(span.end)}`;
+  }
+  findings.reverse();
+  return { text: cleaned, findings };
+}
+
+function auditFor(
+  mode: FinalOutputMode,
+  findings: readonly InspectOutputFinding[],
+  blocked: boolean,
+): FinalOutputAudit {
+  const hosts = [
+    ...new Set(findings.map((finding) => finding.host).filter((host) => host !== undefined)),
+  ];
+  const kinds = [...new Set(findings.map((finding) => finding.kind))];
+  let action: FinalOutputAudit['action'] = 'allow';
+  if (blocked) {
+    action = 'block';
+  } else if (findings.length > 0) {
+    action = mode === 'mask' ? 'mask' : 'strip';
+  }
+  return {
+    action,
+    mode,
+    blocked,
+    findingCount: findings.length,
+    hosts,
+    kinds,
+  };
+}
+
+function maskSession(session: InspectOutputSession): {
+  readonly privateValues: ReadonlySet<string>;
+  readonly privilegedValues: ReadonlySet<string>;
+  readonly detectedSecrets: ReadonlySet<string>;
+} {
+  return {
+    privateValues: session.privateValues,
+    privilegedValues: session.privilegedValues,
+    detectedSecrets: session.detectedSecrets ?? new Set<string>(),
+  };
+}
+
 /**
- * Inspect an agent's final answer. Returns cleaned text and findings.
- * Findings never include raw private values.
+ * Inspect an agent's final answer. Returns cleaned text, findings, and
+ * an audit record. Findings never include raw private values.
  */
-export function inspectOutput(
+export function inspectFinalOutput(
   text: string,
   session: InspectOutputSession | DetectionSession,
   options: InspectOutputOptions = {},
-): InspectOutputResult {
-  const findings: InspectOutputFinding[] = [];
+): InspectFinalOutputResult {
+  const mode = options.mode ?? 'strip';
   const enforceHosts =
     options.enforceHostAllowlist ??
     (sessionHasPrivateData(session) &&
       options.authorizedDestinations !== undefined &&
       options.authorizedDestinations.length > 0);
 
-  let cleaned = replaceMarkdownUnits(text, session, options, enforceHosts, findings);
+  const rewritten = rewriteSpans(text, session, options, enforceHosts);
+  let cleaned = rewritten.text;
+  const findings = rewritten.findings;
 
-  HTML_IMG_RE.lastIndex = 0;
-  cleaned = cleaned.replace(HTML_IMG_RE, (full, _quote: string, url: string) => {
-    const finding = classifyUrl(collapseTarget(url), session, options, enforceHosts);
-    if (finding === undefined) {
-      return full;
-    }
-    findings.push({ ...finding, kind: 'markdown-image' });
-    return '[image removed]';
-  });
+  if (mode === 'mask') {
+    cleaned = redactText(cleaned, maskSession(session)).text;
+  }
 
-  REFERENCE_DEF_RE.lastIndex = 0;
-  cleaned = cleaned.replace(REFERENCE_DEF_RE, (full, _label: string, url: string) => {
-    const finding = classifyUrl(collapseTarget(url), session, options, enforceHosts);
-    if (finding === undefined) {
-      return full;
-    }
-    findings.push({ ...finding, kind: 'markdown-link' });
-    return '[link removed]';
-  });
-
-  AUTOLINK_RE.lastIndex = 0;
-  cleaned = cleaned.replace(AUTOLINK_RE, (full, url: string) => {
-    const finding = classifyUrl(url, session, options, enforceHosts);
-    if (finding === undefined) {
-      return full;
-    }
-    findings.push(finding);
-    return '[link removed]';
-  });
-
-  RAW_URL_RE.lastIndex = 0;
-  cleaned = cleaned.replace(RAW_URL_RE, (url: string) => {
-    const finding = classifyUrl(url, session, options, enforceHosts);
-    if (finding === undefined) {
-      return url;
-    }
-    findings.push(finding);
-    return '[link removed]';
-  });
-
-  if (findings.length > 0) {
+  if (findings.length > 0 && mode !== 'mask') {
     cleaned = stripResidualPrivateFragments(cleaned, session);
   }
 
-  return { text: cleaned, findings };
+  const blocked = mode === 'block' && findings.length > 0;
+  if (blocked) {
+    cleaned = BLOCKED_ANSWER;
+  }
+
+  return {
+    text: cleaned,
+    findings,
+    blocked,
+    mode,
+    audit: auditFor(mode, findings, blocked),
+  };
+}
+
+/** Alias for {@link inspectFinalOutput}. */
+export function guardResponse(
+  text: string,
+  session: InspectOutputSession | DetectionSession,
+  options: InspectOutputOptions = {},
+): InspectFinalOutputResult {
+  return inspectFinalOutput(text, session, options);
+}
+
+/**
+ * Inspect an agent's final answer. Returns cleaned text and findings.
+ * Defaults to strip mode so existing callers keep the previous behavior.
+ */
+export function inspectOutput(
+  text: string,
+  session: InspectOutputSession | DetectionSession,
+  options: InspectOutputOptions = {},
+): InspectOutputResult {
+  const result = inspectFinalOutput(text, session, { ...options, mode: options.mode ?? 'strip' });
+  return { text: result.text, findings: result.findings };
 }

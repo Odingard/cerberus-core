@@ -71,13 +71,20 @@ export {
 } from './engine/approval.js';
 
 export { evaluatePolicy, evaluatePolicyAsync } from './policy/pdp.js';
-export { inspectOutput } from './policy/inspect-output.js';
+export { inspectOutput, inspectFinalOutput, guardResponse } from './policy/inspect-output.js';
 export type {
   InspectOutputFinding,
   InspectOutputResult,
   InspectOutputSession,
   InspectOutputOptions,
+  InspectFinalOutputResult,
+  FinalOutputMode,
+  FinalOutputAudit,
 } from './policy/inspect-output.js';
+export { createFinalOutputStream, guardTextStream } from './policy/final-output-stream.js';
+export type { FinalOutputStream } from './policy/final-output-stream.js';
+export { parseFinalOutputSpans } from './policy/final-output-parse.js';
+export type { FinalOutputSpan, FinalOutputSpanKind } from './policy/final-output-parse.js';
 export {
   DEFAULT_REDACTABLE_ENTITIES,
   luhnValid,

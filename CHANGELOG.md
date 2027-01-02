@@ -35,6 +35,11 @@ follows [Semantic Versioning](https://semver.org/).
 - `inspectOutput(text, session)` and `guard().inspectOutput()` strip markdown
   images, links, and URLs that carry session private values or point at
   non-allowlisted hosts.
+- `inspectFinalOutput` / `guardResponse` (OWASP LLM05) inspect markdown,
+  HTML, CSS, autolinks, and bare URLs in the agent's final answer. Modes
+  are `strip` (default), `block`, and `mask`. Streaming helpers hold a URL
+  split across chunks. `guard()`, LangChain, Vercel AI, and OpenAI Agents
+  expose the hook and record an audit outcome.
 - `declareToolPolicy()`, `schemasFromToolDefinitions()`, and
   `hostAttestedIdentity()` so a first-time `protect` setup can declare
   trusted argument schemas from Zod or JSON Schema without changing what

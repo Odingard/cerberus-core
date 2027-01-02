@@ -21,7 +21,13 @@ import type { CoverageReport } from '../engine/coverage.js';
 import { guard } from '../middleware/wrap.js';
 import type { MemoryGuardOptions } from '../middleware/wrap.js';
 import { withFrameworkToolDefinitions } from '../policy/framework-definitions.js';
-import type { InspectOutputResult } from '../policy/inspect-output.js';
+import type {
+  FinalOutputAudit,
+  InspectFinalOutputResult,
+  InspectOutputOptions,
+  InspectOutputResult,
+} from '../policy/inspect-output.js';
+import type { FinalOutputStream } from '../policy/final-output-stream.js';
 import { shouldInterruptOutcome } from './block.js';
 
 /**
@@ -78,6 +84,28 @@ export interface VercelAIGuardResult {
   readonly coverage: CoverageReport;
   /** Inspect the agent's final answer against this session. */
   readonly inspectOutput: (text: string) => InspectOutputResult;
+  /** Inspect the agent's final answer with block, strip, or mask mode. */
+  readonly inspectFinalOutput: (
+    text: string,
+    options?: InspectOutputOptions,
+  ) => InspectFinalOutputResult;
+  /** Alias for {@link VercelAIGuardResult.inspectFinalOutput}. */
+  readonly guardResponse: (
+    text: string,
+    options?: InspectOutputOptions,
+  ) => InspectFinalOutputResult;
+  /** Chunked inspector that holds a URL split across stream chunks. */
+  readonly createFinalOutputStream: (options?: InspectOutputOptions) => FinalOutputStream;
+  /**
+   * Inspect a `streamText` (or similar) chunk stream. Incomplete URLs are
+   * held until the next chunk or stream end.
+   */
+  readonly guardTextStream: (
+    source: AsyncIterable<unknown> | ReadableStream<Uint8Array | string> | Iterable<unknown>,
+    options?: InspectOutputOptions,
+  ) => AsyncGenerator<string, InspectFinalOutputResult, void>;
+  /** Audit record for the most recent final-answer inspection. */
+  readonly getLastFinalOutputAudit: () => FinalOutputAudit | undefined;
 }
 
 /**
@@ -178,5 +206,64 @@ export function guardVercelAI(
     ...(guardResult.graph ? { graph: guardResult.graph } : {}),
     ...(guardResult.ledger ? { ledger: guardResult.ledger } : {}),
     inspectOutput: guardResult.inspectOutput,
+    inspectFinalOutput: guardResult.inspectFinalOutput,
+    guardResponse: guardResult.guardResponse,
+    createFinalOutputStream: guardResult.createFinalOutputStream,
+    guardTextStream: (
+      source: AsyncIterable<unknown> | ReadableStream<Uint8Array | string> | Iterable<unknown>,
+      options?: InspectOutputOptions,
+    ): AsyncGenerator<string, InspectFinalOutputResult, void> => {
+      const stream = guardResult.createFinalOutputStream(options);
+      return (async function* guarded(): AsyncGenerator<string, InspectFinalOutputResult, void> {
+        const pushChunk = (chunk: unknown): string => {
+          if (typeof chunk === 'string') {
+            return stream.push(chunk);
+          }
+          if (chunk instanceof Uint8Array) {
+            return stream.push(new TextDecoder().decode(chunk));
+          }
+          return stream.push('');
+        };
+        if (typeof source === 'object' && source !== null && 'getReader' in source) {
+          const reader = source.getReader();
+          let finished = false;
+          while (!finished) {
+            const { done, value } = await reader.read();
+            if (done) {
+              finished = true;
+            } else {
+              const out = pushChunk(value);
+              if (out.length > 0) {
+                yield out;
+              }
+            }
+          }
+        } else if (
+          typeof source === 'object' &&
+          source !== null &&
+          Symbol.asyncIterator in source
+        ) {
+          for await (const chunk of source) {
+            const out = pushChunk(chunk);
+            if (out.length > 0) {
+              yield out;
+            }
+          }
+        } else {
+          for (const chunk of source) {
+            const out = pushChunk(chunk);
+            if (out.length > 0) {
+              yield out;
+            }
+          }
+        }
+        const tail = stream.flush();
+        if (tail.length > 0) {
+          yield tail;
+        }
+        return stream.result();
+      })();
+    },
+    getLastFinalOutputAudit: guardResult.getLastFinalOutputAudit,
   };
 }

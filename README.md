@@ -11,7 +11,7 @@
 [![npm downloads](https://img.shields.io/npm/dm/@cerberus-ai/core.svg)](https://www.npmjs.com/package/@cerberus-ai/core)
 [![PyPI version](https://img.shields.io/pypi/v/cerberus-ai.svg)](https://pypi.org/project/cerberus-ai/)
 
-Cerberus watches what your AI agent's tools _do_ — the private data they read, the untrusted content they ingest, and the outbound calls they make — and blocks a prompt-injection exfiltration **before the outbound tool runs**. It works at the tool-call level, so detection does not depend on prompt wording.
+Cerberus watches what your AI agent's tools _do_ — the private data they read, the untrusted content they ingest, and the outbound calls they make — and blocks a prompt-injection exfiltration **before the outbound tool runs**. After a private read it can also inspect the agent's final text answer for markdown-image, link, and auto-loading URL exfiltration. Tool-call detection does not depend on prompt wording.
 
 [**Product**](https://cerberus.odingard.com) · [**npm**](https://www.npmjs.com/package/@cerberus-ai/core) · [**PyPI**](https://pypi.org/project/cerberus-ai/) · [**Enterprise**](mailto:enterprise@odingard.com) · [**Discord**](https://discord.gg/nRV9pp94Q8)
 
@@ -56,7 +56,7 @@ Any AI agent that can do all three of these at once is exploitable via prompt in
 No single step looks malicious, so prompt-level classifiers miss it. Cerberus correlates all three across the session and **interrupts a guarded outbound tool call, or a fetch whose URL carries private session data, before that executor runs**. The open core records the verdict on the in-memory assessment list. Signed authorship (AL3) and a durable tamper-evident ledger ship in the Enterprise tier.
 
 > [!IMPORTANT]
-> Cerberus operates at the **tool-call level**, not the prompt level. It does not read or modify LLM prompts — it watches what tools the agent _calls_ and what data flows through them. Detection therefore does not depend on prompt wording. Residual channels that never appear in a guarded tool argument (timing, tools you did not wrap) are outside that view. See [Honest limitations](#honest-limitations).
+> Cerberus operates at the **tool-call level**, not the prompt level. It does not read or modify LLM prompts — it watches what tools the agent _calls_ and what data flows through them. Detection therefore does not depend on prompt wording. Final-answer checking runs only when the host calls `inspectFinalOutput` / `guardResponse` (or the adapter streaming helpers). Residual channels that never appear in a guarded tool argument or a checked final answer (timing, tools you did not wrap) are outside that view. See [Honest limitations](#honest-limitations).
 
 ---
 
@@ -284,17 +284,17 @@ vercel.destroy();
 guardrail.destroy();
 ```
 
-| Framework                                             | SDK                              | Integration                           |
-| ----------------------------------------------------- | -------------------------------- | ------------------------------------- |
-| Generic tool executors                                | TypeScript (`@cerberus-ai/core`) | `guard()`                             |
-| LangChain (JS)                                        | TypeScript                       | `guardLangChain()`                    |
-| Vercel AI SDK                                         | TypeScript                       | `guardVercelAI()`                     |
-| OpenAI Agents SDK                                     | TypeScript                       | `createCerberusGuardrail()`           |
-| LangGraph `BaseStore` (memory only)                   | TypeScript                       | `guardLangGraphStore()`               |
-| LangGraph graph / node wrapping                       | TypeScript                       | `guardLangGraph()`                    |
-| CrewAI agent tools                                    | TypeScript                       | `guardCrewAI()` / `guardCrewAICrew()` |
-| Generic KV memory store                               | TypeScript                       | `guardMemoryStore()`                  |
-| LangChain / AutoGen / LlamaIndex / OpenAI / Anthropic | Python (`cerberus-ai`)           | see Python SDK below                  |
+| Framework                                             | SDK                              | Integration                                                       |
+| ----------------------------------------------------- | -------------------------------- | ----------------------------------------------------------------- |
+| Generic tool executors                                | TypeScript (`@cerberus-ai/core`) | `guard()` plus `inspectFinalOutput` / `guardResponse`             |
+| LangChain (JS)                                        | TypeScript                       | `guardLangChain()` plus `inspectFinalOutput` / `guardResponse`    |
+| Vercel AI SDK                                         | TypeScript                       | `guardVercelAI()` plus `guardTextStream` for chunked answers      |
+| OpenAI Agents SDK                                     | TypeScript                       | `createCerberusGuardrail()` plus `inspectAgentOutput`             |
+| LangGraph `BaseStore` (memory only)                   | TypeScript                       | `guardLangGraphStore()`                                           |
+| LangGraph graph / node wrapping                       | TypeScript                       | `guardLangGraph()`                                                |
+| CrewAI agent tools                                    | TypeScript                       | `guardCrewAI()` / `guardCrewAICrew()`                             |
+| Generic KV memory store                               | TypeScript                       | `guardMemoryStore()`                                              |
+| LangChain / AutoGen / LlamaIndex / OpenAI / Anthropic | Python (`cerberus-ai`)           | see Python SDK below                                              |
 
 `guardLangGraph()` and `guardCrewAI()` duck-type host objects. `@langchain/langgraph` and a JS CrewAI package (`crewai`, `crewai-ts`, or `@crewai-ts/core`) are optional peers and are loaded only when you call `loadLangGraphPeer()` or `loadCrewAIPeer()`. A blocked node or tool throws `CerberusInterruptError` before the executor writes state or sends data. `guardCrewAICrew()` shares one session across agents so a trifecta assembled across a handoff is still blocked. `handoff()` runs `sanitizeHandoff()` unless `sanitizeHandoffs: false`.
 
@@ -619,6 +619,7 @@ Not every feature is on the moment you call `guard()`. This is the honest map of
 | L2 Token Provenance + Injection / Encoding scanners                            | open | **on-by-default**                | L2 arms for tools marked `'untrusted'`, and for unlabeled non-outbound tools under the default policy                                                                                                                                      |
 | MCP Poisoning Scanner                                                          | open | **on-by-default** · needs-config | Description scan needs `toolDescriptions` (or standalone `scanToolDescriptions()`)                                                                                                                                                         |
 | L3 Outbound Intent + Domain / Correlator / Tool-Chain / Encoding / Split-Exfil | open | **on-by-default** · needs-config | Monitors tools in the outbound list, and URL-valued arguments on other guarded tools after a private read. Precision depends on `authorizedDestinations`. Residual URL channels are listed under [Honest limitations](#honest-limitations) |
+| Final-answer output checking                                                   | open | **host-invoked**                 | Call `inspectFinalOutput` / `guardResponse` (or adapter `guardTextStream` / `inspectAgentOutput`) on the model's answer. Default mode is `strip` after a private read                                                                       |
 | Behavioral Drift Detector                                                      | open | **on-by-default**                | Runs last, reads accumulated session state                                                                                                                                                                                                 |
 | Tool coverage report                                                           | open | **on-by-default**                | `GuardResult.coverage`; set `strictCoverage: true` to fail closed on gaps                                                                                                                                                                  |
 | L4 Memory Contamination (in-memory ledger)                                     | open | **opt-in**                       | `memoryTracking: true` + `memoryOptions.memoryTools`                                                                                                                                                                                       |
@@ -727,7 +728,7 @@ Omitted on purpose: the memory trace recorder, coverage, the process-local graph
 
 `policy.redaction.enabled` adds a `redact` effect. Matching SSN, Luhn-valid payment cards, email, phone, IBAN, secrets, and values recorded from private reads are masked in outbound arguments, and the tool runs. The decision records the entity type and argument path, never the raw value. Allowlisted destinations and `customerVisibleFields` values sent to that customer are left intact. Destination rules can redact card numbers on email while allowing them to a payment processor.
 
-`inspectOutput(text, session)` (also `guard().inspectOutput`) strips markdown images, links, and raw URLs that carry session private values, including the encodings the URL guard already decodes, or that point at non-allowlisted hosts.
+`inspectFinalOutput(text, session)` and `guardResponse(text, session)` (also `guard().inspectFinalOutput` / `guard().guardResponse`) inspect markdown images, markdown links, reference-style links, HTML `img` / `iframe` / `src` / `srcset`, CSS `url()`, autolinks, and bare URLs. After a private read they reuse the URL-egress decoder (URL-encoding, base64, hex) and the session L1 private-value set. Default mode is `strip`: a disallowed image or link is replaced with a placeholder. `block` withholds the whole answer. `mask` strips disallowed URLs and then applies the existing outbound redaction to leftover private values. `inspectOutput` remains the strip-mode compatibility wrapper. `createFinalOutputStream` / `guardTextStream` hold a URL that is split across chunks. Each inspection records an audit outcome (`allow` / `strip` / `mask` / `block`) with finding counts and hosts, never the raw private value.
 
 ```typescript
 import { declareToolPolicy, guard, hostAttestedIdentity } from '@cerberus-ai/core';
@@ -808,6 +809,7 @@ Enterprise is moving onto the same published engine; until then versions may dif
 | **11 sub-classifiers + correlation engine**                                     | ✓                         | ✓                          |
 | **`guard()` / `inspect()` developer API**                                       | ✓                         | ✓                          |
 | **Framework adapters** (LangChain, LangGraph, CrewAI, Vercel AI, OpenAI Agents) | ✓                         | ✓                          |
+| **Final-answer output checking** (`inspectFinalOutput` / `guardResponse`)       | ✓                         | ✓                          |
 | **Signed-manifest delegation gate** (Ed25519 / KMS)                             | ✓                         | ✓                          |
 | **In-memory provenance ledger**                                                 | ✓                         | ✓                          |
 | **Durable provenance ledger + blast-radius `B(p)` containment**                 | —                         | ✓                          |
@@ -947,12 +949,14 @@ Reference run (Node 20, `alertMode: 'log'`, 1000 iterations) — absolute latenc
 **What Cerberus does not do:**
 
 - It does not scan LLM prompts or system prompts — it operates at the tool-call level only.
-- It does not prevent an LLM from _reasoning_ about an injection — it prevents the injected instruction from _executing_ via tool calls.
+- It does not prevent an LLM from _reasoning_ about an injection — it prevents the injected instruction from _executing_ via tool calls, and it can strip or block a final answer the host submits for inspection.
 - It does not cover every possible injection technique — novel payloads that avoid all heuristic patterns may not be caught by L2 sub-classifiers (L1+L3 still fire on the structural condition).
-- It does not replace input validation, output filtering, or network-level controls — it complements them.
+- Final-answer checking is host-invoked. An answer the host never passes to `inspectFinalOutput`, `guardResponse`, or `guardTextStream` is not rewritten.
+- It does not replace input validation, network-level controls, or a browser that fetches a URL the host chose to emit.
 - L3 and Drift detection depend on `authorizedDestinations` being correctly configured — misconfiguration produces false negatives, not false positives.
 - Fetch and destination URLs are inspected after a private read, including encoded values in query, path, fragment, subdomain, and userinfo. Residual channels that still get through include: short beacons whose URL components are benign tokens (for example `https://evil.example/pixel.gif?ping=1`); opaque fragments or tokens shorter than 8 characters that do not match a recorded private value; timing channels that never appear in a tool argument; and fetches to an allowlisted host, which skip the private-data URL check unless a nested unauthorized redirect carries the data.
 - SSRF protection inspects URL-bearing tool arguments. It does not follow redirects from the executor, does not resolve DNS unless `policy.ssrf.dnsCheck` and `resolveHost` are set, does not pin the executor lookup to the checked addresses, and does not cover unwrapped tools. Messaging-only content and search query text that merely quotes a URL are not treated as fetch targets; a field whose whole value is a URL is always checked. A tool declared as messaging whose executor fetches quoted URLs can still reach loopback unless the host classifies it as HTTP-capable. A DNS resolver that exceeds `resolveTimeoutMs` fails closed.
+- Final-answer host allowlisting runs after a private read only when `authorizedDestinations` is configured. With no private read, links and images are left untouched.
 - Startup validation is intentionally strict in production paths: `interrupt` mode with outbound tools requires both trusted and untrusted tool classification, and `memoryTracking` requires configured memory tools.
 - Controls in this repository map to the OWASP Agentic Top 10 benchmark in `owasp-agentic-bench/` and can be discussed against NIST AI RMF-style runtime monitoring. Cerberus Core is not audited or certified for SOC 2, the EU AI Act, NIST AI RMF, or ISO 42001.
 
