@@ -1901,9 +1901,15 @@ export function expandContentForms(
       if (canonicalText.length > 0) {
         forms.add(canonicalText);
       }
-      const nestedLine = decodeBytes(sample, budgetClock);
-      for (const form of nestedLine.forms) {
-        forms.add(form);
+      if (
+        /[A-Za-z0-9+/_=-]{24,}/.test(text) ||
+        /[0-9A-Fa-f]{24,}/.test(text) ||
+        /[A-Za-z2-7]{24,}/.test(text)
+      ) {
+        const nestedLine = decodeBytes(sample, budgetClock);
+        for (const form of nestedLine.forms) {
+          forms.add(form);
+        }
       }
     }
     if (decoded !== undefined) {
