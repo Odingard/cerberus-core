@@ -116,7 +116,7 @@ function runSnippet(snippet: Snippet): { status: number | null; stdout: string; 
     env: { ...process.env, CERBERUS_DOC_SNIPPET: '1' },
     timeout: 20_000,
   });
-  const stdout = result.stdout ?? '';
+  const stdout = (result.stdout ?? '').replace(/\r\n/g, '\n');
   return {
     status: result.status,
     stdout,
