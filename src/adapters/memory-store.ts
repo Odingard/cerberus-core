@@ -695,6 +695,60 @@ export function guardMemoryStore<S extends GuardableKVStore>(
     });
   };
 
+  const SAFE_PRIMITIVE_PROPS = new Set(['size', 'length']);
+
+  const filterDataProperty = (name: string, value: unknown): unknown => {
+    if (value === null || value === undefined) {
+      return value;
+    }
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+      return value;
+    }
+    if (typeof value === 'string') {
+      if (SAFE_PRIMITIVE_PROPS.has(name)) {
+        return value;
+      }
+      return denyUnknown(name);
+    }
+    if (Array.isArray(value)) {
+      return filterEntries(value);
+    }
+    if (value instanceof Map) {
+      const kept = new Map<unknown, unknown>();
+      for (const [key, entry] of value.entries()) {
+        if (!entryBlocked([key, entry])) {
+          kept.set(key, entry);
+        }
+      }
+      return kept;
+    }
+    if (value instanceof Set) {
+      return new Set([...value].filter((entry) => !entryBlocked(entry)));
+    }
+    if (isSyncIterable(value) || isAsyncIterable(value)) {
+      return denyUnknown(name);
+    }
+    if (typeof value === 'object') {
+      const record = value as Record<string, unknown>;
+      const kept: Record<string, unknown> = {};
+      for (const [key, entry] of Object.entries(record)) {
+        if (tracker.containment?.isQuarantined(toNodeId(key)) === true) {
+          continue;
+        }
+        if (
+          entry !== null &&
+          entry !== undefined &&
+          tracker.containment?.contentBlocked(toContent(entry)) === true
+        ) {
+          continue;
+        }
+        kept[key] = entry;
+      }
+      return kept;
+    }
+    return denyUnknown(name);
+  };
+
   // Return a proxy that overrides get/put and containment-filters other read paths.
   return new Proxy(store, {
     get(target, prop, receiver): unknown {
@@ -722,6 +776,18 @@ export function guardMemoryStore<S extends GuardableKVStore>(
         !PASS_THROUGH.has(prop)
       ) {
         return (..._args: unknown[]): never => denyUnknown(prop);
+      }
+      if (tracker.containment && typeof prop === 'symbol') {
+        if (
+          (prop === Symbol.iterator || prop === Symbol.asyncIterator) &&
+          typeof value === 'function'
+        ) {
+          denyUnknown(String(prop));
+        }
+        return value;
+      }
+      if (tracker.containment && typeof prop === 'string' && typeof value !== 'function') {
+        return filterDataProperty(prop, value);
       }
       return typeof value === 'function' ? value.bind(target) : value;
     },
@@ -968,6 +1034,22 @@ export function guardLangGraphStore<S extends GuardableLangGraphStore>(
             code: 'QUARANTINED',
           });
         };
+      }
+      if (
+        tracker.containment &&
+        typeof prop === 'string' &&
+        typeof value !== 'function' &&
+        value !== null &&
+        value !== undefined &&
+        typeof value !== 'number' &&
+        typeof value !== 'boolean'
+      ) {
+        throw new ContainmentError('QUARANTINED', {
+          recordId: prop,
+          reason: 'unrecognized store data property cannot be filtered',
+          designationId: 'none',
+          code: 'QUARANTINED',
+        });
       }
       return typeof value === 'function' ? value.bind(target) : value;
     },

@@ -12,7 +12,7 @@ import type { ContaminationGraph } from '../graph/contamination.js';
 import type { ProvenanceLedger } from '../graph/ledger.js';
 import { ContainmentError } from './errors.js';
 import { bindAttestationDigest, canonicalJson, chainDigest, GENESIS_DIGEST } from './hash.js';
-import { containmentOverlap, tokenize } from '../layers/read-relevance.js';
+import { contentMatchesQuarantine, expandContentForms } from './canonicalize.js';
 import { createMemoryContainmentStore } from './store.js';
 import type {
   AuthorizerDecision,
@@ -528,85 +528,22 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
   };
 
   const copiesQuarantine = (content: string): boolean => {
-    const candidates = contentVariants(content);
+    if (expandContentForms(content).bomb) {
+      return true;
+    }
     for (const member of membership) {
       const quarantined = store.get(`${CONTENT_PREFIX}${member}`);
       if (quarantined === undefined || quarantined.length === 0) {
         continue;
       }
-      const targets = contentVariants(quarantined);
-      for (const candidate of candidates) {
-        for (const target of targets) {
-          if (candidate === target || candidate.includes(target)) {
-            return true;
-          }
-        }
+      if (contentMatchesQuarantine(content, quarantined)) {
+        return true;
       }
     }
     return false;
   };
 
-  const contentVariants = (content: string): string[] => {
-    const variants = new Set<string>([content, content.toUpperCase(), content.toLowerCase()]);
-    variants.add([...content].reverse().join(''));
-    const compact = content.replace(/\s+/g, '');
-    if (compact !== content) {
-      variants.add(compact);
-    }
-    try {
-      for (const encoded of [content, compact]) {
-        const decoded = Buffer.from(encoded, 'base64').toString('utf8');
-        if (decoded.length > 0 && /^[\t\n\r\x20-\x7e]+$/.test(decoded)) {
-          variants.add(decoded);
-        }
-      }
-    } catch {
-      // Not base64.
-    }
-    if (/^[0-9a-fA-F]+$/.test(compact) && compact.length % 2 === 0) {
-      const decoded = Buffer.from(compact, 'hex').toString('utf8');
-      if (decoded.length > 0 && /^[\t\n\r\x20-\x7e]+$/.test(decoded)) {
-        variants.add(decoded);
-      }
-    }
-    try {
-      const parsed: unknown = JSON.parse(content);
-      variants.add(typeof parsed === 'string' ? parsed : JSON.stringify(parsed));
-    } catch {
-      // Not JSON.
-    }
-    try {
-      variants.add(decodeURIComponent(content));
-    } catch {
-      // Not URI-encoded.
-    }
-    return [...variants].filter((variant) => variant.length > 0);
-  };
-
-  const derivesFromQuarantine = (content: string): boolean => {
-    const candidates = contentVariants(content);
-    for (const member of membership) {
-      const quarantined = store.get(`${CONTENT_PREFIX}${member}`);
-      if (quarantined === undefined || quarantined.length === 0) {
-        continue;
-      }
-      const targets = contentVariants(quarantined);
-      for (const candidate of candidates) {
-        for (const target of targets) {
-          if (candidate === target || candidate.includes(target)) {
-            return true;
-          }
-          if (candidate.length >= 8 && target.includes(candidate)) {
-            return true;
-          }
-          if (containmentOverlap(tokenize(candidate), tokenize(target)) >= 0.5) {
-            return true;
-          }
-        }
-      }
-    }
-    return false;
-  };
+  const derivesFromQuarantine = (content: string): boolean => copiesQuarantine(content);
 
   const decideRead = (nodeId: string): ReadDecision => {
     if (!membership.has(nodeId) && !quarantinedAncestor(nodeId)) {

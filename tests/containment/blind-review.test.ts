@@ -426,6 +426,50 @@ describe('blind review containment holes', () => {
     t.destroy();
   });
 
+  it('9. array data properties do not leak quarantined values', async () => {
+    const poison = 'POISON_SCAN_TEXT_MARKER';
+    class DataStore implements GuardableKVStore {
+      readonly data = new Map<string, string>();
+      values: string[] = [];
+      entries: Array<[string, string]> = [];
+      list: Array<{ key: string; value: string }> = [];
+      scan: string[] = [];
+      get(key: string): Promise<string | undefined> {
+        return Promise.resolve(this.data.get(key));
+      }
+      put(key: string, value: unknown): Promise<void> {
+        const text = String(value);
+        this.data.set(key, text);
+        this.values = [...this.data.values()];
+        this.entries = [...this.data.entries()];
+        this.list = this.entries.map(([entryKey, entryValue]) => ({
+          key: entryKey,
+          value: entryValue,
+        }));
+        this.scan = [...this.data.values()];
+        return Promise.resolve();
+      }
+    }
+    const t = tracker();
+    const raw = new DataStore();
+    const store = guardMemoryStore(raw, t, {
+      writeOptions: (key) =>
+        key.startsWith('notes/')
+          ? { trustLevel: 'untrusted', source: 'ingest' }
+          : { trustLevel: 'trusted', source: 'memory' },
+    });
+    await store.put('prefs', 'metric');
+    await store.put('notes/vendor', poison);
+    t.reset();
+    await expect(store.get('notes/vendor')).rejects.toBeInstanceOf(ContainmentError);
+    expect(JSON.stringify(store.values)).not.toContain(poison);
+    expect(JSON.stringify(store.entries)).not.toContain(poison);
+    expect(JSON.stringify(store.list)).not.toContain(poison);
+    expect(JSON.stringify(store.scan)).not.toContain(poison);
+    expect(store.values).toContain('metric');
+    t.destroy();
+  });
+
   it('6. containment without memory tracking throws', () => {
     expect(() =>
       guard(

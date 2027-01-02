@@ -46,10 +46,12 @@ const guarded = guard(executors, { memoryTracking: true, alertMode: 'interrupt' 
   withheld with a receipt (`recordId`, `reason`, `designationId`). Clean
   records stay readable. Store enumeration (`mget`, `list`, `keys`, `values`,
   `entries`, `scan`) drops quarantined rows for string, `{key,value}`,
-  `[key,value]`, and iterator results. Unknown store methods fail closed.
+  `[key,value]`, and iterator results. The same filter applies when those
+  names are array or collection data properties. Unknown store methods and
+  unfilterable data properties fail closed.
 - `reset()` rotates the session. It does not clear designated quarantine
-  membership. A later write whose content is the quarantined text, or a
-  base64, hex, JSON, case, reverse, or URI-encoded copy of it, is refused.
+  membership. Provenance and ancestry remain the primary guarantee. Content
+  matching is a secondary check after reset, when observed-read carry is gone.
 - With containment on, a contained L4 hit does not raise the session score.
   Only the contaminated reads are blocked. L1, L2, L3, the outbound
   correlator, URL egress, and redaction keep their current behavior.
@@ -67,6 +69,29 @@ const guarded = guard(executors, { memoryTracking: true, alertMode: 'interrupt' 
   derived from quarantine.
 - Nonces are persisted through the containment store interface. The default
   store is in-memory.
+
+## Content matching
+
+After `reset()`, a write is also refused when its content still carries a
+designated record. Matching runs a bounded canonicalization pipeline:
+
+1. Recursively decode up to 4 layers of base64, base64url, hex, URI, JSON
+   strings, gzip, deflate, and brotli. Decoded size is capped. A decode bomb
+   fails closed.
+2. NFKC, then a Unicode TR39-style confusable skeleton fold.
+3. Remove zero-width and non-alphanumeric characters.
+4. Casefold.
+5. Also test rot13 and reversed forms.
+
+The canonical forms are compared with overlapping 12-character shingles. A
+copy of most of the payload, or a partial copy that still carries a
+distinctive marker, is refused. A short common prefix such as `vendor ` is
+not enough to match.
+
+This matcher does not claim to catch encryption, a custom cipher, or an
+encoding outside the decode set above. Those writes still need provenance
+and ancestry tracking: if the session read the quarantined record, the
+write is refused as `STALE_ANCESTRY` even when the bytes look unrelated.
 
 ## What phase 1 does not do
 
