@@ -398,6 +398,42 @@ export type {
   OpenAIAgentsGuardConfig,
   OpenAIAgentsGuardrailResult,
 } from './adapters/openai-agents.js';
+export { guardLangGraph, langGraphToolName, loadLangGraphPeer } from './adapters/langgraph.js';
+export type {
+  LangGraphState,
+  LangGraphNode,
+  LangGraphGuardConfig,
+  LangGraphGuardResult,
+} from './adapters/langgraph.js';
+export { guardCrewAI, guardCrewAICrew, loadCrewAIPeer } from './adapters/crewai.js';
+export type {
+  CrewAITool,
+  CrewAIToolFn,
+  CrewAIToolObject,
+  CrewAIGuardConfig,
+  CrewAIGuardResult,
+  CrewAIAgentSpec,
+  CrewAICrewGuardConfig,
+  CrewAICrewGuardResult,
+} from './adapters/crewai.js';
+export { CerberusInterruptError } from './adapters/errors.js';
+export { OptionalPeerMissingError } from './adapters/optional-peer.js';
+export {
+  discoverProject,
+  renderDiscoveryMarkdown,
+  MISSING_TYPESCRIPT_INTEGRATIONS,
+  PYTHON_SDK_INTEGRATIONS,
+} from './discover/index.js';
+export type {
+  DiscoverOptions,
+  DiscoveryCallSite,
+  DiscoveryCoverage,
+  DiscoveryFramework,
+  DiscoveryMcpServer,
+  DiscoveryReport,
+  DiscoveryRiskFlag,
+  DiscoveryTool,
+} from './discover/index.js';
 // Live framework memory adapter — wrap a framework's NATIVE memory store
 // (LangGraph BaseStore, a KV cache, a retriever) so its reads/writes feed the
 // TTP provenance ledger live, with no guarded tool executors and no

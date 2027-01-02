@@ -14,6 +14,21 @@
       "import": "./dist/internal.js"
     }
   },
+  "bin": {
+    "cerberus": "./dist/cli.js"
+  },
+  "peerDependencies": {
+    "@langchain/langgraph": "*",
+    "crewai": "*",
+    "crewai-ts": "*",
+    "@crewai-ts/core": "*"
+  },
+  "peerDependenciesMeta": {
+    "@langchain/langgraph": { "optional": true },
+    "crewai": { "optional": true },
+    "crewai-ts": { "optional": true },
+    "@crewai-ts/core": { "optional": true }
+  },
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-sandbox.mjs",

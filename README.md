@@ -26,6 +26,7 @@ Cerberus watches what your AI agent's tools *do* — the private data they read,
 - [Install & quickstart](#install--quickstart)
 - [What you tell Cerberus](#what-you-tell-cerberus)
 - [Framework integrations](#framework-integrations)
+- [Discover agents and MCP usage](#discover-agents-and-mcp-usage)
 - [Use with MCP](#use-with-mcp)
 - [What it detects](#what-it-detects)
 - [What runs by default](#what-runs-by-default)
@@ -290,12 +291,50 @@ guardrail.destroy();
 | Vercel AI SDK | TypeScript | `guardVercelAI()` |
 | OpenAI Agents SDK | TypeScript | `createCerberusGuardrail()` |
 | LangGraph `BaseStore` (memory only) | TypeScript | `guardLangGraphStore()` |
+| LangGraph graph / node wrapping | TypeScript | `guardLangGraph()` |
+| CrewAI agent tools | TypeScript | `guardCrewAI()` / `guardCrewAICrew()` |
 | Generic KV memory store | TypeScript | `guardMemoryStore()` |
-| LangGraph graph / node wrapping | Python only (`cerberus-ai`) | `wrap_node` / `wrap_graph` |
-| CrewAI | Python only (`cerberus-ai`) | `wrap_crew` |
 | LangChain / AutoGen / LlamaIndex / OpenAI / Anthropic | Python (`cerberus-ai`) | see Python SDK below |
 
-LangGraph graph wrapping and CrewAI wrapping ship in the Python SDK only. The TypeScript AutoGen file is a placeholder type; wrap AutoGen tools with `guard()`.
+`guardLangGraph()` and `guardCrewAI()` duck-type host objects. `@langchain/langgraph` and a JS CrewAI package (`crewai`, `crewai-ts`, or `@crewai-ts/core`) are optional peers and are loaded only when you call `loadLangGraphPeer()` or `loadCrewAIPeer()`. A blocked node or tool throws `CerberusInterruptError` before the executor writes state or sends data. `guardCrewAICrew()` shares one session across agents so a trifecta assembled across a handoff is still blocked. `handoff()` runs `sanitizeHandoff()` unless `sanitizeHandoffs: false`.
+
+The TypeScript AutoGen file is a placeholder type; wrap AutoGen tools with `guard()`. LlamaIndex has no TypeScript adapter. The Python SDK still covers AutoGen and LlamaIndex.
+
+```typescript
+import { guardLangGraph, hostAttestedIdentity } from '@cerberus-ai/core';
+
+const graph = guardLangGraph(
+  [
+    {
+      name: 'status',
+      invoke: async (state) => ({ ...state, status: 'ok' }),
+    },
+  ],
+  {
+    cerberus: {
+      alertMode: 'interrupt',
+      identity: hostAttestedIdentity('developer'),
+      trustOverrides: [{ toolName: 'status', trustLevel: 'trusted' }],
+    },
+  },
+);
+console.log(await graph.nodes.status?.invoke({ requestId: 'r-1' }));
+graph.destroy();
+```
+
+```
+{ requestId: 'r-1', status: 'ok' }
+```
+
+## Discover agents and MCP usage
+
+`discoverProject(root)` and `npx cerberus discover` statically scan a project for framework imports, tool definitions, Cerberus guard calls, and MCP server configs (`.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.vscode/settings.json`, `claude_desktop_config.json`). The scan is read-only: it does not execute project code and does not open a network connection. Home-directory MCP configs are read only when `--include-mcp-home` is set.
+
+```bash
+npx cerberus discover --root . --json inventory.json --markdown inventory.md
+```
+
+The JSON and markdown inventory lists call sites, tools, MCP servers, and risk flags for tools that look like a private read, an untrusted fetch, or an outbound send and are not wrapped by a Cerberus guard in the same file. Coverage is a same-file heuristic, matching the Python `cerberus_ai.discover` scanner: a guard call in another file does not mark the tool as wrapped.
 
 ### Python SDK
 
@@ -762,7 +801,7 @@ Enterprise is moving onto the same published engine; until then versions may dif
 | **Detection pipeline (L1–L4)** | ✓ | ✓ |
 | **11 sub-classifiers + correlation engine** | ✓ | ✓ |
 | **`guard()` / `inspect()` developer API** | ✓ | ✓ |
-| **Framework adapters** (LangChain, Vercel AI, OpenAI Agents) | ✓ | ✓ |
+| **Framework adapters** (LangChain, LangGraph, CrewAI, Vercel AI, OpenAI Agents) | ✓ | ✓ |
 | **Signed-manifest delegation gate** (Ed25519 / KMS) | ✓ | ✓ |
 | **In-memory provenance ledger** | ✓ | ✓ |
 | **Durable provenance ledger + blast-radius `B(p)` containment** | — | ✓ |
@@ -859,7 +898,8 @@ cerberus-core/
 │   ├── enforcement/   # Enforcement signal type contracts
 │   ├── graph/         # L4 contamination graph + in-memory ledger + signed delegation graph
 │   ├── middleware/    # guard() developer API
-│   ├── adapters/      # LangChain, Vercel AI, OpenAI Agents, live memory + channel adapters
+│   ├── adapters/      # LangChain, LangGraph, CrewAI, Vercel AI, OpenAI Agents, live memory + channel adapters
+│   ├── discover/      # static agent / MCP inventory
 │   └── types/         # Shared TypeScript interfaces
 ├── spec/dsa-peas/     # DSA-PEAS open spec: record schema + standalone conformance validator
 ├── examples/          # basic-guard, demo-capture, langchain-rag-demo, memory-tracking, ttp-l2-demo

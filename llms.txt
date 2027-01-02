@@ -15,10 +15,14 @@ A working `protect` setup declares tool classes and argument schemas, passes ide
 
 - LangChain (JS): `guardLangChain(tools, config)`, two arguments: the tool array, then the config.
 - Vercel AI SDK: `guardVercelAI(tools, config)`, two arguments: the tool map, then the config.
-- LangGraph `BaseStore` memory only (JS): `guardLangGraphStore(store, tracker)` for memory provenance. LangGraph graph wrapping is Python-only.
+- LangGraph `BaseStore` memory only (JS): `guardLangGraphStore(store, tracker)` for memory provenance.
+- LangGraph graph / node wrapping (JS): `guardLangGraph(nodes, config)`. Optional peer `@langchain/langgraph` is loaded only by `loadLangGraphPeer()`.
+- CrewAI (JS): `guardCrewAI(tools, config)` and `guardCrewAICrew(agents, config)`. Optional JS CrewAI peers are loaded only by `loadCrewAIPeer()`.
 - OpenAI Agents SDK: `createCerberusGuardrail(config)`.
-- CrewAI: Python SDK only (`wrap_crew`).
+- AutoGen: TypeScript placeholder only; wrap tools with `guard()`. Python SDK has `wrap_agent`.
+- LlamaIndex: Python SDK only.
 - Python (`cerberus-ai`): LangChain, LangGraph (`wrap_node` / `wrap_graph`), CrewAI, AutoGen, LlamaIndex, OpenAI, Anthropic.
+- Discovery (JS, open core): `discoverProject(root)` and `npx cerberus discover`. Read-only static scan.
 - MCP tool poisoning: `scanToolDescriptions([{ name, description }])`.
 
 ## MCP server

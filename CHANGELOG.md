@@ -18,6 +18,11 @@ follows [Semantic Versioning](https://semver.org/).
   `slack.fetch` body is scanned. An optional DNS check (`dnsCheck` +
   host `resolveHost`) catches public names that resolve to private
   addresses; it is off by default.
+- `guardLangGraph()` and `guardCrewAI()` / `guardCrewAICrew()` adapters. Framework
+  packages are optional peers, loaded only through `loadLangGraphPeer()` /
+  `loadCrewAIPeer()`. Blocked node or tool calls throw `CerberusInterruptError`.
+- `discoverProject()` and the `cerberus discover` CLI. Static, read-only inventory
+  of agent frameworks, tools, MCP configs, and unguarded trifecta-role tools.
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
   Destination rules can redact one sink and allow another. Audit records keep

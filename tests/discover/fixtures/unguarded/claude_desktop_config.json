@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "desktop-fs": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem"]
+    }
+  }
+}
