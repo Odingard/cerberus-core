@@ -343,8 +343,9 @@ export function createMemoryProvenanceTracker(
  * return a value or a Promise of one. The wrapped accessors always return
  * Promises (the adapter awaits the underlying op), so a purely synchronous
  * store that relies on `get`/`put` returning a non-Promise value is NOT a
- * drop-in target. Extra methods (`delete`, etc.) are preserved untouched on the
- * returned proxy.
+ * drop-in target. With containment off, extra methods (`delete`, etc.) are
+ * preserved on the returned proxy. With containment on, enumeration reads are
+ * filtered and unknown methods fail closed.
  */
 export interface GuardableKVStore {
   get(key: string): unknown;
@@ -465,19 +466,175 @@ export function guardMemoryStore<S extends GuardableKVStore>(
     return keys.filter((key) => tracker.containment?.isQuarantined(toNodeId(key)) !== true);
   };
 
+  const isAsyncIterable = (value: unknown): value is AsyncIterable<unknown> => {
+    return (
+      value !== null &&
+      typeof value === 'object' &&
+      typeof (value as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === 'function'
+    );
+  };
+
+  const isSyncIterable = (value: unknown): value is Iterable<unknown> => {
+    return (
+      value !== null &&
+      typeof value === 'object' &&
+      typeof value !== 'string' &&
+      !Array.isArray(value) &&
+      typeof (value as { [Symbol.iterator]?: unknown })[Symbol.iterator] === 'function'
+    );
+  };
+
+  const materialize = async (value: unknown): Promise<unknown[] | undefined> => {
+    if (Array.isArray(value)) {
+      const items: unknown[] = [];
+      for (const item of value) {
+        items.push(item);
+      }
+      return items;
+    }
+    if (isAsyncIterable(value)) {
+      const items: unknown[] = [];
+      for await (const item of value) {
+        items.push(item);
+      }
+      return items;
+    }
+    if (isSyncIterable(value)) {
+      return [...value];
+    }
+    return undefined;
+  };
+
+  const storeKeys = async (): Promise<string[]> => {
+    const target = store as GuardableKVStore & {
+      keys?: () => unknown;
+      listKeys?: () => unknown;
+    };
+    if (typeof target.keys === 'function') {
+      const keys = await materialize(await target.keys());
+      if (keys !== undefined) {
+        return keys.map(String);
+      }
+    }
+    if (typeof target.listKeys === 'function') {
+      const keys = await materialize(await target.listKeys());
+      if (keys !== undefined) {
+        return keys.map(String);
+      }
+    }
+    return [];
+  };
+
+  const keyOfEntry = (entry: unknown): string | undefined => {
+    if (typeof entry === 'string' || typeof entry === 'number') {
+      return String(entry);
+    }
+    if (Array.isArray(entry) && entry.length > 0) {
+      return String(entry[0]);
+    }
+    if (entry !== null && typeof entry === 'object' && 'key' in entry) {
+      return String(entry.key);
+    }
+    return undefined;
+  };
+
+  const valueOfEntry = (entry: unknown): unknown => {
+    if (Array.isArray(entry) && entry.length > 1) {
+      return entry[1];
+    }
+    if (entry !== null && typeof entry === 'object' && 'value' in entry) {
+      return entry.value;
+    }
+    return entry;
+  };
+
+  const entryBlocked = (entry: unknown, fallbackKey?: string): boolean => {
+    if (!tracker.containment) {
+      return false;
+    }
+    const key = keyOfEntry(entry) ?? fallbackKey;
+    if (key !== undefined && tracker.containment.isQuarantined(toNodeId(key))) {
+      return true;
+    }
+    const value = valueOfEntry(entry);
+    if (
+      value !== null &&
+      value !== undefined &&
+      tracker.containment.contentBlocked(toContent(value))
+    ) {
+      return true;
+    }
+    if (key === undefined) {
+      return true;
+    }
+    return false;
+  };
+
+  const filterEntries = (entries: readonly unknown[], keys?: readonly string[]): unknown[] => {
+    const kept: unknown[] = [];
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (entryBlocked(entry, keys?.[i])) {
+        continue;
+      }
+      kept.push(entry);
+    }
+    return kept;
+  };
+
+  const valueBlocked = (value: unknown, key: string | undefined): boolean => {
+    if (!tracker.containment) {
+      return false;
+    }
+    if (key === undefined) {
+      return true;
+    }
+    if (tracker.containment.isQuarantined(toNodeId(key))) {
+      return true;
+    }
+    return (
+      value !== null && value !== undefined && tracker.containment.contentBlocked(toContent(value))
+    );
+  };
+
+  const filterAsync = async function* (
+    source: AsyncIterable<unknown>,
+    keys?: readonly string[],
+    valuesOnly = false,
+  ): AsyncGenerator<unknown, void, unknown> {
+    let index = 0;
+    for await (const entry of source) {
+      const blocked = valuesOnly
+        ? valueBlocked(entry, keys?.[index])
+        : entryBlocked(entry, keys?.[index]);
+      if (!blocked) {
+        yield entry;
+      }
+      index += 1;
+    }
+  };
+
   const wrapReadMethod = (name: string, original: (...args: unknown[]) => unknown) => {
     return async (...args: unknown[]): Promise<unknown> => {
+      if (!tracker.containment) {
+        return original(...args);
+      }
       if (name === 'mget' || name === 'getMany') {
         const keys = Array.isArray(args[0]) ? (args[0] as unknown[]).map(String) : [];
         const rawValues: unknown = await original(...args);
         if (!Array.isArray(rawValues)) {
-          return rawValues;
+          throw new ContainmentError('QUARANTINED', {
+            recordId: name,
+            reason: 'unrecognized multi-get result cannot be filtered',
+            designationId: 'none',
+            code: 'QUARANTINED',
+          });
         }
         const values: unknown[] = rawValues;
         const out: unknown[] = [];
         for (let i = 0; i < keys.length; i++) {
           const key = keys[i] ?? '';
-          if (tracker.containment?.isQuarantined(toNodeId(key)) === true) {
+          if (tracker.containment.isQuarantined(toNodeId(key))) {
             withholdKey(key);
           }
           const value = values[i];
@@ -488,30 +645,32 @@ export function guardMemoryStore<S extends GuardableKVStore>(
         }
         return out;
       }
-      const result = await original(...args);
-      if (Array.isArray(result)) {
+      const result: unknown = await original(...args);
+      const keys = name === 'values' ? await storeKeys() : undefined;
+      if (isAsyncIterable(result)) {
+        return filterAsync(result, keys, name === 'values');
+      }
+      const items = await materialize(result);
+      if (items === undefined) {
+        throw new ContainmentError('QUARANTINED', {
+          recordId: name,
+          reason: 'unrecognized enumeration result cannot be filtered',
+          designationId: 'none',
+          code: 'QUARANTINED',
+        });
+      }
+      if (name === 'values') {
         const kept: unknown[] = [];
-        for (const entry of result) {
-          if (typeof entry === 'string') {
-            if (tracker.containment?.isQuarantined(toNodeId(entry)) === true) {
-              continue;
-            }
-            kept.push(entry);
+        for (let i = 0; i < items.length; i++) {
+          const value = items[i];
+          if (valueBlocked(value, keys?.[i])) {
             continue;
           }
-          if (entry !== null && typeof entry === 'object' && 'key' in entry) {
-            const key = String((entry as { key: unknown }).key);
-            if (tracker.containment?.isQuarantined(toNodeId(key)) === true) {
-              continue;
-            }
-            kept.push(entry);
-            continue;
-          }
-          kept.push(entry);
+          kept.push(value);
         }
         return kept;
       }
-      return result;
+      return filterEntries(items, keys);
     };
   };
 
@@ -525,6 +684,16 @@ export function guardMemoryStore<S extends GuardableKVStore>(
     'entries',
     'values',
   ]);
+  const PASS_THROUGH = new Set(['delete', 'clear', 'has', 'size', 'close', 'destroy']);
+
+  const denyUnknown = (name: string): never => {
+    throw new ContainmentError('QUARANTINED', {
+      recordId: name,
+      reason: 'unrecognized store method is not a contained read or write',
+      designationId: 'none',
+      code: 'QUARANTINED',
+    });
+  };
 
   // Return a proxy that overrides get/put and containment-filters other read paths.
   return new Proxy(store, {
@@ -532,7 +701,7 @@ export function guardMemoryStore<S extends GuardableKVStore>(
       if (prop === 'get') {
         return wrappedGet;
       }
-      if (prop === 'put') {
+      if (prop === 'put' || (prop === 'set' && tracker.containment)) {
         return wrappedPut;
       }
       const value: unknown = Reflect.get(target, prop, receiver);
@@ -545,6 +714,14 @@ export function guardMemoryStore<S extends GuardableKVStore>(
         Array.isArray(value)
       ) {
         return filterKeys(value.map(String));
+      }
+      if (
+        tracker.containment &&
+        typeof value === 'function' &&
+        typeof prop === 'string' &&
+        !PASS_THROUGH.has(prop)
+      ) {
+        return (..._args: unknown[]): never => denyUnknown(prop);
       }
       return typeof value === 'function' ? value.bind(target) : value;
     },
@@ -583,8 +760,8 @@ export function langGraphNodeId(namespace: readonly string[], key: string): stri
  * Wrap a LangGraph `BaseStore` so its long-term memory operations feed the TTP
  * ledger live: each `put(namespace, key, value)` is a traced write, each `get`
  * / `search` result is a traced read (checking cross-session taint). Returns a
- * drop-in proxy; non-instrumented methods (`delete`, `batch`, `listNamespaces`,
- * …) are forwarded unchanged.
+ * drop-in proxy. With containment on, `batch` is enforced and unknown methods
+ * fail closed.
  *
  * ```typescript
  * const tracker = createMemoryProvenanceTracker({ defaultTrustLevel: 'untrusted' });
@@ -774,6 +951,22 @@ export function guardLangGraphStore<S extends GuardableLangGraphStore>(
             results.push(await enforceLangGraphBatchOp(operation));
           }
           return results;
+        };
+      }
+      if (
+        tracker.containment &&
+        typeof value === 'function' &&
+        typeof prop === 'string' &&
+        prop !== 'delete' &&
+        prop !== 'listNamespaces'
+      ) {
+        return (): never => {
+          throw new ContainmentError('QUARANTINED', {
+            recordId: prop,
+            reason: 'unrecognized store method is not a contained read or write',
+            designationId: 'none',
+            code: 'QUARANTINED',
+          });
         };
       }
       return typeof value === 'function' ? value.bind(target) : value;

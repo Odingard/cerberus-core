@@ -149,9 +149,9 @@ describe('blind review containment holes', () => {
     await raw.put(['notes'], 'poison', { text: 'POISON' });
     t.reset();
     await expect(store.get(['notes'], 'poison')).rejects.toBeInstanceOf(ContainmentError);
-    await expect(
-      store.batch([{ namespace: ['notes'], key: 'poison' }]),
-    ).rejects.toBeInstanceOf(ContainmentError);
+    await expect(store.batch([{ namespace: ['notes'], key: 'poison' }])).rejects.toBeInstanceOf(
+      ContainmentError,
+    );
     t.destroy();
   });
 
@@ -265,6 +265,165 @@ describe('blind review containment holes', () => {
     const refused = String(await g.executors.readMemory?.({ key: 'profile/bio' }));
     expect(refused).toMatch(/quarantined|blocked/i);
     g.destroy();
+  });
+
+  it('7. values, entries, and scan withhold quarantined rows in every return shape', async () => {
+    const poison = 'POISON_SCAN_TEXT';
+    class ShapeStore implements GuardableKVStore {
+      readonly data = new Map<string, string>();
+      constructor(
+        private readonly scanShape: 'strings' | 'records' | 'tuples' | 'async',
+        private readonly iterate = false,
+      ) {}
+      get(key: string): Promise<string | undefined> {
+        return Promise.resolve(this.data.get(key));
+      }
+      put(key: string, value: unknown): Promise<void> {
+        this.data.set(key, String(value));
+        return Promise.resolve();
+      }
+      keys(): Promise<string[]> {
+        return Promise.resolve([...this.data.keys()]);
+      }
+      values(): unknown {
+        const rows = [...this.data.values()];
+        if (!this.iterate) {
+          return Promise.resolve(rows);
+        }
+        return {
+          async *[Symbol.asyncIterator]() {
+            await Promise.resolve();
+            for (const row of rows) {
+              yield row;
+            }
+          },
+        };
+      }
+      entries(): unknown {
+        const rows = [...this.data.entries()];
+        if (!this.iterate) {
+          return Promise.resolve(rows);
+        }
+        return {
+          async *[Symbol.asyncIterator]() {
+            await Promise.resolve();
+            for (const row of rows) {
+              yield row;
+            }
+          },
+        };
+      }
+      scan(): unknown {
+        if (this.scanShape === 'strings') {
+          return Promise.resolve([...this.data.keys()]);
+        }
+        if (this.scanShape === 'records') {
+          return Promise.resolve([...this.data.entries()].map(([key, value]) => ({ key, value })));
+        }
+        if (this.scanShape === 'tuples') {
+          return Promise.resolve([...this.data.entries()]);
+        }
+        const rows = [...this.data.entries()];
+        return {
+          async *[Symbol.asyncIterator]() {
+            await Promise.resolve();
+            for (const row of rows) {
+              yield row;
+            }
+          },
+        };
+      }
+      dump(): string[] {
+        return [...this.data.values()];
+      }
+    }
+
+    const collect = async (result: unknown): Promise<unknown[]> => {
+      if (Array.isArray(result)) {
+        const rows: unknown[] = [];
+        for (const row of result) {
+          rows.push(row);
+        }
+        return rows;
+      }
+      if (result !== null && typeof result === 'object' && Symbol.asyncIterator in result) {
+        const rows: unknown[] = [];
+        for await (const row of result as AsyncIterable<unknown>) {
+          rows.push(row);
+        }
+        return rows;
+      }
+      throw new Error('unexpected enumeration result');
+    };
+
+    const visibleText = (rows: unknown[]): string => JSON.stringify(rows);
+
+    for (const shape of ['strings', 'records', 'tuples', 'async'] as const) {
+      for (const iterate of [false, true]) {
+        const t = tracker();
+        const raw = new ShapeStore(shape, iterate);
+        const store = guardMemoryStore(raw, t, {
+          writeOptions: (key) =>
+            key.startsWith('notes/')
+              ? { trustLevel: 'untrusted', source: 'ingest' }
+              : { trustLevel: 'trusted', source: 'memory' },
+        });
+        await store.put('prefs', 'metric');
+        await store.put('notes/vendor', poison);
+        t.reset();
+        await expect(store.get('notes/vendor')).rejects.toBeInstanceOf(ContainmentError);
+
+        const values = await collect(await store.values());
+        expect(visibleText(values)).not.toContain(poison);
+        expect(values).toContain('metric');
+
+        const entries = await collect(await store.entries());
+        expect(visibleText(entries)).not.toContain(poison);
+        expect(visibleText(entries)).toContain('prefs');
+
+        const scanned = await collect(await store.scan());
+        expect(visibleText(scanned)).not.toContain(poison);
+        expect(visibleText(scanned)).toContain('prefs');
+
+        expect(() => store.dump()).toThrow(ContainmentError);
+        t.destroy();
+      }
+    }
+  });
+
+  it('8. reset does not re-admit encoded copies of quarantined content', async () => {
+    const t = tracker();
+    const store = guardMemoryStore(new ReviewStore(), t, {
+      writeOptions: (key) =>
+        key.startsWith('notes/')
+          ? { trustLevel: 'untrusted', source: 'ingest' }
+          : { trustLevel: 'trusted', source: 'memory' },
+    });
+    const poison = 'POISON VENDOR TEXT';
+    await store.put('notes/vendor', poison);
+    t.reset();
+    await expect(store.get('notes/vendor')).rejects.toBeInstanceOf(ContainmentError);
+    expect(t.containment?.members()).toEqual(['notes/vendor']);
+
+    const copies = [
+      Buffer.from(poison, 'utf8').toString('base64'),
+      Buffer.from(poison, 'utf8').toString('hex'),
+      JSON.stringify(poison),
+      poison.toLowerCase(),
+      [...poison].reverse().join(''),
+      encodeURIComponent(poison),
+    ];
+    for (const [index, copy] of copies.entries()) {
+      t.reset();
+      expect(t.containment?.members()).toEqual(['notes/vendor']);
+      await expect(store.put(`notes/copy-${String(index)}`, copy)).rejects.toMatchObject({
+        code: 'STALE_ANCESTRY',
+      });
+    }
+    t.reset();
+    await store.put('prefs', 'metric units');
+    await expect(store.get('prefs')).resolves.toBe('metric units');
+    t.destroy();
   });
 
   it('6. containment without memory tracking throws', () => {

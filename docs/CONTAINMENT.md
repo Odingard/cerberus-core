@@ -44,7 +44,12 @@ const guarded = guard(executors, { memoryTracking: true, alertMode: 'interrupt' 
   Requesting containment without those throws a config error.
 - Reads of quarantined records through guarded memory tools and stores are
   withheld with a receipt (`recordId`, `reason`, `designationId`). Clean
-  records stay readable.
+  records stay readable. Store enumeration (`mget`, `list`, `keys`, `values`,
+  `entries`, `scan`) drops quarantined rows for string, `{key,value}`,
+  `[key,value]`, and iterator results. Unknown store methods fail closed.
+- `reset()` rotates the session. It does not clear designated quarantine
+  membership. A later write whose content is the quarantined text, or a
+  base64, hex, JSON, case, reverse, or URI-encoded copy of it, is refused.
 - With containment on, a contained L4 hit does not raise the session score.
   Only the contaminated reads are blocked. L1, L2, L3, the outbound
   correlator, URL egress, and redaction keep their current behavior.

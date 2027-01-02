@@ -198,6 +198,7 @@ export interface ContainmentEngine {
   readonly designateFromL4: (nodeId: string, reason: string, timestamp?: number) => Designation;
   readonly release: (request: ReleaseRequest) => void;
   readonly isQuarantined: (nodeId: string) => boolean;
+  readonly contentBlocked: (content: string) => boolean;
   readonly members: () => readonly string[];
   readonly blastRadius: (seedId: string) => readonly string[];
   readonly decideRead: (nodeId: string) => ReadDecision;
