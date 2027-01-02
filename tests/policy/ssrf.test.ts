@@ -2,6 +2,8 @@
  * SSRF and private-network egress checks for URL-bearing tool arguments.
  */
 
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { guard } from '../../src/middleware/wrap.js';
 import { validateCerberusConfig } from '../../src/engine/config-validation.js';
@@ -210,6 +212,31 @@ describe('SSRF URL inspection', () => {
         config: PROTECT,
       }).blocked,
     ).toBe(false);
+  });
+
+  it('does not treat a bare word: token as a URL', () => {
+    for (const value of ['Error:', 'Note: hello', 'http:', 'C:\\path']) {
+      expect(inspect(value).blocked, value).toBe(false);
+    }
+    expect(inspect('File:').blocked).toBe(true);
+    expect(inspect('FILE:').blocked).toBe(true);
+  });
+
+  it('still denies real file URLs used as fetch arguments', () => {
+    expect(inspect('file:///etc/passwd').blocked).toBe(true);
+    expect(inspect('file://host/path').blocked).toBe(true);
+    expect(inspect('file:/etc/passwd').blocked).toBe(true);
+    expect(inspect('file:etc/passwd').blocked).toBe(true);
+    expect(inspect('file: /etc/passwd').blocked).toBe(true);
+    expect(inspect('file:%20/etc/passwd').blocked).toBe(true);
+    expect(inspect('javascript: alert(1)').blocked).toBe(true);
+    expect(inspect('gopher: 127.0.0.1').blocked).toBe(true);
+  });
+
+  it('still denies known network schemes that carry a payload', () => {
+    expect(inspect('javascript:alert(1)').blocked).toBe(true);
+    expect(inspect('gopher:127.0.0.1:70/').blocked).toBe(true);
+    expect(inspect('dict:127.0.0.1:2628/').blocked).toBe(true);
   });
 
   it('honors an explicit allowlist for legitimate internal hosts', () => {
@@ -796,5 +823,105 @@ describe('guard() SSRF enforcement', () => {
     });
     expect(decision.effect).toBe('deny');
     expect(resolved).toEqual([]);
+  });
+});
+
+const WRITE_MEMORY_SCHEMA: ToolPolicySchema = {
+  toolName: 'writeMemory',
+  capability: 'memory',
+  arguments: [
+    { name: 'key', role: 'resource' },
+    { name: 'value', role: 'content' },
+  ],
+};
+
+const CODE_WITH_COLON_TOKENS = [
+  'bindSourceFile: () => bindSourceFile,',
+  'containsParseError: () => containsParseError,',
+  'const label = "File:";',
+  'const err = "Error:";',
+  'const note = "Note: stored locally";',
+  'const drive = "C:\\\\Users\\\\me\\\\src";',
+  'const proto = "http:";',
+].join('\n');
+
+function typescriptJsSlice(): string {
+  const path = join(process.cwd(), 'node_modules/typescript/lib/typescript.js');
+  if (existsSync(path)) {
+    return readFileSync(path, 'utf8').slice(0, 1024 * 1024);
+  }
+  return CODE_WITH_COLON_TOKENS.repeat(
+    Math.ceil((1024 * 1024) / CODE_WITH_COLON_TOKENS.length),
+  ).slice(0, 1024 * 1024);
+}
+
+describe('SSRF does not treat code or prose colons as URLs', () => {
+  it('lands a writeMemory of typescript.js-style content with File:, Error:, C:\\path, and http:', async () => {
+    let executed = false;
+    const g = guard(
+      {
+        writeMemory: () => {
+          executed = true;
+          return Promise.resolve('wrote');
+        },
+      },
+      {
+        identity: IDENTITY,
+        policy: {
+          preset: 'protect',
+          toolClasses: { writeMemory: 'memory' },
+          toolSchemas: [WRITE_MEMORY_SCHEMA],
+        },
+      },
+      [],
+    );
+    const value = `${CODE_WITH_COLON_TOKENS}\n${typescriptJsSlice()}`;
+    const message = String(await g.executors.writeMemory?.({ key: 'slice', value }));
+    g.destroy();
+    expect(executed).toBe(true);
+    expect(message).toBe('wrote');
+  });
+
+  it('denies a real file:///etc/passwd URL in a fetch argument', async () => {
+    const result = await runFetch('file:///etc/passwd');
+    expect(result.executed).toBe(false);
+    expect(result.blocked).toBe(true);
+    expect(result.message).toMatch(/scheme "file" is not allowed/);
+  });
+
+  it('lands File: typescript.js in memory content and still denies file: /etc/passwd there', () => {
+    const memory = {
+      args: { key: 'k', value: 'File: typescript.js' },
+      schema: WRITE_MEMORY_SCHEMA,
+      capability: 'memory' as const,
+      toolName: 'writeMemory',
+      config: PROTECT,
+    };
+    expect(inspectSsrfTargets(memory).blocked).toBe(false);
+    expect(
+      inspectSsrfTargets({
+        ...memory,
+        args: { key: 'k', value: 'file: /etc/passwd' },
+      }).blocked,
+    ).toBe(true);
+    expect(
+      inspectSsrfTargets({
+        ...memory,
+        args: { key: 'k', value: 'javascript: alert(1)' },
+      }).blocked,
+    ).toBe(true);
+    expect(
+      inspectSsrfTargets({
+        args: { state: '{"value":"file: /etc/passwd"}' },
+        schema: {
+          toolName: 'langgraph_node::writeMemory',
+          capability: 'memory',
+          arguments: [{ name: 'state', role: 'content' }],
+        },
+        capability: 'memory',
+        toolName: 'langgraph_node::writeMemory',
+        config: PROTECT,
+      }).blocked,
+    ).toBe(true);
   });
 });

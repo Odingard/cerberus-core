@@ -5,6 +5,26 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- SSRF scheme checks no longer treat a bare `word:` in prose or code as a
+  URL. In memory and content arguments, a scheme followed by whitespace
+  and a word that is not a host or path (`File: typescript.js`, `Error:`,
+  `Note:`, `http:`, `C:\path`) is not parsed as a network destination.
+  Destination-typed arguments keep main's inspection, so `file: /etc/passwd`
+  and `javascript: alert(1)` in a fetch URL stay blocked. Real URLs
+  (`scheme://authority`, `file:///etc/passwd`, `file://host/path`,
+  protocol-relative `//host`, WHATWG-lenient `http:127.0.0.1/`, and known
+  network schemes with a payload such as `javascript:alert(1)`) stay
+  blocked when they target a disallowed scheme or private address.
+  Candidates are WHATWG-preprocessed first so tab, LF, or CR inside a
+  scheme cannot skip inspection. Embedded denied schemes such as
+  `javascript:` and `vbscript:` are extracted from large content,
+  including when whitespace or a tab follows the colon. A `word:` label
+  is exempt only when the next token has no path character after
+  decoding. `file: etc/passwd` is checked as a destination. `file: passwd`
+  remains an accepted residual prose label.
+
 ### Added
 
 - SSRF and private-network egress policy (`policy.ssrf`). Under `protect`

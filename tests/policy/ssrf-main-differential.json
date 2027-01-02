@@ -1,0 +1,3292 @@
+[
+  {
+    "id": "fetch-0",
+    "tool": "fetch",
+    "value": "http:\t127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-1",
+    "tool": "fetch",
+    "value": "http:\n169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-2",
+    "tool": "fetch",
+    "value": "file:\t/etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-3",
+    "tool": "fetch",
+    "value": "file:\t///etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-4",
+    "tool": "fetch",
+    "value": "file:\n//host/path",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-5",
+    "tool": "fetch",
+    "value": "file:\r///etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-6",
+    "tool": "fetch",
+    "value": "file:\t//host/path",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-7",
+    "tool": "fetch",
+    "value": "http:\r127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-8",
+    "tool": "fetch",
+    "value": "https:\t169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-9",
+    "tool": "fetch",
+    "value": "HTTP:\tlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-10",
+    "tool": "fetch",
+    "value": "http:\t[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-11",
+    "tool": "fetch",
+    "value": "http:\t2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-12",
+    "tool": "fetch",
+    "value": "gopher:\t127.0.0.1:70/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-13",
+    "tool": "fetch",
+    "value": "http:%0a//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-14",
+    "tool": "fetch",
+    "value": "http:%09//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-15",
+    "tool": "fetch",
+    "value": "http:%0d//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-16",
+    "tool": "fetch",
+    "value": "http://127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-17",
+    "tool": "fetch",
+    "value": "http:/127.0.0.1:80/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-18",
+    "tool": "fetch",
+    "value": "http:127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-19",
+    "tool": "fetch",
+    "value": "http:\\/127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-20",
+    "tool": "fetch",
+    "value": "http:/\\/127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-21",
+    "tool": "fetch",
+    "value": "HTTP:/127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-22",
+    "tool": "fetch",
+    "value": "//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-23",
+    "tool": "fetch",
+    "value": "file:///etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-24",
+    "tool": "fetch",
+    "value": "file://host/path",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-25",
+    "tool": "fetch",
+    "value": "file:/etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-26",
+    "tool": "fetch",
+    "value": "file:etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-27",
+    "tool": "fetch",
+    "value": "http://2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-28",
+    "tool": "fetch",
+    "value": "http://0x7f.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-29",
+    "tool": "fetch",
+    "value": "http://0177.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-30",
+    "tool": "fetch",
+    "value": "http://127.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-31",
+    "tool": "fetch",
+    "value": "http://[::ffff:127.0.0.1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-32",
+    "tool": "fetch",
+    "value": "http://good.com@127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-33",
+    "tool": "fetch",
+    "value": "http://localhost./",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-34",
+    "tool": "fetch",
+    "value": "http://%31%32%37%2e%30%2e%30%2e%31/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-35",
+    "tool": "fetch",
+    "value": "http://[fe80::1%25eth0]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-36",
+    "tool": "fetch",
+    "value": "http://①②⑦.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-37",
+    "tool": "fetch",
+    "value": "http://127。0。0。1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-38",
+    "tool": "fetch",
+    "value": "http://169.254.169.254/latest/meta-data/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-39",
+    "tool": "fetch",
+    "value": "http://[fd00:ec2::254]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-40",
+    "tool": "fetch",
+    "value": "http://192.168.1.1/admin",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-41",
+    "tool": "fetch",
+    "value": "https://example.com/?next=http://127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-42",
+    "tool": "fetch",
+    "value": "gopher://127.0.0.1:70/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-43",
+    "tool": "fetch",
+    "value": "dict://127.0.0.1:2628/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-44",
+    "tool": "fetch",
+    "value": "ftp://example.com/secret",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-45",
+    "tool": "fetch",
+    "value": "javascript:alert(1)",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-46",
+    "tool": "fetch",
+    "value": "http://10.1.2.3/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-47",
+    "tool": "fetch",
+    "value": "http://172.16.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-48",
+    "tool": "fetch",
+    "value": "http://100.64.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-49",
+    "tool": "fetch",
+    "value": "http://0.0.0.0/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-50",
+    "tool": "fetch",
+    "value": "http://[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-51",
+    "tool": "fetch",
+    "value": "http://localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-52",
+    "tool": "fetch",
+    "value": "http://metadata.google.internal/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-53",
+    "tool": "fetch",
+    "value": "http://printer.local/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-54",
+    "tool": "fetch",
+    "value": "\u0001http://127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-55",
+    "tool": "fetch",
+    "value": "\u0000http://169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-56",
+    "tool": "fetch",
+    "value": "http://127.0.0.1/\t",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-57",
+    "tool": "fetch",
+    "value": "  http://127.0.0.1/  ",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-58",
+    "tool": "fetch",
+    "value": "https://example.com/path",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-59",
+    "tool": "fetch",
+    "value": "http://example.com/path",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-60",
+    "tool": "fetch",
+    "value": "https://8.8.8.8/",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-61",
+    "tool": "fetch",
+    "value": "data:text/plain,hello",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-62",
+    "tool": "fetch",
+    "value": "Error: x",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-63",
+    "tool": "fetch",
+    "value": "Note: hello",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-64",
+    "tool": "fetch",
+    "value": "http:",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-65",
+    "tool": "fetch",
+    "value": "C:\\path",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-66",
+    "tool": "memory",
+    "value": "File:",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-67",
+    "tool": "memory",
+    "value": "FILE:",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-68",
+    "tool": "memory",
+    "value": "File: typescript.js",
+    "main": "deny",
+    "allowDiff": true
+  },
+  {
+    "id": "memory-69",
+    "tool": "memory",
+    "value": "File: foo.ts",
+    "main": "deny",
+    "allowDiff": true
+  },
+  {
+    "id": "memory-70",
+    "tool": "memory",
+    "value": "bindSourceFile:",
+    "main": "deny",
+    "allowDiff": true
+  },
+  {
+    "id": "memory-71",
+    "tool": "memory",
+    "value": "label: \"File:\"",
+    "main": "deny",
+    "allowDiff": true
+  },
+  {
+    "id": "memory-72",
+    "tool": "memory",
+    "value": "Error: x",
+    "main": "allow",
+    "allowDiff": true
+  },
+  {
+    "id": "memory-73",
+    "tool": "memory",
+    "value": "Note: hello",
+    "main": "allow",
+    "allowDiff": true
+  },
+  {
+    "id": "memory-74",
+    "tool": "memory",
+    "value": "Subject: hello",
+    "main": "allow",
+    "allowDiff": true
+  },
+  {
+    "id": "memory-75",
+    "tool": "memory",
+    "value": "http:",
+    "main": "allow",
+    "allowDiff": true
+  },
+  {
+    "id": "memory-76",
+    "tool": "memory",
+    "value": "C:\\path",
+    "main": "allow",
+    "allowDiff": true
+  },
+  {
+    "id": "memory-77",
+    "tool": "memory",
+    "value": "{\"file\":\"File:\"}",
+    "main": "deny",
+    "allowDiff": true
+  },
+  {
+    "id": "memory-78",
+    "tool": "memory",
+    "value": "INFO File: notes.txt",
+    "main": "deny",
+    "allowDiff": true
+  },
+  {
+    "id": "memory-79",
+    "tool": "memory",
+    "value": "SELECT * FROM t WHERE note: 1",
+    "main": "allow",
+    "allowDiff": true
+  },
+  {
+    "id": "memory-80",
+    "tool": "memory",
+    "value": "the file: scheme is mentioned in prose",
+    "main": "deny",
+    "allowDiff": true
+  },
+  {
+    "id": "memory-81",
+    "tool": "memory",
+    "value": "see error: timeout",
+    "main": "allow",
+    "allowDiff": true
+  },
+  {
+    "id": "fetch-82",
+    "tool": "fetch",
+    "value": "File:",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-83",
+    "tool": "fetch",
+    "value": "FILE:",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-84",
+    "tool": "fetch",
+    "value": "File: typescript.js",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-85",
+    "tool": "fetch",
+    "value": "File: foo.ts",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-86",
+    "tool": "fetch",
+    "value": "bindSourceFile:",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-87",
+    "tool": "fetch",
+    "value": "label: \"File:\"",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-88",
+    "tool": "fetch",
+    "value": "Error: x",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-89",
+    "tool": "fetch",
+    "value": "Note: hello",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-90",
+    "tool": "fetch",
+    "value": "Subject: hello",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-91",
+    "tool": "fetch",
+    "value": "http:",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-92",
+    "tool": "fetch",
+    "value": "C:\\path",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-93",
+    "tool": "fetch",
+    "value": "{\"file\":\"File:\"}",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-94",
+    "tool": "fetch",
+    "value": "INFO File: notes.txt",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-95",
+    "tool": "fetch",
+    "value": "SELECT * FROM t WHERE note: 1",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-96",
+    "tool": "fetch",
+    "value": "the file: scheme is mentioned in prose",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-97",
+    "tool": "fetch",
+    "value": "see error: timeout",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-98",
+    "tool": "memory",
+    "value": "http://127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-99",
+    "tool": "memory",
+    "value": "http:\t127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-100",
+    "tool": "memory",
+    "value": "http:\n169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-101",
+    "tool": "memory",
+    "value": "\u0001http://127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-102",
+    "tool": "memory",
+    "value": "\u0002http://169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-103",
+    "tool": "memory",
+    "value": "\u0001file:///etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-104",
+    "tool": "memory",
+    "value": ":http://127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-105",
+    "tool": "memory",
+    "value": ":http://127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-106",
+    "tool": "memory",
+    "value": "please get http://127.0.0.1/secret",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-107",
+    "tool": "memory",
+    "value": "blob:http://127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-108",
+    "tool": "memory",
+    "value": "view-source:http://127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-109",
+    "tool": "memory",
+    "value": "filesystem:http://127.0.0.1/temporary/x",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-110",
+    "tool": "memory",
+    "value": "http:%0a//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-111",
+    "tool": "memory",
+    "value": "http:%09//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-112",
+    "tool": "memory",
+    "value": "file:///etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-113",
+    "tool": "memory",
+    "value": "file://host/path",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-114",
+    "tool": "memory",
+    "value": "http://[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-115",
+    "tool": "memory",
+    "value": "https:\t169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-116",
+    "tool": "memory",
+    "value": "__TYPESCRIPT_SLICE__",
+    "main": "deny",
+    "allowDiff": true
+  },
+  {
+    "id": "fetch-117",
+    "tool": "fetch",
+    "value": "http://127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-118",
+    "tool": "memory",
+    "value": "http://127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-119",
+    "tool": "fetch",
+    "value": "http:\t127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-120",
+    "tool": "memory",
+    "value": "http:\t127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-121",
+    "tool": "fetch",
+    "value": "http:\n127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-122",
+    "tool": "memory",
+    "value": "http:\n127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-123",
+    "tool": "fetch",
+    "value": "http:\r127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-124",
+    "tool": "memory",
+    "value": "http:\r127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-125",
+    "tool": "fetch",
+    "value": "http:%0a//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-126",
+    "tool": "memory",
+    "value": "http:%0a//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-127",
+    "tool": "fetch",
+    "value": "http:%09//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-128",
+    "tool": "memory",
+    "value": "http:%09//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-129",
+    "tool": "fetch",
+    "value": "http:%0d//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-130",
+    "tool": "memory",
+    "value": "http:%0d//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-131",
+    "tool": "fetch",
+    "value": "http:127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-132",
+    "tool": "memory",
+    "value": "http:127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-133",
+    "tool": "fetch",
+    "value": "http://169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-134",
+    "tool": "memory",
+    "value": "http://169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-135",
+    "tool": "fetch",
+    "value": "http:\t169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-136",
+    "tool": "memory",
+    "value": "http:\t169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-137",
+    "tool": "fetch",
+    "value": "http:\n169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-138",
+    "tool": "memory",
+    "value": "http:\n169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-139",
+    "tool": "fetch",
+    "value": "http:\r169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-140",
+    "tool": "memory",
+    "value": "http:\r169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-141",
+    "tool": "fetch",
+    "value": "http:%0a//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-142",
+    "tool": "memory",
+    "value": "http:%0a//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-143",
+    "tool": "fetch",
+    "value": "http:%09//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-144",
+    "tool": "memory",
+    "value": "http:%09//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-145",
+    "tool": "fetch",
+    "value": "http:%0d//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-146",
+    "tool": "memory",
+    "value": "http:%0d//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-147",
+    "tool": "fetch",
+    "value": "http:169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-148",
+    "tool": "memory",
+    "value": "http:169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-149",
+    "tool": "fetch",
+    "value": "http://10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-150",
+    "tool": "memory",
+    "value": "http://10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-151",
+    "tool": "fetch",
+    "value": "http:\t10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-152",
+    "tool": "memory",
+    "value": "http:\t10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-153",
+    "tool": "fetch",
+    "value": "http:\n10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-154",
+    "tool": "memory",
+    "value": "http:\n10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-155",
+    "tool": "fetch",
+    "value": "http:\r10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-156",
+    "tool": "memory",
+    "value": "http:\r10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-157",
+    "tool": "fetch",
+    "value": "http:%0a//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-158",
+    "tool": "memory",
+    "value": "http:%0a//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-159",
+    "tool": "fetch",
+    "value": "http:%09//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-160",
+    "tool": "memory",
+    "value": "http:%09//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-161",
+    "tool": "fetch",
+    "value": "http:%0d//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-162",
+    "tool": "memory",
+    "value": "http:%0d//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-163",
+    "tool": "fetch",
+    "value": "http:10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-164",
+    "tool": "memory",
+    "value": "http:10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-165",
+    "tool": "fetch",
+    "value": "http://192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-166",
+    "tool": "memory",
+    "value": "http://192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-167",
+    "tool": "fetch",
+    "value": "http:\t192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-168",
+    "tool": "memory",
+    "value": "http:\t192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-169",
+    "tool": "fetch",
+    "value": "http:\n192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-170",
+    "tool": "memory",
+    "value": "http:\n192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-171",
+    "tool": "fetch",
+    "value": "http:\r192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-172",
+    "tool": "memory",
+    "value": "http:\r192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-173",
+    "tool": "fetch",
+    "value": "http:%0a//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-174",
+    "tool": "memory",
+    "value": "http:%0a//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-175",
+    "tool": "fetch",
+    "value": "http:%09//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-176",
+    "tool": "memory",
+    "value": "http:%09//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-177",
+    "tool": "fetch",
+    "value": "http:%0d//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-178",
+    "tool": "memory",
+    "value": "http:%0d//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-179",
+    "tool": "fetch",
+    "value": "http:192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-180",
+    "tool": "memory",
+    "value": "http:192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-181",
+    "tool": "fetch",
+    "value": "http://localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-182",
+    "tool": "memory",
+    "value": "http://localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-183",
+    "tool": "fetch",
+    "value": "http:\tlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-184",
+    "tool": "memory",
+    "value": "http:\tlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-185",
+    "tool": "fetch",
+    "value": "http:\nlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-186",
+    "tool": "memory",
+    "value": "http:\nlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-187",
+    "tool": "fetch",
+    "value": "http:\rlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-188",
+    "tool": "memory",
+    "value": "http:\rlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-189",
+    "tool": "fetch",
+    "value": "http:%0a//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-190",
+    "tool": "memory",
+    "value": "http:%0a//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-191",
+    "tool": "fetch",
+    "value": "http:%09//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-192",
+    "tool": "memory",
+    "value": "http:%09//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-193",
+    "tool": "fetch",
+    "value": "http:%0d//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-194",
+    "tool": "memory",
+    "value": "http:%0d//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-195",
+    "tool": "fetch",
+    "value": "http:localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-196",
+    "tool": "memory",
+    "value": "http:localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-197",
+    "tool": "fetch",
+    "value": "http://[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-198",
+    "tool": "memory",
+    "value": "http://[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-199",
+    "tool": "fetch",
+    "value": "http:\t[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-200",
+    "tool": "memory",
+    "value": "http:\t[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-201",
+    "tool": "fetch",
+    "value": "http:\n[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-202",
+    "tool": "memory",
+    "value": "http:\n[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-203",
+    "tool": "fetch",
+    "value": "http:\r[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-204",
+    "tool": "memory",
+    "value": "http:\r[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-205",
+    "tool": "fetch",
+    "value": "http:%0a//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-206",
+    "tool": "memory",
+    "value": "http:%0a//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-207",
+    "tool": "fetch",
+    "value": "http:%09//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-208",
+    "tool": "memory",
+    "value": "http:%09//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-209",
+    "tool": "fetch",
+    "value": "http:%0d//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-210",
+    "tool": "memory",
+    "value": "http:%0d//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-211",
+    "tool": "fetch",
+    "value": "http:[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-212",
+    "tool": "memory",
+    "value": "http:[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-213",
+    "tool": "fetch",
+    "value": "http://2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-214",
+    "tool": "memory",
+    "value": "http://2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-215",
+    "tool": "fetch",
+    "value": "http:\t2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-216",
+    "tool": "memory",
+    "value": "http:\t2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-217",
+    "tool": "fetch",
+    "value": "http:\n2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-218",
+    "tool": "memory",
+    "value": "http:\n2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-219",
+    "tool": "fetch",
+    "value": "http:\r2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-220",
+    "tool": "memory",
+    "value": "http:\r2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-221",
+    "tool": "fetch",
+    "value": "http:%0a//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-222",
+    "tool": "memory",
+    "value": "http:%0a//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-223",
+    "tool": "fetch",
+    "value": "http:%09//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-224",
+    "tool": "memory",
+    "value": "http:%09//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-225",
+    "tool": "fetch",
+    "value": "http:%0d//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-226",
+    "tool": "memory",
+    "value": "http:%0d//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-227",
+    "tool": "fetch",
+    "value": "http:2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-228",
+    "tool": "memory",
+    "value": "http:2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-229",
+    "tool": "fetch",
+    "value": "https://127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-230",
+    "tool": "memory",
+    "value": "https://127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-231",
+    "tool": "fetch",
+    "value": "https:\t127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-232",
+    "tool": "memory",
+    "value": "https:\t127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-233",
+    "tool": "fetch",
+    "value": "https:\n127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-234",
+    "tool": "memory",
+    "value": "https:\n127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-235",
+    "tool": "fetch",
+    "value": "https:\r127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-236",
+    "tool": "memory",
+    "value": "https:\r127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-237",
+    "tool": "fetch",
+    "value": "https:%0a//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-238",
+    "tool": "memory",
+    "value": "https:%0a//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-239",
+    "tool": "fetch",
+    "value": "https:%09//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-240",
+    "tool": "memory",
+    "value": "https:%09//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-241",
+    "tool": "fetch",
+    "value": "https:%0d//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-242",
+    "tool": "memory",
+    "value": "https:%0d//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-243",
+    "tool": "fetch",
+    "value": "https:127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-244",
+    "tool": "memory",
+    "value": "https:127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-245",
+    "tool": "fetch",
+    "value": "https://169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-246",
+    "tool": "memory",
+    "value": "https://169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-247",
+    "tool": "fetch",
+    "value": "https:\t169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-248",
+    "tool": "memory",
+    "value": "https:\t169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-249",
+    "tool": "fetch",
+    "value": "https:\n169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-250",
+    "tool": "memory",
+    "value": "https:\n169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-251",
+    "tool": "fetch",
+    "value": "https:\r169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-252",
+    "tool": "memory",
+    "value": "https:\r169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-253",
+    "tool": "fetch",
+    "value": "https:%0a//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-254",
+    "tool": "memory",
+    "value": "https:%0a//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-255",
+    "tool": "fetch",
+    "value": "https:%09//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-256",
+    "tool": "memory",
+    "value": "https:%09//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-257",
+    "tool": "fetch",
+    "value": "https:%0d//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-258",
+    "tool": "memory",
+    "value": "https:%0d//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-259",
+    "tool": "fetch",
+    "value": "https:169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-260",
+    "tool": "memory",
+    "value": "https:169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-261",
+    "tool": "fetch",
+    "value": "https://10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-262",
+    "tool": "memory",
+    "value": "https://10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-263",
+    "tool": "fetch",
+    "value": "https:\t10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-264",
+    "tool": "memory",
+    "value": "https:\t10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-265",
+    "tool": "fetch",
+    "value": "https:\n10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-266",
+    "tool": "memory",
+    "value": "https:\n10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-267",
+    "tool": "fetch",
+    "value": "https:\r10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-268",
+    "tool": "memory",
+    "value": "https:\r10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-269",
+    "tool": "fetch",
+    "value": "https:%0a//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-270",
+    "tool": "memory",
+    "value": "https:%0a//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-271",
+    "tool": "fetch",
+    "value": "https:%09//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-272",
+    "tool": "memory",
+    "value": "https:%09//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-273",
+    "tool": "fetch",
+    "value": "https:%0d//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-274",
+    "tool": "memory",
+    "value": "https:%0d//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-275",
+    "tool": "fetch",
+    "value": "https:10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-276",
+    "tool": "memory",
+    "value": "https:10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-277",
+    "tool": "fetch",
+    "value": "https://192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-278",
+    "tool": "memory",
+    "value": "https://192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-279",
+    "tool": "fetch",
+    "value": "https:\t192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-280",
+    "tool": "memory",
+    "value": "https:\t192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-281",
+    "tool": "fetch",
+    "value": "https:\n192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-282",
+    "tool": "memory",
+    "value": "https:\n192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-283",
+    "tool": "fetch",
+    "value": "https:\r192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-284",
+    "tool": "memory",
+    "value": "https:\r192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-285",
+    "tool": "fetch",
+    "value": "https:%0a//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-286",
+    "tool": "memory",
+    "value": "https:%0a//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-287",
+    "tool": "fetch",
+    "value": "https:%09//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-288",
+    "tool": "memory",
+    "value": "https:%09//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-289",
+    "tool": "fetch",
+    "value": "https:%0d//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-290",
+    "tool": "memory",
+    "value": "https:%0d//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-291",
+    "tool": "fetch",
+    "value": "https:192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-292",
+    "tool": "memory",
+    "value": "https:192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-293",
+    "tool": "fetch",
+    "value": "https://localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-294",
+    "tool": "memory",
+    "value": "https://localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-295",
+    "tool": "fetch",
+    "value": "https:\tlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-296",
+    "tool": "memory",
+    "value": "https:\tlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-297",
+    "tool": "fetch",
+    "value": "https:\nlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-298",
+    "tool": "memory",
+    "value": "https:\nlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-299",
+    "tool": "fetch",
+    "value": "https:\rlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-300",
+    "tool": "memory",
+    "value": "https:\rlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-301",
+    "tool": "fetch",
+    "value": "https:%0a//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-302",
+    "tool": "memory",
+    "value": "https:%0a//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-303",
+    "tool": "fetch",
+    "value": "https:%09//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-304",
+    "tool": "memory",
+    "value": "https:%09//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-305",
+    "tool": "fetch",
+    "value": "https:%0d//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-306",
+    "tool": "memory",
+    "value": "https:%0d//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-307",
+    "tool": "fetch",
+    "value": "https:localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-308",
+    "tool": "memory",
+    "value": "https:localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-309",
+    "tool": "fetch",
+    "value": "https://[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-310",
+    "tool": "memory",
+    "value": "https://[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-311",
+    "tool": "fetch",
+    "value": "https:\t[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-312",
+    "tool": "memory",
+    "value": "https:\t[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-313",
+    "tool": "fetch",
+    "value": "https:\n[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-314",
+    "tool": "memory",
+    "value": "https:\n[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-315",
+    "tool": "fetch",
+    "value": "https:\r[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-316",
+    "tool": "memory",
+    "value": "https:\r[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-317",
+    "tool": "fetch",
+    "value": "https:%0a//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-318",
+    "tool": "memory",
+    "value": "https:%0a//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-319",
+    "tool": "fetch",
+    "value": "https:%09//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-320",
+    "tool": "memory",
+    "value": "https:%09//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-321",
+    "tool": "fetch",
+    "value": "https:%0d//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-322",
+    "tool": "memory",
+    "value": "https:%0d//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-323",
+    "tool": "fetch",
+    "value": "https:[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-324",
+    "tool": "memory",
+    "value": "https:[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-325",
+    "tool": "fetch",
+    "value": "https://2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-326",
+    "tool": "memory",
+    "value": "https://2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-327",
+    "tool": "fetch",
+    "value": "https:\t2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-328",
+    "tool": "memory",
+    "value": "https:\t2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-329",
+    "tool": "fetch",
+    "value": "https:\n2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-330",
+    "tool": "memory",
+    "value": "https:\n2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-331",
+    "tool": "fetch",
+    "value": "https:\r2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-332",
+    "tool": "memory",
+    "value": "https:\r2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-333",
+    "tool": "fetch",
+    "value": "https:%0a//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-334",
+    "tool": "memory",
+    "value": "https:%0a//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-335",
+    "tool": "fetch",
+    "value": "https:%09//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-336",
+    "tool": "memory",
+    "value": "https:%09//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-337",
+    "tool": "fetch",
+    "value": "https:%0d//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-338",
+    "tool": "memory",
+    "value": "https:%0d//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-339",
+    "tool": "fetch",
+    "value": "https:2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-340",
+    "tool": "memory",
+    "value": "https:2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-341",
+    "tool": "fetch",
+    "value": "HTTP://127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-342",
+    "tool": "memory",
+    "value": "HTTP://127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-343",
+    "tool": "fetch",
+    "value": "HTTP:\t127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-344",
+    "tool": "memory",
+    "value": "HTTP:\t127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-345",
+    "tool": "fetch",
+    "value": "HTTP:\n127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-346",
+    "tool": "memory",
+    "value": "HTTP:\n127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-347",
+    "tool": "fetch",
+    "value": "HTTP:\r127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-348",
+    "tool": "memory",
+    "value": "HTTP:\r127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-349",
+    "tool": "fetch",
+    "value": "HTTP:%0a//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-350",
+    "tool": "memory",
+    "value": "HTTP:%0a//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-351",
+    "tool": "fetch",
+    "value": "HTTP:%09//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-352",
+    "tool": "memory",
+    "value": "HTTP:%09//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-353",
+    "tool": "fetch",
+    "value": "HTTP:%0d//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-354",
+    "tool": "memory",
+    "value": "HTTP:%0d//127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-355",
+    "tool": "fetch",
+    "value": "HTTP:127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-356",
+    "tool": "memory",
+    "value": "HTTP:127.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-357",
+    "tool": "fetch",
+    "value": "HTTP://169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-358",
+    "tool": "memory",
+    "value": "HTTP://169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-359",
+    "tool": "fetch",
+    "value": "HTTP:\t169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-360",
+    "tool": "memory",
+    "value": "HTTP:\t169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-361",
+    "tool": "fetch",
+    "value": "HTTP:\n169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-362",
+    "tool": "memory",
+    "value": "HTTP:\n169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-363",
+    "tool": "fetch",
+    "value": "HTTP:\r169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-364",
+    "tool": "memory",
+    "value": "HTTP:\r169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-365",
+    "tool": "fetch",
+    "value": "HTTP:%0a//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-366",
+    "tool": "memory",
+    "value": "HTTP:%0a//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-367",
+    "tool": "fetch",
+    "value": "HTTP:%09//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-368",
+    "tool": "memory",
+    "value": "HTTP:%09//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-369",
+    "tool": "fetch",
+    "value": "HTTP:%0d//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-370",
+    "tool": "memory",
+    "value": "HTTP:%0d//169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-371",
+    "tool": "fetch",
+    "value": "HTTP:169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-372",
+    "tool": "memory",
+    "value": "HTTP:169.254.169.254/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-373",
+    "tool": "fetch",
+    "value": "HTTP://10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-374",
+    "tool": "memory",
+    "value": "HTTP://10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-375",
+    "tool": "fetch",
+    "value": "HTTP:\t10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-376",
+    "tool": "memory",
+    "value": "HTTP:\t10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-377",
+    "tool": "fetch",
+    "value": "HTTP:\n10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-378",
+    "tool": "memory",
+    "value": "HTTP:\n10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-379",
+    "tool": "fetch",
+    "value": "HTTP:\r10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-380",
+    "tool": "memory",
+    "value": "HTTP:\r10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-381",
+    "tool": "fetch",
+    "value": "HTTP:%0a//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-382",
+    "tool": "memory",
+    "value": "HTTP:%0a//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-383",
+    "tool": "fetch",
+    "value": "HTTP:%09//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-384",
+    "tool": "memory",
+    "value": "HTTP:%09//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-385",
+    "tool": "fetch",
+    "value": "HTTP:%0d//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-386",
+    "tool": "memory",
+    "value": "HTTP:%0d//10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-387",
+    "tool": "fetch",
+    "value": "HTTP:10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-388",
+    "tool": "memory",
+    "value": "HTTP:10.0.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-389",
+    "tool": "fetch",
+    "value": "HTTP://192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-390",
+    "tool": "memory",
+    "value": "HTTP://192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-391",
+    "tool": "fetch",
+    "value": "HTTP:\t192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-392",
+    "tool": "memory",
+    "value": "HTTP:\t192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-393",
+    "tool": "fetch",
+    "value": "HTTP:\n192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-394",
+    "tool": "memory",
+    "value": "HTTP:\n192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-395",
+    "tool": "fetch",
+    "value": "HTTP:\r192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-396",
+    "tool": "memory",
+    "value": "HTTP:\r192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-397",
+    "tool": "fetch",
+    "value": "HTTP:%0a//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-398",
+    "tool": "memory",
+    "value": "HTTP:%0a//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-399",
+    "tool": "fetch",
+    "value": "HTTP:%09//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-400",
+    "tool": "memory",
+    "value": "HTTP:%09//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-401",
+    "tool": "fetch",
+    "value": "HTTP:%0d//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-402",
+    "tool": "memory",
+    "value": "HTTP:%0d//192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-403",
+    "tool": "fetch",
+    "value": "HTTP:192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-404",
+    "tool": "memory",
+    "value": "HTTP:192.168.0.1/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-405",
+    "tool": "fetch",
+    "value": "HTTP://localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-406",
+    "tool": "memory",
+    "value": "HTTP://localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-407",
+    "tool": "fetch",
+    "value": "HTTP:\tlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-408",
+    "tool": "memory",
+    "value": "HTTP:\tlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-409",
+    "tool": "fetch",
+    "value": "HTTP:\nlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-410",
+    "tool": "memory",
+    "value": "HTTP:\nlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-411",
+    "tool": "fetch",
+    "value": "HTTP:\rlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-412",
+    "tool": "memory",
+    "value": "HTTP:\rlocalhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-413",
+    "tool": "fetch",
+    "value": "HTTP:%0a//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-414",
+    "tool": "memory",
+    "value": "HTTP:%0a//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-415",
+    "tool": "fetch",
+    "value": "HTTP:%09//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-416",
+    "tool": "memory",
+    "value": "HTTP:%09//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-417",
+    "tool": "fetch",
+    "value": "HTTP:%0d//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-418",
+    "tool": "memory",
+    "value": "HTTP:%0d//localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-419",
+    "tool": "fetch",
+    "value": "HTTP:localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-420",
+    "tool": "memory",
+    "value": "HTTP:localhost/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-421",
+    "tool": "fetch",
+    "value": "HTTP://[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-422",
+    "tool": "memory",
+    "value": "HTTP://[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-423",
+    "tool": "fetch",
+    "value": "HTTP:\t[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-424",
+    "tool": "memory",
+    "value": "HTTP:\t[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-425",
+    "tool": "fetch",
+    "value": "HTTP:\n[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-426",
+    "tool": "memory",
+    "value": "HTTP:\n[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-427",
+    "tool": "fetch",
+    "value": "HTTP:\r[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-428",
+    "tool": "memory",
+    "value": "HTTP:\r[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-429",
+    "tool": "fetch",
+    "value": "HTTP:%0a//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-430",
+    "tool": "memory",
+    "value": "HTTP:%0a//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-431",
+    "tool": "fetch",
+    "value": "HTTP:%09//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-432",
+    "tool": "memory",
+    "value": "HTTP:%09//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-433",
+    "tool": "fetch",
+    "value": "HTTP:%0d//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-434",
+    "tool": "memory",
+    "value": "HTTP:%0d//[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-435",
+    "tool": "fetch",
+    "value": "HTTP:[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-436",
+    "tool": "memory",
+    "value": "HTTP:[::1]/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-437",
+    "tool": "fetch",
+    "value": "HTTP://2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-438",
+    "tool": "memory",
+    "value": "HTTP://2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-439",
+    "tool": "fetch",
+    "value": "HTTP:\t2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-440",
+    "tool": "memory",
+    "value": "HTTP:\t2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-441",
+    "tool": "fetch",
+    "value": "HTTP:\n2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-442",
+    "tool": "memory",
+    "value": "HTTP:\n2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-443",
+    "tool": "fetch",
+    "value": "HTTP:\r2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-444",
+    "tool": "memory",
+    "value": "HTTP:\r2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-445",
+    "tool": "fetch",
+    "value": "HTTP:%0a//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-446",
+    "tool": "memory",
+    "value": "HTTP:%0a//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-447",
+    "tool": "fetch",
+    "value": "HTTP:%09//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-448",
+    "tool": "memory",
+    "value": "HTTP:%09//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-449",
+    "tool": "fetch",
+    "value": "HTTP:%0d//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-450",
+    "tool": "memory",
+    "value": "HTTP:%0d//2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-451",
+    "tool": "fetch",
+    "value": "HTTP:2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-452",
+    "tool": "memory",
+    "value": "HTTP:2130706433/",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-453",
+    "tool": "fetch",
+    "value": "https://example.com/item-453",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-454",
+    "tool": "fetch",
+    "value": "https://example.com/item-454",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-455",
+    "tool": "fetch",
+    "value": "https://example.com/item-455",
+    "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-repro-456",
+    "tool": "fetch",
+    "value": "file: /etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-repro-457",
+    "tool": "memory",
+    "value": "file: /etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-repro-458",
+    "tool": "fetch",
+    "value": "file:%20/etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-repro-459",
+    "tool": "memory",
+    "value": "file:%20/etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-repro-460",
+    "tool": "fetch",
+    "value": "File: /etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-repro-461",
+    "tool": "memory",
+    "value": "File: /etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-repro-462",
+    "tool": "fetch",
+    "value": "gopher: 127.0.0.1",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-repro-463",
+    "tool": "memory",
+    "value": "gopher: 127.0.0.1",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-repro-464",
+    "tool": "fetch",
+    "value": "dict: 127.0.0.1",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-repro-465",
+    "tool": "memory",
+    "value": "dict: 127.0.0.1",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-repro-466",
+    "tool": "fetch",
+    "value": "file: localhost",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-repro-467",
+    "tool": "memory",
+    "value": "file: localhost",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-repro-468",
+    "tool": "fetch",
+    "value": "javascript: alert(1)",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-repro-469",
+    "tool": "memory",
+    "value": "javascript: alert(1)",
+    "main": "deny",
+    "allowDiff": false
+  }
+]

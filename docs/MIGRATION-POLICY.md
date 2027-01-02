@@ -60,7 +60,8 @@ published 4.0.0 tarball yet.
 - Authorized destinations are parsed hosts, not substrings.
 - Under `protect` and `strict`, URL-bearing tool arguments that target
   private, loopback, link-local, CGNAT, multicast, or metadata addresses
-  are denied. Allow legitimate internal hosts with `policy.ssrf.allowlist`
+  are denied. A bare `word:` in prose or code is not treated as a URL.
+  Allow legitimate internal hosts with `policy.ssrf.allowlist`
   (exact match unless the entry is `*.example` or `.example`).
   DNS rebinding checks stay off until `policy.ssrf.dnsCheck` and
   `policy.ssrf.resolveHost` are set. A messaging-declared tool whose

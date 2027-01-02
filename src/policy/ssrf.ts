@@ -16,9 +16,23 @@ import { walkArguments } from './walk.js';
 const URL_ARG_KEY_RE =
   /^(?:url|uri|href|endpoint|host|hostname|dest|destination|target|link|callback|webhook|proxy|fetch)$/i;
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
-const NETWORK_SCHEME_RE =
-  /^(?:https?|wss?|ftps?|file|gopher|dict|data|javascript|vbscript|mailto):/i;
+const NETWORK_SCHEMES = [
+  'https',
+  'http',
+  'wss',
+  'ws',
+  'ftps',
+  'ftp',
+  'file',
+  'gopher',
+  'dict',
+  'data',
+  'javascript',
+  'vbscript',
+  'mailto',
+] as const;
 const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'data:']);
+const NETWORK_SCHEME_RE = new RegExp(`^(?:${NETWORK_SCHEMES.join('|')}):`, 'i');
 const FETCH_TOOL_RE =
   /(?:http|fetch|request|webhook|curl|browse|navigate|url|download|proxy|get[_-]?url|open[_-]?url)/i;
 const SEARCH_TOOL_RE = /(?:search|query|lookup|docs)/i;
@@ -32,6 +46,12 @@ const LOCALHOST_NAMES = new Set([
   'ip6-loopback',
 ]);
 const EMBEDDED_URL_RE = /(?:(?:https?|wss?|ftps?|file|gopher|dict):[^\s"'<>]*|\/\/[^\s"'<>]+)/gi;
+const EMBEDDED_CONTENT_URL_RE = new RegExp(
+  `(?:(?:https?|wss?|ftps?|file|gopher|dict):[\\s]*[^\\s"'<>]*|(?<![A-Za-z0-9+_])(?:javascript|vbscript|data|mailto):[\\s]*[^\\s"'<>]*|\\/\\/[^\\s"'<>]+)`,
+  'gi',
+);
+const PATH_SEPARATOR_RE = /[/\\\u2044\u2215\u29f8\uff0f\uff3c]/u;
+const ENCODED_PATH_RE = /%(?:2f|5c|2e)/iu;
 const MAX_DECODE_ROUNDS = 3;
 
 export interface SsrfInspection {
@@ -376,36 +396,152 @@ export function hostIsPrivateOrReserved(host: string): boolean {
   return ipv6 !== undefined && ipv6IsPrivateOrReserved(ipv6);
 }
 
+/**
+ * WHATWG basic URL parser preprocessing: strip leading and trailing C0
+ * controls and spaces, then remove every ASCII tab, LF, and CR.
+ */
+function preprocessWhatwgUrl(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) <= 0x20) {
+    start += 1;
+  }
+  while (end > start && value.charCodeAt(end - 1) <= 0x20) {
+    end -= 1;
+  }
+  const sliced = start === 0 && end === value.length ? value : value.slice(start, end);
+  return /[\t\n\r]/u.test(sliced) ? sliced.replace(/[\t\n\r]/gu, '') : sliced;
+}
+
+function isSingleUrlCandidate(value: string): boolean {
+  const prepared = preprocessWhatwgUrl(value);
+  if (prepared.length === 0) {
+    return false;
+  }
+  if (/\s/u.test(prepared)) {
+    return /^[a-z][a-z0-9+.-]*:\s+\S+$/iu.test(prepared);
+  }
+  return (
+    prepared.startsWith('//') ||
+    hasUrlLikeMarker(prepared) ||
+    looksLikeHostLiteral(prepared) ||
+    looksLikeBareHostname(prepared)
+  );
+}
+
+function firstSchemeWord(rest: string): string | undefined {
+  const match = /^\s+(\S+)/u.exec(rest);
+  return match?.[1];
+}
+
+function wordLooksLikeHostOrPath(word: string): boolean {
+  const decoded = decodeRepeated(word);
+  for (const candidate of [word, decoded]) {
+    if (tokenHasPathCharacter(candidate)) {
+      return true;
+    }
+    const host = candidate.replace(/[/?#].*$/u, '');
+    if (
+      hostnameIsLocalName(normalizeHost(host)) ||
+      parseIpv4Address(host) !== undefined ||
+      parseIpv6Hextets(host) !== undefined ||
+      looksLikeEncodedIpv4Literal(host) ||
+      (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/iu.test(host) &&
+        !/\.(?:js|ts|jsx|tsx|json|txt|md|py|rb|go|rs|java|c|h|cpp|css|html|xml|yml|yaml|toml|lock|map)$/iu.test(
+          host,
+        ))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Content-only exemption: scheme followed by whitespace and a word that is
+ * not a host or path. Destination-typed values never use this exemption.
+ */
+function tokenHasPathCharacter(token: string): boolean {
+  const decoded = decodeRepeated(token);
+  for (const candidate of [token, decoded]) {
+    const normalized = candidate.normalize('NFKC');
+    if (
+      PATH_SEPARATOR_RE.test(normalized) ||
+      ENCODED_PATH_RE.test(candidate) ||
+      normalized.startsWith('~') ||
+      normalized.startsWith('.')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isContentProseExemption(value: string): boolean {
+  const prepared = preprocessWhatwgUrl(decodeRepeated(preprocessWhatwgUrl(value)));
+  const match = /^([a-z][a-z0-9+.-]*):(.*)$/iu.exec(prepared);
+  if (match === null) {
+    return false;
+  }
+  const scheme = `${(match[1] ?? '').toLowerCase()}:`;
+  const rest = match[2] ?? '';
+  const rawWord = firstSchemeWord(rest) ?? /^(\S+)/u.exec(rest)?.[1] ?? undefined;
+  if (rawWord === undefined) {
+    return false;
+  }
+  const word = rawWord.replace(/["'`,()}\]]+$/u, '');
+  if (tokenHasPathCharacter(word)) {
+    return false;
+  }
+  if (word.length === 0) {
+    return scheme === 'file:';
+  }
+  if (scheme === 'javascript:' || scheme === 'vbscript:') {
+    return false;
+  }
+  if (scheme === 'file:') {
+    const host = word.replace(/[/?#].*$/u, '');
+    if (/^\d+$/u.test(host)) {
+      return true;
+    }
+    return !wordLooksLikeHostOrPath(word);
+  }
+  if (!/^[A-Za-z][A-Za-z0-9._-]*$/u.test(word)) {
+    return false;
+  }
+  return !wordLooksLikeHostOrPath(word);
+}
+
 function schemeOf(value: string): string | undefined {
-  const trimmed = value.trim();
-  if (trimmed.startsWith('//')) {
+  const prepared = preprocessWhatwgUrl(value);
+  if (prepared.startsWith('//')) {
     return 'http:';
   }
-  const match = NETWORK_SCHEME_RE.exec(trimmed) ?? SCHEME_RE.exec(trimmed);
+  const match = NETWORK_SCHEME_RE.exec(prepared) ?? SCHEME_RE.exec(prepared);
   if (match === null) {
     return undefined;
   }
   const scheme = match[0].toLowerCase();
-  return NETWORK_SCHEME_RE.test(trimmed) ? scheme : undefined;
+  return NETWORK_SCHEME_RE.test(prepared) ? scheme : undefined;
 }
 
 function parseWhatwgUrl(value: string): URL | undefined {
-  const trimmed = value.trim();
+  const prepared = preprocessWhatwgUrl(value);
   try {
-    if (trimmed.startsWith('//')) {
-      return new URL(trimmed, 'http://invalid.invalid');
+    if (prepared.startsWith('//')) {
+      return new URL(prepared, 'http://invalid.invalid');
     }
-    if (schemeOf(trimmed) === undefined) {
+    if (schemeOf(prepared) === undefined) {
       return undefined;
     }
-    return new URL(trimmed);
+    return new URL(prepared);
   } catch {
     return undefined;
   }
 }
 
 function extractManualUrl(value: string): ParsedTarget | undefined {
-  const decoded = decodeRepeated(value.trim());
+  const decoded = decodeRepeated(preprocessWhatwgUrl(value));
   const scheme = schemeOf(decoded);
   if (scheme === undefined) {
     return undefined;
@@ -455,29 +591,29 @@ function looksLikeBareHostname(value: string): boolean {
 }
 
 function parseTarget(value: string): ParsedTarget {
-  const trimmed = value.trim();
-  if (!hasUrlLikeMarker(trimmed) && !trimmed.startsWith('//')) {
-    if (looksLikeBareHostname(trimmed)) {
-      return { raw: value, host: trimmed };
+  const prepared = preprocessWhatwgUrl(value);
+  if (!hasUrlLikeMarker(prepared) && !prepared.startsWith('//')) {
+    if (looksLikeBareHostname(prepared)) {
+      return { raw: value, host: prepared };
     }
     return { raw: value };
   }
-  const decoded = decodeRepeated(trimmed);
-  for (const candidate of [trimmed, decoded]) {
+  const decoded = decodeRepeated(prepared);
+  for (const candidate of [prepared, decoded, preprocessWhatwgUrl(decoded)]) {
     const url = parseWhatwgUrl(candidate);
     if (url !== undefined) {
       return parsedFromWhatwg(value, url);
     }
   }
   const urlLike =
-    schemeOf(trimmed) !== undefined ||
+    schemeOf(prepared) !== undefined ||
     schemeOf(decoded) !== undefined ||
-    looksLikeUrl(trimmed) ||
+    looksLikeUrl(prepared) ||
     looksLikeUrl(decoded) ||
-    trimmed.startsWith('//') ||
+    prepared.startsWith('//') ||
     decoded.startsWith('//');
   if (urlLike) {
-    const manual = extractManualUrl(decoded) ?? extractManualUrl(trimmed);
+    const manual = extractManualUrl(decoded) ?? extractManualUrl(prepared);
     if (manual !== undefined) {
       return manual;
     }
@@ -486,7 +622,7 @@ function parseTarget(value: string): ParsedTarget {
   if (email?.[1] !== undefined) {
     return { raw: value, host: email[1] };
   }
-  return { raw: value, host: trimmed };
+  return { raw: value, host: prepared };
 }
 
 function looksLikeEncodedIpv4Literal(host: string): boolean {
@@ -513,21 +649,21 @@ function looksLikeHostLiteral(value: string): boolean {
 }
 
 function looksLikeUrlBearing(value: string): boolean {
-  const trimmed = value.trim();
-  if (trimmed.length === 0) {
+  const prepared = preprocessWhatwgUrl(value);
+  if (prepared.length === 0) {
     return false;
   }
-  if (hasUrlLikeMarker(trimmed) || trimmed.startsWith('//')) {
+  if (hasUrlLikeMarker(prepared) || prepared.startsWith('//')) {
     if (
-      trimmed.startsWith('//') ||
-      looksLikeUrl(trimmed) ||
-      schemeOf(trimmed) !== undefined ||
-      schemeOf(decodeRepeated(trimmed)) !== undefined
+      prepared.startsWith('//') ||
+      looksLikeUrl(prepared) ||
+      schemeOf(prepared) !== undefined ||
+      schemeOf(decodeRepeated(prepared)) !== undefined
     ) {
       return true;
     }
   }
-  return looksLikeHostLiteral(trimmed);
+  return looksLikeHostLiteral(prepared);
 }
 
 function toolIdentity(toolName: string | undefined, schema: ToolPolicySchema | undefined): string {
@@ -621,13 +757,147 @@ function looksLikeDnsHostname(host: string): boolean {
   );
 }
 
-function extractEmbeddedUrls(text: string, out: string[]): void {
-  if (!text.includes(':') && !text.includes('//')) {
+function isIncompleteFileSnippet(value: string): boolean {
+  const prepared = preprocessWhatwgUrl(value);
+  if (!/^file:/iu.test(prepared)) {
+    return false;
+  }
+  try {
+    const url = new URL(prepared);
+    const hostOk = url.hostname.length > 0 && /^[a-z0-9.-]+$/iu.test(url.hostname);
+    const pathOk = url.pathname.length > 1;
+    return !hostOk && !pathOk;
+  } catch {
+    return true;
+  }
+}
+
+function isEmbeddedContentExemption(value: string): boolean {
+  if (isContentProseExemption(value)) {
+    return true;
+  }
+  const prepared = preprocessWhatwgUrl(value);
+  return /^[a-z][a-z0-9+.-]*:["'`,()]?$/iu.test(prepared);
+}
+
+function continuationLooksLikeHostOrPath(word: string): boolean {
+  const decoded = decodeRepeated(word);
+  for (const candidate of [word, decoded]) {
+    if (tokenHasPathCharacter(candidate)) {
+      return true;
+    }
+    const host = candidate.replace(/[/?#].*$/u, '');
+    if (/^\d+$/u.test(host)) {
+      continue;
+    }
+    if (wordLooksLikeHostOrPath(candidate)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function continuedHostOrPath(rest: string): string | undefined {
+  const spaced = firstSchemeWord(rest);
+  const immediate = /^(\S+)/u.exec(rest)?.[1];
+  for (const raw of [spaced, immediate]) {
+    if (raw === undefined) {
+      continue;
+    }
+    const word = raw.replace(/["'`,()}\]]+$/u, '');
+    if (word.length > 0 && continuationLooksLikeHostOrPath(word)) {
+      return word;
+    }
+  }
+  return undefined;
+}
+
+function extractEmbeddedUrls(text: string, out: string[], allowContentExemption = false): void {
+  if (!allowContentExemption) {
+    if (!text.includes(':') && !text.includes('//')) {
+      return;
+    }
+    for (const match of text.matchAll(EMBEDDED_URL_RE)) {
+      pushUnique(out, match[0] ?? '');
+    }
     return;
   }
-  for (const match of text.matchAll(EMBEDDED_URL_RE)) {
-    pushUnique(out, match[0] ?? '');
+  if (!text.includes(':') && !text.includes('//') && !/[\t\n\r]/u.test(text)) {
+    return;
   }
+  for (const source of [text, preprocessWhatwgUrl(text)]) {
+    for (const match of source.matchAll(EMBEDDED_CONTENT_URL_RE)) {
+      const candidate = match[0] ?? '';
+      if (candidate.length === 0) {
+        continue;
+      }
+      const rest = source.slice((match.index ?? 0) + candidate.length);
+      const continued = continuedHostOrPath(rest);
+      if (
+        candidate !== text &&
+        continued === undefined &&
+        (isEmbeddedContentExemption(candidate) || isIncompleteFileSnippet(candidate))
+      ) {
+        continue;
+      }
+      pushUnique(out, continued === undefined ? candidate : `${candidate} ${continued}`);
+    }
+  }
+}
+
+const PREPROCESS_CACHE = new WeakMap<object, Map<string, string>>();
+
+function cachedPreprocess(args: Record<string, unknown>, value: string): string {
+  let cache = PREPROCESS_CACHE.get(args);
+  if (cache === undefined) {
+    cache = new Map<string, string>();
+    PREPROCESS_CACHE.set(args, cache);
+  }
+  const hit = cache.get(value);
+  if (hit !== undefined) {
+    return hit;
+  }
+  const prepared = preprocessWhatwgUrl(value);
+  cache.set(value, prepared);
+  return prepared;
+}
+
+function targetIsDestinationTyped(
+  target: string,
+  args: Record<string, unknown>,
+  schema: ToolPolicySchema | undefined,
+): boolean {
+  const needle = cachedPreprocess(args, target);
+  if (schema !== undefined) {
+    for (const destination of destinationsFromSchema(args, schema)) {
+      if (
+        destination === target ||
+        cachedPreprocess(args, destination) === needle ||
+        destination.includes(target) ||
+        cachedPreprocess(args, destination).includes(needle)
+      ) {
+        return true;
+      }
+    }
+  }
+  for (const entry of walkArguments(args)) {
+    if (typeof entry.value !== 'string') {
+      continue;
+    }
+    const role = schemaRole(schema, entry.key);
+    if (role !== 'destination' && !URL_ARG_KEY_RE.test(entry.key)) {
+      continue;
+    }
+    if (
+      entry.value === target ||
+      cachedPreprocess(args, entry.value) === needle ||
+      entry.value.includes(target) ||
+      cachedPreprocess(args, entry.value).includes(needle)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Collect URL, host, and destination values that the SSRF check inspects. */
@@ -668,14 +938,18 @@ export function collectSsrfTargets(
     ) {
       continue;
     }
+    const destinationTyped = role === 'destination' || URL_ARG_KEY_RE.test(key);
+    const contentText =
+      !destinationTyped &&
+      (role === 'content' || capability === 'memory' || messaging || scanMode === 'search');
     if (scanAll) {
       pushUnique(found, entry.value);
-      extractEmbeddedUrls(entry.value, found);
+      extractEmbeddedUrls(entry.value, found, contentText);
       continue;
     }
     if (URL_ARG_KEY_RE.test(key) || looksLikeUrlBearing(entry.value)) {
       pushUnique(found, entry.value);
-      extractEmbeddedUrls(entry.value, found);
+      extractEmbeddedUrls(entry.value, found, contentText);
     }
   }
   const nested: string[] = [];
@@ -683,10 +957,13 @@ export function collectSsrfTargets(
     if (!hasUrlLikeMarker(target) && !target.includes('//')) {
       continue;
     }
+    if (target.length > 4096 && !isSingleUrlCandidate(target)) {
+      continue;
+    }
     for (const child of nestedUrlsFromTarget(target)) {
       pushUnique(nested, child);
     }
-    extractEmbeddedUrls(target, nested);
+    extractEmbeddedUrls(target, nested, capability === 'memory' || messaging);
   }
   for (const child of nested) {
     pushUnique(found, child);
@@ -820,6 +1097,13 @@ export function inspectSsrfTargets(input: {
     input.capability,
     input.toolName,
   )) {
+    const destinationTyped = targetIsDestinationTyped(target, input.args, input.schema);
+    if (!destinationTyped && target.length > 4096 && !isSingleUrlCandidate(target)) {
+      continue;
+    }
+    if (!destinationTyped && isContentProseExemption(target)) {
+      continue;
+    }
     const result = inspectResolvedTarget(target, allowlist, input.resolvedHosts, dnsRequired);
     if (result.blocked) {
       return result;
