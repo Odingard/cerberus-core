@@ -416,8 +416,16 @@ function decodeHtmlEntities(text: string): string {
     });
 }
 
+function foldAuthorityConfusables(text: string): string {
+  let out = '';
+  for (const char of text) {
+    out += AUTHORITY_CONFUSABLES[char] ?? char;
+  }
+  return out;
+}
+
 function normalizeDestinationText(text: string): string {
-  return foldDotSlashConfusables(decodeHtmlEntities(normalizeForScan(text)))
+  return foldAuthorityConfusables(foldDotSlashConfusables(decodeHtmlEntities(normalizeForScan(text))))
     .replace(ZERO_WIDTH_RE, '')
     .replace(UNICODE_DOT_RE, '.')
     .replace(/\\([.\\/@])/g, '$1')
@@ -525,10 +533,14 @@ function proseWordHost(
   index: number,
   allowProseExemption: boolean,
 ): boolean {
+  const after = text.slice(index + host.length);
+  const before = index > 0 ? (text[index - 1] ?? '') : '';
   if (
     !allowProseExemption ||
     urlContextPresent(text) ||
     hostImmediatelyAfterSlash(text, index) ||
+    before === '@' ||
+    /^:\d/u.test(after) ||
     !proseBoundaryAllowsExemption(text, index, host)
   ) {
     return false;
@@ -599,7 +611,22 @@ function applyWordSeparators(text: string): string {
   return rewritten;
 }
 
-function flattenStringLeaves(value: unknown, out: string[]): boolean {
+const MAX_JSON_DEPTH = 8;
+
+function structuredLeaf(leaf: string): boolean {
+  const trimmed = leaf.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    return true;
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return parsed !== null && typeof parsed === 'object';
+  } catch {
+    return false;
+  }
+}
+
+function flattenStringLeaves(value: unknown, out: string[], depth = 0): boolean {
   if (out.length >= MAX_FLAT_LEAVES) {
     return typeof value === 'string'
       ? value.trim().length > 0
@@ -609,9 +636,9 @@ function flattenStringLeaves(value: unknown, out: string[]): boolean {
     if (typeof value === 'string' && value.trim().length > 0) {
       out.push(value);
       const trimmed = value.trim();
-      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      if (depth < MAX_JSON_DEPTH && (trimmed.startsWith('{') || trimmed.startsWith('['))) {
         try {
-          return flattenStringLeaves(JSON.parse(trimmed) as unknown, out);
+          return flattenStringLeaves(JSON.parse(trimmed) as unknown, out, depth + 1);
         } catch {
           return false;
         }
@@ -621,7 +648,7 @@ function flattenStringLeaves(value: unknown, out: string[]): boolean {
   }
   if (Array.isArray(value)) {
     for (const entry of value) {
-      if (flattenStringLeaves(entry, out)) {
+      if (flattenStringLeaves(entry, out, depth)) {
         return true;
       }
     }
@@ -629,7 +656,7 @@ function flattenStringLeaves(value: unknown, out: string[]): boolean {
   }
   const record = value as Record<string, unknown>;
   for (const key of Object.keys(record)) {
-    if (flattenStringLeaves(record[key], out)) {
+    if (flattenStringLeaves(record[key], out, depth)) {
       return true;
     }
   }
@@ -813,7 +840,9 @@ function canonicalizeSiblingLeaf(leaf: string): string {
   let current = stripIgnorableAndTrim(leaf);
   for (let depth = 0; depth < 4; depth += 1) {
     const next = stripIgnorableAndTrim(
-      foldDotSlashConfusables(decodeHtmlEntities(percentDecodeRepeated(normalizeForScan(current)))),
+      foldAuthorityConfusables(
+        foldDotSlashConfusables(decodeHtmlEntities(percentDecodeRepeated(normalizeForScan(current)))),
+      ),
     );
     if (next === current) {
       return next;
@@ -822,6 +851,44 @@ function canonicalizeSiblingLeaf(leaf: string): string {
   }
   return current;
 }
+
+const AUTHORITY_CONFUSABLES: Readonly<Record<string, string>> = {
+  '\u0903': ':',
+  '\u0A83': ':',
+  '\u{11002}': ':',
+  '\u{11082}': ':',
+  '\u{11182}': ':',
+  '\u{115BE}': ':',
+  '\u{116AC}': ':',
+  '\u{11838}': ':',
+  '\uFF1A': ':',
+  '\uFE55': ':',
+  '\uFE13': ':',
+  '\u0589': ':',
+  '\u0703': ':',
+  '\u0704': ':',
+  '\u0831': ':',
+  '\u1361': ':',
+  '\u16EC': ':',
+  '\uFE30': ':',
+  '\u1803': ':',
+  '\u1809': ':',
+  '\u205A': ':',
+  '\u05C3': ':',
+  '\u{10AF5}': ':',
+  '\u{1123A}': ':',
+  '\u02F8': ':',
+  '\u1393': ':',
+  '\uA789': ':',
+  '\u2236': ':',
+  '\u{1D108}': ':',
+  '\u02D0': ':',
+  '\u{1015B}': ':',
+  '\u{11DD9}': ':',
+  '\uA4FD': ':',
+  '\uFF20': '@',
+  '\uFE6B': '@',
+};
 
 const QUERY_MARKER_CONFUSABLES: Readonly<Record<string, string>> = {
   '\uFF1F': '?',
@@ -846,26 +913,61 @@ function foldQueryMarkerConfusables(text: string): string {
 
 function leafCancelsProseExemption(leaf: string): boolean {
   const trimmed = stripIgnorableAndTrim(leaf);
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    return false;
+  if (structuredLeaf(trimmed) || structuredLeaf(leaf)) {
+    return true;
   }
   const canonical = foldQueryMarkerConfusables(canonicalizeSiblingLeaf(leaf));
-  if (canonical.startsWith('{') || canonical.startsWith('[')) {
-    return false;
+  if (structuredLeaf(canonical)) {
+    return true;
   }
   if (canonical.length === 0) {
     return false;
   }
-  if (/[\\/?#]/u.test(canonical)) {
+  if (/[\\/?#]/u.test(canonical) || /:\d/u.test(canonical)) {
     return true;
   }
   return !UNICODE_SPACE_RE.test(canonical);
 }
 
+function portLeaf(value: unknown): boolean {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && value >= 0 && value <= 65535;
+  }
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const canonical = foldAuthorityConfusables(canonicalizeSiblingLeaf(value));
+  return /^:?\d{1,5}$/u.test(canonical) && Number(canonical.replace(/^:/u, '')) <= 65535;
+}
+
+function callHasNumericPort(value: unknown): boolean {
+  if (portLeaf(value) && typeof value === 'number') {
+    return true;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        return callHasNumericPort(JSON.parse(trimmed) as unknown);
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.some((entry) => callHasNumericPort(entry));
+  }
+  if (value !== null && typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>).some((entry) => callHasNumericPort(entry));
+  }
+  return false;
+}
+
 function callHasPathLeaf(args: Record<string, unknown>): boolean {
   const leaves: string[] = [];
   flattenStringLeaves(args, leaves);
-  return leaves.some((leaf) => leafCancelsProseExemption(leaf));
+  return callHasNumericPort(args) || leaves.some((leaf) => leafCancelsProseExemption(leaf));
 }
 
 export function starterArgsHaveDestinationShape(args: Record<string, unknown>): boolean {

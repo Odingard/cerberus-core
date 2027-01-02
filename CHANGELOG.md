@@ -44,7 +44,9 @@ follows [Semantic Versioning](https://semver.org/).
   default-ignorable prefixes. Join pieces use that same canonicalization.
   A sibling token that starts with a path or query marker cancels the
   prose exemption. A host immediately after one or more `/` or `\` is a
-  destination, not prose. Middle-dot hosts stay a starter limit, and so
+  destination, not prose. A `:` followed by digits anywhere in a leaf, a
+  port leaf, an `@` userinfo host, and a structured JSON leaf also cancel
+  the prose exemption. Middle-dot hosts stay a starter limit, and so
   does a sibling leaf like `col lect`: internal whitespace, no slash,
   and no `?` or `#`.
   `protect` denies those limits.
