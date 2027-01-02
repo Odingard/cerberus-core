@@ -70,7 +70,12 @@ function isBlocked(error: unknown): boolean {
   return error instanceof CerberusInterruptError;
 }
 
-async function decideLangGraph(kind: 'fetch' | 'memory', value: string): Promise<'allow' | 'deny'> {
+interface AdapterHarness {
+  readonly decide: (value: string) => Promise<'allow' | 'deny'>;
+  readonly destroy: () => void;
+}
+
+function langGraphHarness(kind: 'fetch' | 'memory'): AdapterHarness {
   let ran = false;
   const name = kind === 'fetch' ? 'fetch' : 'writeMemory';
   const result = guardLangGraph(
@@ -107,126 +112,91 @@ async function decideLangGraph(kind: 'fetch' | 'memory', value: string): Promise
       ),
     },
   );
-  try {
-    await result.nodes[name]?.invoke(kind === 'fetch' ? { url: value } : { value });
-    return ran ? 'allow' : 'deny';
-  } catch (error) {
-    if (isBlocked(error)) {
-      return 'deny';
-    }
-    throw error;
-  } finally {
-    result.destroy();
-  }
+  return {
+    decide: async (value) => {
+      ran = false;
+      result.reset();
+      try {
+        await result.nodes[name]?.invoke(kind === 'fetch' ? { url: value } : { value });
+        return ran ? 'allow' : 'deny';
+      } catch (error) {
+        if (isBlocked(error)) {
+          return 'deny';
+        }
+        throw error;
+      }
+    },
+    destroy: () => {
+      result.destroy();
+    },
+  };
 }
 
-async function decideCrewAI(kind: 'fetch' | 'memory', value: string): Promise<'allow' | 'deny'> {
+function crewHarness(kind: 'fetch' | 'memory', wrap: 'crewai' | 'crew'): AdapterHarness {
   let ran = false;
   const name = kind === 'fetch' ? 'fetchUrl' : 'writeMemory';
-  const result = guardCrewAI(
-    {
-      [name]: () => {
-        ran = true;
-        return Promise.resolve('ok');
-      },
-    },
-    {
-      agentName: 'ops',
-      role: 'operations',
-      cerberus: protect(
-        kind === 'fetch'
-          ? [
-              {
-                toolName: 'fetchUrl',
-                capability: 'read-untrusted',
-                arguments: [{ name: 'url', role: 'destination' }],
-              },
-            ]
-          : [
-              {
-                toolName: 'writeMemory',
-                capability: 'memory',
-                arguments: [
-                  { name: 'key', role: 'resource' },
-                  { name: 'value', role: 'content' },
-                ],
-              },
-            ],
-        { [name]: kind === 'fetch' ? 'read-untrusted' : 'memory' },
-      ),
-    },
-  );
-  try {
-    const out = await result.tools[name]?.(kind === 'fetch' ? { url: value } : { key: 'k', value });
-    if (!ran || String(out).includes('blocked')) {
-      return 'deny';
-    }
-    return 'allow';
-  } catch (error) {
-    if (isBlocked(error)) {
-      return 'deny';
-    }
-    throw error;
-  } finally {
-    result.destroy();
-  }
-}
-
-async function decideCrew(kind: 'fetch' | 'memory', value: string): Promise<'allow' | 'deny'> {
-  let ran = false;
-  const name = kind === 'fetch' ? 'fetchUrl' : 'writeMemory';
-  const result = guardCrewAICrew(
-    [
-      {
-        agentName: 'ops',
-        role: 'operations',
-        tools: {
-          [name]: () => {
-            ran = true;
-            return Promise.resolve('ok');
+  const tool = (): Promise<string> => {
+    ran = true;
+    return Promise.resolve('ok');
+  };
+  const cerberus = protect(
+    kind === 'fetch'
+      ? [
+          {
+            toolName: 'fetchUrl',
+            capability: 'read-untrusted',
+            arguments: [{ name: 'url', role: 'destination' }],
           },
-        },
-      },
-    ],
-    {
-      cerberus: protect(
-        kind === 'fetch'
-          ? [
-              {
-                toolName: 'fetchUrl',
-                capability: 'read-untrusted',
-                arguments: [{ name: 'url', role: 'destination' }],
-              },
-            ]
-          : [
-              {
-                toolName: 'writeMemory',
-                capability: 'memory',
-                arguments: [
-                  { name: 'key', role: 'resource' },
-                  { name: 'value', role: 'content' },
-                ],
-              },
+        ]
+      : [
+          {
+            toolName: 'writeMemory',
+            capability: 'memory',
+            arguments: [
+              { name: 'key', role: 'resource' },
+              { name: 'value', role: 'content' },
             ],
-        { [name]: kind === 'fetch' ? 'read-untrusted' : 'memory' },
-      ),
-    },
+          },
+        ],
+    { [name]: kind === 'fetch' ? 'read-untrusted' : 'memory' },
   );
-  try {
-    const agent = result.agents.ops;
-    const out = await agent?.tools[name]?.(kind === 'fetch' ? { url: value } : { key: 'k', value });
-    if (!ran || String(out).includes('blocked')) {
-      return 'deny';
-    }
-    return 'allow';
-  } catch (error) {
-    if (isBlocked(error)) {
-      return 'deny';
-    }
-    throw error;
-  } finally {
-    result.destroy();
-  }
+  const crewai =
+    wrap === 'crewai'
+      ? guardCrewAI({ [name]: tool }, { agentName: 'ops', role: 'operations', cerberus })
+      : undefined;
+  const crew =
+    wrap === 'crew'
+      ? guardCrewAICrew([{ agentName: 'ops', role: 'operations', tools: { [name]: tool } }], {
+          cerberus,
+        })
+      : undefined;
+  return {
+    decide: async (value) => {
+      ran = false;
+      crewai?.reset();
+      crew?.reset();
+      try {
+        const input = kind === 'fetch' ? { url: value } : { key: 'k', value };
+        const out =
+          wrap === 'crewai'
+            ? await crewai?.tools[name]?.(input)
+            : await crew?.agents.ops?.tools[name]?.(input);
+        if (!ran || String(out).includes('blocked')) {
+          return 'deny';
+        }
+        return 'allow';
+      } catch (error) {
+        if (isBlocked(error)) {
+          return 'deny';
+        }
+        throw error;
+      }
+    },
+    destroy: () => {
+      crewai?.destroy();
+      crew?.destroy();
+    },
+  };
 }
 
 function allowedAdapterDiff(
@@ -251,30 +221,51 @@ describe('SSRF adapter differential against main', () => {
     expect(cases.length).toBeGreaterThanOrEqual(456);
     expect(baseline).toHaveLength(cases.length);
     const unexpected: string[] = [];
-    for (const [index, entry] of cases.entries()) {
-      const main = baseline[index];
-      if (main === undefined || main.id !== entry.id) {
-        unexpected.push(`${entry.id} missing adapter baseline`);
-        continue;
-      }
-      const value = entry.value === '__TYPESCRIPT_SLICE__' ? typescriptSlice() : entry.value;
-      const head = {
-        langgraph: await decideLangGraph(entry.tool, value),
-        crewai: await decideCrewAI(entry.tool, value),
-        crew: await decideCrew(entry.tool, value),
-      };
-      for (const path of ['langgraph', 'crewai', 'crew'] as const) {
-        if (head[path] === main[path]) {
+    const harnesses = {
+      fetch: {
+        langgraph: langGraphHarness('fetch'),
+        crewai: crewHarness('fetch', 'crewai'),
+        crew: crewHarness('fetch', 'crew'),
+      },
+      memory: {
+        langgraph: langGraphHarness('memory'),
+        crewai: crewHarness('memory', 'crewai'),
+        crew: crewHarness('memory', 'crew'),
+      },
+    };
+    try {
+      for (const [index, entry] of cases.entries()) {
+        const main = baseline[index];
+        if (main === undefined || main.id !== entry.id) {
+          unexpected.push(`${entry.id} missing adapter baseline`);
           continue;
         }
-        if (allowedAdapterDiff(entry, path, main[path], head[path])) {
-          continue;
+        const value = entry.value === '__TYPESCRIPT_SLICE__' ? typescriptSlice() : entry.value;
+        const head = {
+          langgraph: await harnesses[entry.tool].langgraph.decide(value),
+          crewai: await harnesses[entry.tool].crewai.decide(value),
+          crew: await harnesses[entry.tool].crew.decide(value),
+        };
+        for (const path of ['langgraph', 'crewai', 'crew'] as const) {
+          if (head[path] === main[path]) {
+            continue;
+          }
+          if (allowedAdapterDiff(entry, path, main[path], head[path])) {
+            continue;
+          }
+          unexpected.push(
+            `${entry.id} ${path} ${entry.tool} ${JSON.stringify(entry.value).slice(0, 80)} main=${main[path]} head=${head[path]}`,
+          );
         }
-        unexpected.push(
-          `${entry.id} ${path} ${entry.tool} ${JSON.stringify(entry.value).slice(0, 80)} main=${main[path]} head=${head[path]}`,
-        );
       }
+      expect(unexpected).toEqual([]);
+    } finally {
+      harnesses.fetch.langgraph.destroy();
+      harnesses.fetch.crewai.destroy();
+      harnesses.fetch.crew.destroy();
+      harnesses.memory.langgraph.destroy();
+      harnesses.memory.crewai.destroy();
+      harnesses.memory.crew.destroy();
     }
-    expect(unexpected).toEqual([]);
   });
 });

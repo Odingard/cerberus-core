@@ -389,14 +389,24 @@ function preprocessWhatwgUrl(value: string): string {
   while (end > start && value.charCodeAt(end - 1) <= 0x20) {
     end -= 1;
   }
-  let out = '';
-  for (let index = start; index < end; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code !== 0x09 && code !== 0x0a && code !== 0x0d) {
-      out += value[index] ?? '';
-    }
+  const sliced = start === 0 && end === value.length ? value : value.slice(start, end);
+  return /[\t\n\r]/u.test(sliced) ? sliced.replace(/[\t\n\r]/gu, '') : sliced;
+}
+
+function isSingleUrlCandidate(value: string): boolean {
+  const prepared = preprocessWhatwgUrl(value);
+  if (prepared.length === 0) {
+    return false;
   }
-  return out;
+  if (/\s/u.test(prepared)) {
+    return /^[a-z][a-z0-9+.-]*:\s+\S+$/iu.test(prepared);
+  }
+  return (
+    prepared.startsWith('//') ||
+    hasUrlLikeMarker(prepared) ||
+    looksLikeHostLiteral(prepared) ||
+    looksLikeBareHostname(prepared)
+  );
 }
 
 function firstSchemeWord(rest: string): string | undefined {
@@ -777,15 +787,32 @@ function extractEmbeddedUrls(text: string, out: string[], allowContentExemption 
   }
 }
 
+const PREPROCESS_CACHE = new WeakMap<object, Map<string, string>>();
+
+function cachedPreprocess(args: Record<string, unknown>, value: string): string {
+  let cache = PREPROCESS_CACHE.get(args);
+  if (cache === undefined) {
+    cache = new Map<string, string>();
+    PREPROCESS_CACHE.set(args, cache);
+  }
+  const hit = cache.get(value);
+  if (hit !== undefined) {
+    return hit;
+  }
+  const prepared = preprocessWhatwgUrl(value);
+  cache.set(value, prepared);
+  return prepared;
+}
+
 function targetIsDestinationTyped(
   target: string,
   args: Record<string, unknown>,
   schema: ToolPolicySchema | undefined,
 ): boolean {
-  const needle = preprocessWhatwgUrl(target);
+  const needle = cachedPreprocess(args, target);
   if (schema !== undefined) {
     for (const destination of destinationsFromSchema(args, schema)) {
-      if (destination === target || preprocessWhatwgUrl(destination) === needle) {
+      if (destination === target || cachedPreprocess(args, destination) === needle) {
         return true;
       }
     }
@@ -794,7 +821,7 @@ function targetIsDestinationTyped(
     if (typeof entry.value !== 'string') {
       continue;
     }
-    if (entry.value !== target && preprocessWhatwgUrl(entry.value) !== needle) {
+    if (entry.value !== target && cachedPreprocess(args, entry.value) !== needle) {
       continue;
     }
     const role = schemaRole(schema, entry.key);
@@ -860,6 +887,9 @@ export function collectSsrfTargets(
   const nested: string[] = [];
   for (const target of found) {
     if (!hasUrlLikeMarker(target) && !target.includes('//')) {
+      continue;
+    }
+    if (target.length > 4096 && !isSingleUrlCandidate(target)) {
       continue;
     }
     for (const child of nestedUrlsFromTarget(target)) {
@@ -999,10 +1029,11 @@ export function inspectSsrfTargets(input: {
     input.capability,
     input.toolName,
   )) {
-    if (
-      !targetIsDestinationTyped(target, input.args, input.schema) &&
-      isContentProseExemption(target)
-    ) {
+    const destinationTyped = targetIsDestinationTyped(target, input.args, input.schema);
+    if (!destinationTyped && target.length > 4096 && !isSingleUrlCandidate(target)) {
+      continue;
+    }
+    if (!destinationTyped && isContentProseExemption(target)) {
       continue;
     }
     const result = inspectResolvedTarget(target, allowlist, input.resolvedHosts, dnsRequired);
