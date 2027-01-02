@@ -9,6 +9,7 @@
 import type { DetectionSession } from '../engine/session.js';
 import { destinationIsAuthorized } from './destination.js';
 import {
+  bareDestinationToUrl,
   decodeBareDestination,
   looksLikeBareHostPath,
   parseFinalOutputSpans,
@@ -165,9 +166,10 @@ function urlCarriesPrivate(
 }
 
 function absoluteUrl(url: string): string {
-  let trimmed = decodeBareDestination(url.replace(/\s+/g, ''));
-  if (trimmed.toLowerCase().startsWith('www.') || looksLikeBareHostPath(trimmed)) {
-    trimmed = `https://${trimmed}`;
+  const trimmed = decodeBareDestination(url.replace(/\s+/g, ''));
+  const bare = bareDestinationToUrl(trimmed);
+  if (bare !== undefined) {
+    return bare;
   }
   return trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
 }
@@ -467,12 +469,18 @@ function rewriteSpans(
   const findings: InspectOutputFinding[] = [];
   const spans = parseFinalOutputSpans(text);
   const parts: string[] = [];
+  const classified = new Map<string, InspectOutputFinding | undefined>();
   let cursor = 0;
   for (const span of spans) {
     if (span.start < cursor) {
       continue;
     }
-    const finding = classifySpan(span, session, options, enforceHosts);
+    const cacheKey = `${span.kind}\0${span.urls.join('\0')}`;
+    let finding = classified.get(cacheKey);
+    if (!classified.has(cacheKey)) {
+      finding = classifySpan(span, session, options, enforceHosts);
+      classified.set(cacheKey, finding);
+    }
     if (finding === undefined) {
       continue;
     }

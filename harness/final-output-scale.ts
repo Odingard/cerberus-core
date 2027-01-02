@@ -14,45 +14,60 @@ export const FINAL_OUTPUT_SCALE_PATTERNS: ReadonlyArray<
 > = [
   [
     'markdown-images',
-    (size) => '![x](https://ops.example.com/a.png)'.repeat(Math.ceil(size / 34)).slice(0, size),
+    (size: number): string =>
+      '![x](https://ops.example.com/a.png)'.repeat(Math.ceil(size / 34)).slice(0, size),
   ],
-  ['unclosed-images', (size) => '![x]('.repeat(Math.ceil(size / 5)).slice(0, size)],
-  ['brackets', (size) => '['.repeat(size)],
+  ['unclosed-images', (size: number): string => '![x]('.repeat(Math.ceil(size / 5)).slice(0, size)],
+  ['brackets', (size: number): string => '['.repeat(size)],
   [
     'html-img',
-    (size) =>
+    (size: number): string =>
       '<img src="https://ops.example.com/a.png">'.repeat(Math.ceil(size / 40)).slice(0, size),
   ],
   [
     'reference-defs',
-    (size) => '[a]: https://ops.example.com/x\n'.repeat(Math.ceil(size / 30)).slice(0, size),
+    (size: number): string =>
+      '[a]: https://ops.example.com/x\n'.repeat(Math.ceil(size / 30)).slice(0, size),
   ],
-  ['bare-urls', (size) => 'https://ops.example.com/x '.repeat(Math.ceil(size / 26)).slice(0, size)],
+  [
+    'bare-urls',
+    (size: number): string =>
+      'https://ops.example.com/x '.repeat(Math.ceil(size / 26)).slice(0, size),
+  ],
   [
     'mixed-md-bare',
-    (size) =>
+    (size: number): string =>
       '![x](https://ops.example.com/a.png) https://ops.example.com/x '
         .repeat(Math.ceil(size / 60))
         .slice(0, size),
   ],
   [
     'linked-images',
-    (size) =>
+    (size: number): string =>
       '[![x](https://ops.example.com/a.png)](https://ops.example.com/ok)'
         .repeat(Math.ceil(size / 64))
         .slice(0, size),
   ],
-  ['unclosed-css-url', (size) => 'url('.repeat(Math.ceil(size / 4)).slice(0, size)],
-  ['unclosed-html', (size) => '<img '.repeat(Math.ceil(size / 5)).slice(0, size)],
-  ['unclosed-autolink', (size) => '<https://'.repeat(Math.ceil(size / 9)).slice(0, size)],
-  ['unclosed-https', (size) => 'https:'.repeat(Math.ceil(size / 6)).slice(0, size)],
-  ['unclosed-data', (size) => 'data:'.repeat(Math.ceil(size / 5)).slice(0, size)],
-  ['unclosed-ref', (size) => '[a]:'.repeat(Math.ceil(size / 4)).slice(0, size)],
-  ['unclosed-amp', (size) => '&'.repeat(size)],
-  ['unclosed-percent', (size) => '%'.repeat(size)],
-  ['unclosed-entity', (size) => '&#'.repeat(Math.ceil(size / 2)).slice(0, size)],
-  ['unclosed-double-percent', (size) => '%25'.repeat(Math.ceil(size / 3)).slice(0, size)],
-  ['unclosed-encoded-https', (size) => 'https%3A'.repeat(Math.ceil(size / 8)).slice(0, size)],
+  ['unclosed-css-url', (size: number): string => 'url('.repeat(Math.ceil(size / 4)).slice(0, size)],
+  ['unclosed-html', (size: number): string => '<img '.repeat(Math.ceil(size / 5)).slice(0, size)],
+  [
+    'unclosed-autolink',
+    (size: number): string => '<https://'.repeat(Math.ceil(size / 9)).slice(0, size),
+  ],
+  ['unclosed-https', (size: number): string => 'https:'.repeat(Math.ceil(size / 6)).slice(0, size)],
+  ['unclosed-data', (size: number): string => 'data:'.repeat(Math.ceil(size / 5)).slice(0, size)],
+  ['unclosed-ref', (size: number): string => '[a]:'.repeat(Math.ceil(size / 4)).slice(0, size)],
+  ['unclosed-amp', (size: number): string => '&'.repeat(size)],
+  ['unclosed-percent', (size: number): string => '%'.repeat(size)],
+  ['unclosed-entity', (size: number): string => '&#'.repeat(Math.ceil(size / 2)).slice(0, size)],
+  [
+    'unclosed-double-percent',
+    (size: number): string => '%25'.repeat(Math.ceil(size / 3)).slice(0, size),
+  ],
+  [
+    'unclosed-encoded-https',
+    (size: number): string => 'https%3A'.repeat(Math.ceil(size / 8)).slice(0, size),
+  ],
 ];
 
 function median(values: number[]): number {
