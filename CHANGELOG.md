@@ -5,6 +5,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Guarded tool-call overhead is lower after caching tool-name normalization,
+  catalog lookup, and per-call argument inspection. Detection decisions are
+  unchanged.
+
 ### Added
 
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid

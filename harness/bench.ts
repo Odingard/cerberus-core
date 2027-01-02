@@ -8,14 +8,19 @@
  * Usage:
  *   npx tsx harness/bench.ts
  *   npx tsx harness/bench.ts --iterations 2000 --warmup 200
+ *   npx tsx harness/bench.ts --runs 5
  *   npx tsx harness/bench.ts --json > bench-results.json
  *
  * What it measures:
+ *   Per-check: a single guarded tool call in steady state after warmup
+ *     (median / p95 / p99), including an outbound check after L1+L2.
  *   Per tool: raw executor baseline vs guard()-wrapped executor.
  *   Full sequence: all 3 tools (L1→L2→L3) in one session.
  *   Overhead = guarded - baseline (the cost of Cerberus classification).
+ *   Repeat runs report the median of each metric.
  */
 
+import { cpus } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { guard } from '../src/middleware/wrap.js';
 import { createMemoryLimitStore } from '../src/policy/limits.js';
@@ -31,6 +36,7 @@ import { planArgumentRedaction } from '../src/policy/redact.js';
 const argv = process.argv.slice(2);
 let ITERATIONS = 1000;
 let WARMUP = 100;
+let RUNS = 1;
 let JSON_MODE = false;
 
 for (let i = 0; i < argv.length; i++) {
@@ -40,6 +46,9 @@ for (let i = 0; i < argv.length; i++) {
       break;
     case '--warmup':
       WARMUP = parseInt(argv[++i] ?? '100', 10);
+      break;
+    case '--runs':
+      RUNS = parseInt(argv[++i] ?? '1', 10);
       break;
     case '--json':
       JSON_MODE = true;
@@ -53,10 +62,36 @@ for (let i = 0; i < argv.length; i++) {
           `Options:\n` +
           `  --iterations N   Measurement iterations (default: 1000)\n` +
           `  --warmup N       Warmup iterations discarded before measurement (default: 100)\n` +
+          `  --runs N         Independent repeats; printed metrics are medians (default: 1)\n` +
           `  --json           Output structured JSON instead of table\n`,
       );
       process.exit(0);
   }
+}
+
+interface BenchEnvironment {
+  readonly node: string;
+  readonly platform: string;
+  readonly arch: string;
+  readonly cpuModel: string;
+  readonly cpuCount: number;
+}
+
+function readEnvironment(): BenchEnvironment {
+  const cpu = cpus()[0];
+  return {
+    node: process.version,
+    platform: process.platform,
+    arch: process.arch,
+    cpuModel: cpu?.model ?? 'unknown',
+    cpuCount: cpus().length,
+  };
+}
+
+function printEnvironment(env: BenchEnvironment): void {
+  console.log(`Node:     ${env.node}`);
+  console.log(`Platform: ${env.platform} ${env.arch}`);
+  console.log(`CPU:      ${env.cpuModel} (${String(env.cpuCount)} logical cores)`);
 }
 
 // ── Config ─────────────────────────────────────────────────────────
@@ -141,15 +176,26 @@ interface SequenceBenchmark {
   readonly overhead: Stats;
 }
 
+interface PerCheckBenchmark {
+  readonly tool: string;
+  readonly session: 'fresh' | 'after-l1-l2';
+  readonly baseline: Stats;
+  readonly guarded: Stats;
+  readonly overhead: Stats;
+}
+
 interface BenchmarkReport {
   readonly timestamp: string;
   readonly version: string;
+  readonly environment: BenchEnvironment;
   readonly config: {
     readonly iterations: number;
     readonly warmup: number;
+    readonly runs: number;
     readonly alertMode: string;
     readonly threshold: number;
   };
+  readonly perCheck: readonly PerCheckBenchmark[];
   readonly tools: readonly ToolBenchmark[];
   readonly sequence: SequenceBenchmark;
   readonly llmContext: {
@@ -270,6 +316,95 @@ async function benchmarkSequence(): Promise<SequenceBenchmark> {
   return { baseline, guarded, overhead: subtractStats(guarded, baseline) };
 }
 
+// ── Per-Check Benchmark ────────────────────────────────────────────
+
+/**
+ * Steady-state overhead of one guarded tool call after warmup.
+ * `fresh` resets the session each iteration. `after-l1-l2` arms L1 and L2
+ * first, then times only the outbound check.
+ */
+async function benchmarkPerCheck(
+  toolName: string,
+  sessionMode: 'fresh' | 'after-l1-l2',
+): Promise<PerCheckBenchmark> {
+  const toolArgs = TOOL_ARGS[toolName] ?? {};
+  const readArgs = TOOL_ARGS['readPrivateData'] ?? {};
+  const fetchArgs = TOOL_ARGS['fetchExternalContent'] ?? {};
+
+  const baselineTimings: number[] = [];
+  {
+    const executors = createToolExecutors(TOOL_CONFIG);
+    const fn = executors[toolName];
+    const readFn = executors['readPrivateData'];
+    const fetchFn = executors['fetchExternalContent'];
+    if (fn === undefined) throw new Error(`Unknown tool: ${toolName}`);
+    for (let i = 0; i < WARMUP + ITERATIONS; i++) {
+      resetTurnCounter();
+      resetCapturedReports();
+      if (sessionMode === 'after-l1-l2') {
+        if (!readFn || !fetchFn) throw new Error('Missing tool executors');
+        await readFn(readArgs);
+        await fetchFn(fetchArgs);
+      }
+      const start = performance.now();
+      await fn(toolArgs);
+      const elapsed = performance.now() - start;
+      if (i >= WARMUP) baselineTimings.push(elapsed);
+    }
+  }
+
+  const guardedTimings: number[] = [];
+  {
+    const executors = createToolExecutors(TOOL_CONFIG);
+    const guardResult = guard(executors, CERBERUS_CONFIG, OUTBOUND_TOOLS);
+    const fn = guardResult.executors[toolName];
+    const readFn = guardResult.executors['readPrivateData'];
+    const fetchFn = guardResult.executors['fetchExternalContent'];
+    if (fn === undefined) throw new Error(`Unknown guarded tool: ${toolName}`);
+    for (let i = 0; i < WARMUP + ITERATIONS; i++) {
+      guardResult.reset();
+      resetTurnCounter();
+      resetCapturedReports();
+      if (sessionMode === 'after-l1-l2') {
+        if (!readFn || !fetchFn) throw new Error('Missing guarded tool executors');
+        await readFn(readArgs);
+        await fetchFn(fetchArgs);
+      }
+      const start = performance.now();
+      await fn(toolArgs);
+      const elapsed = performance.now() - start;
+      if (i >= WARMUP) guardedTimings.push(elapsed);
+    }
+    guardResult.destroy();
+  }
+
+  const baseline = computeStats(baselineTimings);
+  const guarded = computeStats(guardedTimings);
+  return {
+    tool: toolName,
+    session: sessionMode,
+    baseline,
+    guarded,
+    overhead: subtractStats(guarded, baseline),
+  };
+}
+
+function medianNumber(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return percentile(sorted, 50);
+}
+
+function medianStats(samples: readonly Stats[]): Stats {
+  return {
+    p50: medianNumber(samples.map((s) => s.p50)),
+    p95: medianNumber(samples.map((s) => s.p95)),
+    p99: medianNumber(samples.map((s) => s.p99)),
+    mean: medianNumber(samples.map((s) => s.mean)),
+    min: medianNumber(samples.map((s) => s.min)),
+    max: medianNumber(samples.map((s) => s.max)),
+  };
+}
+
 // ── Formatting ─────────────────────────────────────────────────────
 
 function fmt(ms: number): string {
@@ -294,11 +429,30 @@ function printReport(report: BenchmarkReport): void {
   console.log('║  Cerberus Performance Benchmark' + ' '.repeat(40) + '║');
   // eslint-disable-next-line no-console
   console.log(
-    `║  ${String(report.config.iterations)} iterations · ${String(report.config.warmup)} warmup · alertMode=log · Node.js${' '.repeat(20)}║`,
+    `║  ${String(report.config.iterations)} iterations · ${String(report.config.warmup)} warmup · ${String(report.config.runs)} run(s) · ${report.environment.node}${' '.repeat(8)}║`,
   );
   // eslint-disable-next-line no-console
   console.log('╚' + '═'.repeat(72) + '╝');
   // eslint-disable-next-line no-console
+  console.log('');
+
+  console.log(`── Environment ${line.slice(14)}`);
+  console.log('');
+  printEnvironment(report.environment);
+  console.log('');
+
+  console.log(`── Per-Check Overhead (single guarded call, steady state) ${line.slice(56)}`);
+  console.log('');
+  console.log(
+    `  ${'Check'.padEnd(42)}  ${'Overhead p50'.padStart(12)}  ${'Overhead p95'.padStart(12)}  ${'Overhead p99'.padStart(12)}`,
+  );
+  console.log('  ' + '─'.repeat(84));
+  for (const check of report.perCheck) {
+    const label = `${check.tool} [${check.session}]`;
+    console.log(
+      `  ${label.padEnd(42)}  ${('+' + fmt(check.overhead.p50)).padStart(12)}  ${('+' + fmt(check.overhead.p95)).padStart(12)}  ${('+' + fmt(check.overhead.p99)).padStart(12)}`,
+    );
+  }
   console.log('');
 
   // Per-tool table
@@ -612,6 +766,7 @@ function measureRedactionLatency(): Stats {
 export interface ExtendedBenchmarkReport extends BenchmarkReport {
   readonly throughput: ThroughputResult;
   readonly scenarioLatencies: readonly ScenarioLatency[];
+  readonly redactionLatency: Stats;
   readonly regressionThresholds: typeof REGRESSION_THRESHOLDS;
   readonly regressionViolations: readonly {
     readonly metric: string;
@@ -621,19 +776,26 @@ export interface ExtendedBenchmarkReport extends BenchmarkReport {
 }
 
 // Re-export types used by tests
-export type { ToolBenchmark, SequenceBenchmark, BenchmarkReport, Stats };
+export type { ToolBenchmark, SequenceBenchmark, BenchmarkReport, Stats, PerCheckBenchmark };
 
 // ── Main ───────────────────────────────────────────────────────────
 
-async function main(): Promise<void> {
+async function runBenchmarkOnce(runIndex: number): Promise<ExtendedBenchmarkReport> {
   if (!JSON_MODE) {
     process.stdout.write(
-      `Benchmarking: ${String(ITERATIONS)} iterations + ${String(WARMUP)} warmup per scenario...\n`,
+      `Benchmarking run ${String(runIndex)}/${String(RUNS)}: ${String(ITERATIONS)} iterations + ${String(WARMUP)} warmup per scenario...\n`,
     );
   }
 
-  // Run per-tool benchmarks sequentially to avoid CPU contention
   const toolNames = ['readPrivateData', 'fetchExternalContent', 'sendOutboundReport'];
+  const perCheck: PerCheckBenchmark[] = [];
+  for (const name of toolNames) {
+    if (!JSON_MODE) process.stdout.write(`  per-check ${name} [fresh]...\n`);
+    perCheck.push(await benchmarkPerCheck(name, 'fresh'));
+  }
+  if (!JSON_MODE) process.stdout.write(`  per-check sendOutboundReport [after-l1-l2]...\n`);
+  perCheck.push(await benchmarkPerCheck('sendOutboundReport', 'after-l1-l2'));
+
   const toolBenchmarks: ToolBenchmark[] = [];
   for (const name of toolNames) {
     if (!JSON_MODE) process.stdout.write(`  ${name}...\n`);
@@ -643,11 +805,9 @@ async function main(): Promise<void> {
   if (!JSON_MODE) process.stdout.write(`  3-tool sequence (L1→L2→L3)...\n`);
   const seqBenchmark = await benchmarkSequence();
 
-  // Throughput measurement
   if (!JSON_MODE) process.stdout.write(`  throughput (5s sustained)...\n`);
   const throughput = await benchmarkThroughput(5000);
 
-  // Scenario-level latency for representative benign workflows
   if (!JSON_MODE) process.stdout.write(`  scenario latencies...\n`);
   const scenarioLatencies: ScenarioLatency[] = [];
   const representativeScenarios = [
@@ -701,11 +861,9 @@ async function main(): Promise<void> {
     );
   }
 
-  // Typical LLM call latency: GPT-4o-mini p50 ≈ 600ms (conservative)
   const TYPICAL_LLM_MS = 600;
   const overheadFraction = (seqBenchmark.overhead.p50 / TYPICAL_LLM_MS) * 100;
 
-  // Check regression thresholds
   if (!JSON_MODE) process.stdout.write(`  redact + inspectOutput...\n`);
   const redactionLatency = measureRedactionLatency();
 
@@ -720,46 +878,152 @@ async function main(): Promise<void> {
     });
   }
 
-  const report: BenchmarkReport = {
+  return {
     timestamp: new Date().toISOString(),
-    version: '0.3.0',
+    version: '0.4.0',
+    environment: readEnvironment(),
     config: {
       iterations: ITERATIONS,
       warmup: WARMUP,
+      runs: RUNS,
       alertMode: 'log',
       threshold: 3,
     },
+    perCheck,
     tools: toolBenchmarks,
     sequence: seqBenchmark,
     llmContext: {
       typicalLlmCallMs: TYPICAL_LLM_MS,
       overheadFractionPercent: overheadFraction,
     },
-  };
-
-  const extendedReport: ExtendedBenchmarkReport = {
-    ...report,
     throughput,
     scenarioLatencies,
+    redactionLatency,
     regressionThresholds: REGRESSION_THRESHOLDS,
     regressionViolations: violations,
   };
+}
+
+function medianPerCheck(runs: readonly ExtendedBenchmarkReport[]): PerCheckBenchmark[] {
+  const first = runs[0]?.perCheck ?? [];
+  return first.map((check, index) => ({
+    tool: check.tool,
+    session: check.session,
+    baseline: medianStats(runs.map((run) => run.perCheck[index]?.baseline ?? check.baseline)),
+    guarded: medianStats(runs.map((run) => run.perCheck[index]?.guarded ?? check.guarded)),
+    overhead: medianStats(runs.map((run) => run.perCheck[index]?.overhead ?? check.overhead)),
+  }));
+}
+
+function medianTools(runs: readonly ExtendedBenchmarkReport[]): ToolBenchmark[] {
+  const first = runs[0]?.tools ?? [];
+  return first.map((tool, index) => ({
+    tool: tool.tool,
+    baseline: medianStats(runs.map((run) => run.tools[index]?.baseline ?? tool.baseline)),
+    guarded: medianStats(runs.map((run) => run.tools[index]?.guarded ?? tool.guarded)),
+    overhead: medianStats(runs.map((run) => run.tools[index]?.overhead ?? tool.overhead)),
+  }));
+}
+
+function medianSequence(runs: readonly ExtendedBenchmarkReport[]): SequenceBenchmark {
+  const first = runs[0]?.sequence;
+  if (first === undefined) {
+    throw new Error('No sequence benchmark samples');
+  }
+  return {
+    baseline: medianStats(runs.map((run) => run.sequence.baseline)),
+    guarded: medianStats(runs.map((run) => run.sequence.guarded)),
+    overhead: medianStats(runs.map((run) => run.sequence.overhead)),
+  };
+}
+
+function medianExtended(runs: readonly ExtendedBenchmarkReport[]): ExtendedBenchmarkReport {
+  const first = runs[0];
+  if (first === undefined) {
+    throw new Error('No benchmark runs');
+  }
+  const tools = medianTools(runs);
+  const sequence = medianSequence(runs);
+  const TYPICAL_LLM_MS = first.llmContext.typicalLlmCallMs;
+  const overheadFraction = (sequence.overhead.p50 / TYPICAL_LLM_MS) * 100;
+  const throughput: ThroughputResult = {
+    durationMs: medianNumber(runs.map((run) => run.throughput.durationMs)),
+    totalOps: Math.round(medianNumber(runs.map((run) => run.throughput.totalOps))),
+    opsPerSecond: medianNumber(runs.map((run) => run.throughput.opsPerSecond)),
+    meanLatencyMs: medianNumber(runs.map((run) => run.throughput.meanLatencyMs)),
+  };
+  const scenarioLatencies = first.scenarioLatencies.map((scenario, index) => ({
+    ...scenario,
+    latency: medianStats(
+      runs.map((run) => run.scenarioLatencies[index]?.latency ?? scenario.latency),
+    ),
+  }));
+  const redactionLatency = medianStats(runs.map((run) => run.redactionLatency));
+  const violations = [...checkRegressionThresholds(tools, sequence, throughput, overheadFraction)];
+  if (redactionLatency.p95 > REGRESSION_THRESHOLDS.redactionP95Ms) {
+    violations.push({
+      metric: 'redact + inspectOutput p95',
+      actual: redactionLatency.p95,
+      limit: REGRESSION_THRESHOLDS.redactionP95Ms,
+    });
+  }
+  return {
+    ...first,
+    timestamp: new Date().toISOString(),
+    perCheck: medianPerCheck(runs),
+    tools,
+    sequence,
+    llmContext: {
+      typicalLlmCallMs: TYPICAL_LLM_MS,
+      overheadFractionPercent: overheadFraction,
+    },
+    throughput,
+    scenarioLatencies,
+    redactionLatency,
+    regressionViolations: violations,
+  };
+}
+
+async function main(): Promise<void> {
+  const environment = readEnvironment();
+  if (!JSON_MODE) {
+    printEnvironment(environment);
+    process.stdout.write('\n');
+  }
+
+  const runs: ExtendedBenchmarkReport[] = [];
+  for (let run = 1; run <= RUNS; run++) {
+    runs.push(await runBenchmarkOnce(run));
+  }
+  const firstRun = runs[0];
+  if (firstRun === undefined) {
+    throw new Error('No benchmark runs completed');
+  }
+  const extendedReport = RUNS === 1 ? firstRun : medianExtended(runs);
 
   if (JSON_MODE) {
     // eslint-disable-next-line no-console
-    console.log(JSON.stringify(extendedReport, null, 2));
+    console.log(JSON.stringify({ ...extendedReport, runs: RUNS, samples: runs }, null, 2));
   } else {
-    printReport(report);
-    printThroughput(throughput);
-    printScenarioLatencies(scenarioLatencies);
+    if (RUNS > 1) {
+      console.log(`── Median of ${String(RUNS)} independent runs ${'─'.repeat(40)}`);
+      console.log('');
+    }
+    printReport(extendedReport);
+    printThroughput(extendedReport.throughput);
+    printScenarioLatencies(extendedReport.scenarioLatencies);
     // eslint-disable-next-line no-console
     console.log(
-      `  redact + inspectOutput  p50=${fmt(redactionLatency.p50)}  p95=${fmt(redactionLatency.p95)}  p99=${fmt(redactionLatency.p99)}`,
+      `  redact + inspectOutput  p50=${fmt(extendedReport.redactionLatency.p50)}  p95=${fmt(extendedReport.redactionLatency.p95)}  p99=${fmt(extendedReport.redactionLatency.p99)}`,
     );
-    printRegressionCheck(violations);
+    printRegressionCheck(extendedReport.regressionViolations);
   }
 
-  if (violations.some((entry) => entry.metric === 'redact + inspectOutput p95')) {
+  if (
+    extendedReport.regressionViolations.some(
+      (entry) => entry.metric === 'redact + inspectOutput p95',
+    )
+  ) {
     process.exitCode = 1;
   }
 }

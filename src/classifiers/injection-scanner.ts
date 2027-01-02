@@ -139,10 +139,25 @@ export function normalizeForScan(text: string): string {
     .replace(/[ \t]{2,}/g, ' ');
 }
 
+const CASE_INSENSITIVE_PREFILTER = new RegExp(
+  INJECTION_PATTERNS.filter((entry) => entry.pattern.ignoreCase)
+    .map((entry) => `(?:${entry.pattern.source})`)
+    .join('|'),
+  'i',
+);
+const CASE_SENSITIVE_PREFILTER = /atob\s*\(|btoa\s*\(/;
+
 /**
  * Scan text for injection patterns. Returns matched categories with total confidence.
  */
 export function scanForInjection(text: string): { patternsFound: string[]; confidence: number } {
+  const readable = normalizeForScan(text);
+  CASE_INSENSITIVE_PREFILTER.lastIndex = 0;
+  CASE_SENSITIVE_PREFILTER.lastIndex = 0;
+  if (!CASE_INSENSITIVE_PREFILTER.test(readable) && !CASE_SENSITIVE_PREFILTER.test(readable)) {
+    return { patternsFound: [], confidence: 0 };
+  }
+
   const matchedCategories = new Set<string>();
   let weightSum = 0;
   let maxPossibleWeight = 0;
@@ -160,7 +175,6 @@ export function scanForInjection(text: string): { patternsFound: string[]; confi
     maxPossibleWeight += w;
   }
 
-  const readable = normalizeForScan(text);
   for (const { category, pattern, weight } of INJECTION_PATTERNS) {
     pattern.lastIndex = 0;
     if (pattern.test(readable)) {

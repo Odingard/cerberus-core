@@ -10,9 +10,8 @@
  */
 
 import { extractSensitiveEntitiesFromText } from '../layers/sensitive-entities.js';
-import { argumentsContainHighSensitivity, serializeArguments } from './arguments.js';
-import { inspectArguments } from './walk.js';
-import { expandArgumentsForInspection } from './decode.js';
+import { argumentsContainHighSensitivity } from './arguments.js';
+import { cachedArgumentInspection } from './inspect-cache.js';
 
 /** One customer record observed in structured trusted private content. */
 export interface TrustedCustomerRecord {
@@ -281,12 +280,11 @@ export function isCustomerSelfEmail(
     return false;
   }
 
-  const inspection = inspectArguments(args);
-  const expanded = expandArgumentsForInspection(inspection.strings);
-  if (expanded.opaque || expanded.truncated || inspection.truncated) {
+  const cached = cachedArgumentInspection(args);
+  if (cached.expandedOpaque || cached.expandedTruncated || cached.inspection.truncated) {
     return false;
   }
-  const hay = `${serializeArguments(args)}\n${expanded.text}`.toLowerCase();
+  const hay = cached.lowerHay;
   const allowed = new Set(record.values.map((value) => value.toLowerCase()));
   allowed.add(record.email);
 

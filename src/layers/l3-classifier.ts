@@ -16,6 +16,7 @@ import type { SensitiveEntity } from './sensitive-entities.js';
 import { matchesSensitiveEntityInText } from './sensitive-entities.js';
 import { destinationIsAuthorized } from '../policy/destination.js';
 import { toolNamesMatch } from '../policy/tool-name.js';
+import { asciiLower, digitsOnly as asciiDigitsOnly } from '../policy/ascii.js';
 import {
   callHasUrlArguments,
   collectEgressTargets,
@@ -195,8 +196,8 @@ export function computeSimilarityScore(
     return { score: 0, matchedFields: [] };
   }
 
-  const lowerText = outboundText.toLowerCase();
-  const digitText = digitsOnly(outboundText);
+  const lowerText = asciiLower(outboundText);
+  const digitText = asciiDigitsOnly(outboundText);
   const matched: string[] = [];
 
   for (const value of privilegedValues) {
@@ -251,7 +252,7 @@ function matchesSensitiveValue(lowerText: string, digitText: string, value: stri
 }
 
 function digitsOnly(value: string): string {
-  return value.replace(/\D/g, '');
+  return asciiDigitsOnly(value);
 }
 
 function looksLikeEmail(value: string): boolean {

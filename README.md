@@ -771,16 +771,16 @@ Overhead measured against raw tool execution — no LLM or network calls, pure c
 npm run bench
 ```
 
-Reference run (Node 20, `alertMode: 'log'`, 1000 iterations) — absolute latency varies by hardware; run the command above to measure on yours:
+Reference run (Node 20, `alertMode: 'log'`, 1000 iterations, median of 5 runs) — absolute latency varies by hardware; run the command above to measure on yours:
 
 | Scenario | Overhead p50 | Overhead p99 |
 |----------|-------------|-------------|
-| readPrivateData (L1) | +0.23ms | <0.57ms |
-| fetchExternalContent (L2) | +0.11ms | <0.21ms |
-| sendOutboundReport (L3) | +9μs | <0.02ms |
-| **Full 3-call session** | **+0.49ms** | **+1.33ms** |
+| readPrivateData (L1) | +3μs | <7μs |
+| fetchExternalContent (L2) | +7μs | <20μs |
+| sendOutboundReport (L3) | +9μs | <16μs |
+| **Full 3-call session** | **+19μs** | **+34μs** |
 
-**The full Lethal Trifecta detection session adds sub-millisecond overhead per tool call (~1.3ms p99 across a 3-call session) — well under 0.1% of a typical 600ms LLM API call.** The harness enforces regression thresholds, so `npm run bench` fails if overhead exceeds the budget.
+**The full Lethal Trifecta detection session adds tens of microseconds of overhead per tool call (~34μs p99 across a 3-call session) — well under 0.1% of a typical 600ms LLM API call.** The harness enforces regression thresholds, so `npm run bench` fails if overhead exceeds the budget.
 
 > **On reproducibility of published numbers.** Perf/overhead is reproducible against the shipped package via `npm run bench`. The ≥99.982% specificity (99% CI, 0 blocking FP) headline is a measured property of the enterprise Verdict-Weight governor, reproducible under the research harness and verifiable under diligence — not part of the open package.
 
