@@ -87,6 +87,8 @@ export interface PolicyDecisionInput {
   readonly skipRedaction?: boolean;
   /** Internal: DNS answers collected before the synchronous decision. */
   readonly resolvedSsrfHosts?: SsrfResolvedHosts;
+  /** Internal: skip the optional DNS check on a preliminary decision. */
+  readonly skipSsrfDns?: boolean;
 }
 
 const DANGEROUS_CODE_PATTERNS: readonly { readonly id: string; readonly re: RegExp }[] = [
@@ -480,6 +482,10 @@ export async function evaluatePolicyAsync(input: PolicyDecisionInput): Promise<P
   if (input.resolvedSsrfHosts !== undefined || input.config.policy?.ssrf?.dnsCheck !== true) {
     return evaluatePolicy(input);
   }
+  const preliminary = evaluatePolicy({ ...input, skipSsrfDns: true });
+  if (preliminary.effect === 'deny') {
+    return preliminary;
+  }
   const schema = resolveToolSchema(input.toolName, input.config.policy);
   const capability =
     schema?.capability ??
@@ -574,6 +580,7 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
     capability,
     config: input.config,
     ...(input.resolvedSsrfHosts !== undefined ? { resolvedHosts: input.resolvedSsrfHosts } : {}),
+    ...(input.skipSsrfDns === true ? { skipDns: true } : {}),
   });
   if (ssrf.blocked) {
     const reasons = [ssrf.reason ?? 'URL or destination targets a private or reserved address.'];

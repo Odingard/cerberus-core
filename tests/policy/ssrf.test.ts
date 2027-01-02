@@ -378,4 +378,118 @@ describe('guard() SSRF enforcement', () => {
     expect(result.executed).toBe(false);
     expect(result.blocked).toBe(true);
   });
+
+  it('allows an authorized email whose body quotes an internal URL', async () => {
+    let executed = false;
+    const g = guard(
+      {
+        sendEmail: () => {
+          executed = true;
+          return Promise.resolve('sent');
+        },
+      },
+      {
+        identity: IDENTITY,
+        authorizedDestinations: ['acme.com'],
+        policy: {
+          preset: 'protect',
+          holdHighImpact: false,
+          toolClasses: { sendEmail: 'outbound' },
+          toolSchemas: [
+            {
+              toolName: 'sendEmail',
+              capability: 'outbound',
+              arguments: [
+                { name: 'to', role: 'destination' },
+                { name: 'body', role: 'content' },
+              ],
+            },
+          ],
+        },
+      },
+      ['sendEmail'],
+    );
+    const message = String(
+      await g.executors.sendEmail?.({
+        to: 'ops@acme.com',
+        body: 'See http://dashboard.internal/status',
+      }),
+    );
+    g.destroy();
+    expect(executed).toBe(true);
+    expect(message).toBe('sent');
+  });
+
+  it('does not DNS-resolve a Slack channel id when dnsCheck is on', async () => {
+    const resolved: string[] = [];
+    let executed = false;
+    const g = guard(
+      {
+        'slack.chat.postMessage': () => {
+          executed = true;
+          return Promise.resolve('posted');
+        },
+      },
+      {
+        identity: IDENTITY,
+        authorizedDestinations: ['slack.com'],
+        policy: {
+          preset: 'protect',
+          holdHighImpact: false,
+          toolClasses: { 'slack.chat.postMessage': 'outbound' },
+          toolSchemas: [
+            {
+              toolName: 'slack.chat.postMessage',
+              capability: 'outbound',
+              arguments: [
+                { name: 'channel', role: 'destination' },
+                { name: 'text', role: 'content' },
+              ],
+            },
+          ],
+          ssrf: {
+            dnsCheck: true,
+            resolveHost: (hostname) => {
+              resolved.push(hostname);
+              return [];
+            },
+          },
+        },
+      },
+      ['slack.chat.postMessage'],
+    );
+    const message = String(
+      await g.executors['slack.chat.postMessage']?.({ channel: 'C0123456789', text: 'status' }),
+    );
+    g.destroy();
+    expect(resolved).toEqual([]);
+    expect(executed).toBe(true);
+    expect(message).toBe('posted');
+  });
+
+  it('does not resolve DNS for a tool the caller is not permitted to run', async () => {
+    const resolved: string[] = [];
+    const decision = await evaluatePolicyAsync({
+      toolName: 'fetchUrl',
+      args: { url: 'https://example.com/' },
+      outboundTools: [],
+      session: createSession(),
+      config: {
+        ...PROTECT,
+        policy: {
+          ...PROTECT.policy,
+          permissions: { deniedTools: ['fetchUrl'] },
+          ssrf: {
+            dnsCheck: true,
+            resolveHost: (hostname) => {
+              resolved.push(hostname);
+              return ['8.8.8.8'];
+            },
+          },
+        },
+      },
+    });
+    expect(decision.effect).toBe('deny');
+    expect(resolved).toEqual([]);
+  });
 });

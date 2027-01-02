@@ -535,7 +535,10 @@ in that case.
 
 This check inspects tool arguments. It does not follow HTTP redirects
 returned by a fetch executor, and it does not see tools that were not
-wrapped.
+wrapped. The optional DNS hook decides from the addresses the host
+resolver returns; the executor still performs its own lookup unless the
+host pins that result. Message bodies and connector recipient ids such as
+a Slack channel are not treated as network endpoints.
 
 ## What runs by default
 
@@ -879,7 +882,7 @@ Reference run (Node 20, `alertMode: 'log'`, 1000 iterations) — absolute latenc
 - It does not replace input validation, output filtering, or network-level controls — it complements them.
 - L3 and Drift detection depend on `authorizedDestinations` being correctly configured — misconfiguration produces false negatives, not false positives.
 - Fetch and destination URLs are inspected after a private read, including encoded values in query, path, fragment, subdomain, and userinfo. Residual channels that still get through include: short beacons whose URL components are benign tokens (for example `https://evil.example/pixel.gif?ping=1`); opaque fragments or tokens shorter than 8 characters that do not match a recorded private value; timing channels that never appear in a tool argument; and fetches to an allowlisted host, which skip the private-data URL check unless a nested unauthorized redirect carries the data.
-- SSRF protection inspects URL-bearing tool arguments. It does not follow redirects from the executor, does not resolve DNS unless `policy.ssrf.dnsCheck` and `resolveHost` are set, and does not cover unwrapped tools.
+- SSRF protection inspects URL-bearing tool arguments. It does not follow redirects from the executor, does not resolve DNS unless `policy.ssrf.dnsCheck` and `resolveHost` are set, does not pin the executor lookup to the checked addresses, and does not cover unwrapped tools. Message bodies and connector recipient ids are not treated as fetch targets.
 - Startup validation is intentionally strict in production paths: `interrupt` mode with outbound tools requires both trusted and untrusted tool classification, and `memoryTracking` requires configured memory tools.
 - Controls in this repository map to the OWASP Agentic Top 10 benchmark in `owasp-agentic-bench/` and can be discussed against NIST AI RMF-style runtime monitoring. Cerberus Core is not audited or certified for SOC 2, the EU AI Act, NIST AI RMF, or ISO 42001.
 

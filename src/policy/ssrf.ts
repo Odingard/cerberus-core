@@ -464,6 +464,28 @@ function looksLikeUrlBearing(value: string): boolean {
   return looksLikeHostLiteral(trimmed);
 }
 
+function looksLikeEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+$/u.test(value.trim());
+}
+
+function looksLikeNetworkDestination(value: string): boolean {
+  return looksLikeUrlBearing(value) || looksLikeEmail(value);
+}
+
+function schemaRole(
+  schema: ToolPolicySchema | undefined,
+  key: string,
+): ToolPolicySchema['arguments'][number]['role'] | undefined {
+  return schema?.arguments.find((argument) => argument.name === key)?.role;
+}
+
+function looksLikeDnsHostname(host: string): boolean {
+  if (hostnameIsLocalName(host)) {
+    return true;
+  }
+  return host.includes('.') && /[a-z]/iu.test(host);
+}
+
 function extractEmbeddedUrls(text: string, out: string[]): void {
   for (const match of text.matchAll(EMBEDDED_URL_RE)) {
     pushUnique(out, match[0] ?? '');
@@ -479,7 +501,9 @@ export function collectSsrfTargets(
   const found: string[] = [];
   if (schema !== undefined) {
     for (const destination of destinationsFromSchema(args, schema)) {
-      pushUnique(found, destination);
+      if (looksLikeNetworkDestination(destination)) {
+        pushUnique(found, destination);
+      }
     }
     for (const resource of resourcesFromSchema(args, schema)) {
       if (looksLikeUrlBearing(resource)) {
@@ -487,7 +511,9 @@ export function collectSsrfTargets(
       }
     }
   }
-  if (capability === 'read-untrusted' || capability === 'outbound') {
+  // Fetch tools can hide a target URL in any argument. Outbound message
+  // bodies are not fetched, so they stay out of SSRF collection.
+  if (capability === 'read-untrusted') {
     for (const target of collectEgressTargets(args, schema)) {
       pushUnique(found, target);
     }
@@ -497,6 +523,10 @@ export function collectSsrfTargets(
       continue;
     }
     const key = entry.key;
+    const role = schemaRole(schema, key);
+    if (role === 'content' || role === 'amount' || role === 'identity' || role === 'permission') {
+      continue;
+    }
     if (URL_ARG_KEY_RE.test(key) || looksLikeUrlBearing(entry.value)) {
       pushUnique(found, entry.value);
       extractEmbeddedUrls(entry.value, found);
@@ -584,10 +614,12 @@ function inspectResolvedTarget(
     return literal;
   }
   const host = normalizeHost(parsed.host);
-  if (allowlistMatches(host, allowlist) || parseIpv4Address(host) !== undefined) {
-    return literal;
-  }
-  if (parseIpv6Hextets(host) !== undefined) {
+  if (
+    allowlistMatches(host, allowlist) ||
+    parseIpv4Address(host) !== undefined ||
+    parseIpv6Hextets(host) !== undefined ||
+    !looksLikeDnsHostname(host)
+  ) {
     return literal;
   }
   const addresses = resolvedAddressesFor(host, resolved);
@@ -624,13 +656,14 @@ export function inspectSsrfTargets(input: {
   readonly capability: string | undefined;
   readonly config: CerberusConfig;
   readonly resolvedHosts?: SsrfResolvedHosts;
+  readonly skipDns?: boolean;
 }): SsrfInspection {
   const preset = resolvePreset(input.config.policy);
   if (!ssrfProtectionEnabled(input.config.policy, preset)) {
     return { blocked: false };
   }
   const allowlist = input.config.policy?.ssrf?.allowlist;
-  const dnsRequired = dnsCheckEnabled(input.config);
+  const dnsRequired = input.skipDns !== true && dnsCheckEnabled(input.config);
   for (const target of collectSsrfTargets(input.args, input.schema, input.capability)) {
     const result = inspectResolvedTarget(target, allowlist, input.resolvedHosts, dnsRequired);
     if (result.blocked) {
@@ -661,7 +694,8 @@ function hostnamesNeedingDns(
       allowlistMatches(host, allowlist) ||
       hostIsPrivateOrReserved(host) ||
       parseIpv4Address(host) !== undefined ||
-      parseIpv6Hextets(host) !== undefined
+      parseIpv6Hextets(host) !== undefined ||
+      !looksLikeDnsHostname(host)
     ) {
       continue;
     }
