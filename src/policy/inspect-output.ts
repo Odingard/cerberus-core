@@ -205,21 +205,48 @@ function replaceMarkdownUnits(
   return out;
 }
 
+const NEEDLE_RE = new Map<string, RegExp>();
+const DIGIT_GAP_RE = new Map<string, RegExp>();
+
+function needlePattern(needle: string): RegExp {
+  const cached = NEEDLE_RE.get(needle);
+  if (cached !== undefined) {
+    cached.lastIndex = 0;
+    return cached;
+  }
+  const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig');
+  if (NEEDLE_RE.size >= 1024) {
+    NEEDLE_RE.clear();
+  }
+  NEEDLE_RE.set(needle, pattern);
+  return pattern;
+}
+
+function digitGapPattern(digits: string): RegExp {
+  const cached = DIGIT_GAP_RE.get(digits);
+  if (cached !== undefined) {
+    cached.lastIndex = 0;
+    return cached;
+  }
+  const pattern = new RegExp(digits.split('').join('\\D*'), 'g');
+  if (DIGIT_GAP_RE.size >= 1024) {
+    DIGIT_GAP_RE.clear();
+  }
+  DIGIT_GAP_RE.set(digits, pattern);
+  return pattern;
+}
+
 function stripResidualPrivateFragments(text: string, session: InspectOutputSession): string {
   const sets = privateValueSets(session);
   let cleaned = text;
   for (const value of [...sets.privileged, ...sets.priv]) {
     const needle = value.trim();
     if (needle.length >= 4 && cleaned.toLowerCase().includes(needle.toLowerCase())) {
-      cleaned = cleaned.replace(
-        new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'),
-        '',
-      );
+      cleaned = cleaned.replace(needlePattern(needle), '');
     }
     const digits = needle.replace(/\D/g, '');
     if (digits.length >= 9) {
-      const formatted = new RegExp(digits.split('').join('\\D*'), 'g');
-      cleaned = cleaned.replace(formatted, '');
+      cleaned = cleaned.replace(digitGapPattern(digits), '');
       const tail = digits.slice(-4);
       if (tail.length === 4 && cleaned.includes(tail)) {
         cleaned = cleaned.split(tail).join('');

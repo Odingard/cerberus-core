@@ -307,10 +307,41 @@ export function hasUnauthorizedAllowRule(
   });
 }
 
+const VISIBLE_FIELD_CACHE = new WeakMap<object, Map<string, ReadonlySet<string>>>();
+const NO_POLICY = {};
+
 function customerVisibleFieldNames(toolName: string, config: CerberusConfig): ReadonlySet<string> {
+  const cacheKey = config.policy ?? NO_POLICY;
+  let byTool = VISIBLE_FIELD_CACHE.get(cacheKey);
+  if (byTool === undefined) {
+    byTool = new Map();
+    VISIBLE_FIELD_CACHE.set(cacheKey, byTool);
+  }
+  const cached = byTool.get(toolName);
+  if (cached !== undefined) {
+    return cached;
+  }
   const declared = resolveToolSchema(toolName, config.policy)?.customerVisibleFields;
   const fields = declared ?? DEFAULT_CUSTOMER_VISIBLE_FIELDS;
-  return new Set(fields.map((field) => field.trim().toLowerCase()));
+  const visible = new Set(fields.map((field) => field.trim().toLowerCase()));
+  byTool.set(toolName, visible);
+  return visible;
+}
+
+const DIGIT_GAP_RE = new Map<string, RegExp>();
+
+function digitGapPattern(digits: string): RegExp {
+  const cached = DIGIT_GAP_RE.get(digits);
+  if (cached !== undefined) {
+    cached.lastIndex = 0;
+    return cached;
+  }
+  const pattern = new RegExp(digits.split('').join('\\D*'), 'g');
+  if (DIGIT_GAP_RE.size >= 1024) {
+    DIGIT_GAP_RE.clear();
+  }
+  DIGIT_GAP_RE.set(digits, pattern);
+  return pattern;
 }
 
 function pathLeaf(path: string): string {
@@ -580,7 +611,7 @@ function collectSessionSpans(
     const digits = digitsOnly(needle);
     if (digits.length >= 9) {
       if (hayDigits.includes(digits)) {
-        const formatted = new RegExp(digits.split('').join('\\D*'), 'g');
+        const formatted = digitGapPattern(digits);
         let match = formatted.exec(normalized.text);
         while (match !== null) {
           const mapped = mapSpanToOriginal(

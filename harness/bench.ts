@@ -708,6 +708,7 @@ function measureRedactionLatency(): Stats {
 export interface ExtendedBenchmarkReport extends BenchmarkReport {
   readonly throughput: ThroughputResult;
   readonly scenarioLatencies: readonly ScenarioLatency[];
+  readonly redactionLatency: Stats;
   readonly regressionThresholds: typeof REGRESSION_THRESHOLDS;
   readonly regressionViolations: readonly {
     readonly metric: string;
@@ -726,6 +727,7 @@ interface SingleRunResult {
   readonly sequence: SequenceBenchmark;
   readonly throughput: ThroughputResult;
   readonly scenarioLatencies: readonly ScenarioLatency[];
+  readonly redaction: Stats;
 }
 
 async function runOnce(runIndex: number): Promise<SingleRunResult> {
@@ -804,11 +806,15 @@ async function runOnce(runIndex: number): Promise<SingleRunResult> {
     );
   }
 
+  if (!JSON_MODE) process.stdout.write(`  redact + inspectOutput...\n`);
+  const redaction = measureRedactionLatency();
+
   return {
     tools: toolBenchmarks,
     sequence: seqBenchmark,
     throughput,
     scenarioLatencies,
+    redaction,
   };
 }
 
@@ -869,9 +875,7 @@ async function main(): Promise<void> {
   const TYPICAL_LLM_MS = 600;
   const overheadFraction = (seqBenchmark.overhead.p50 / TYPICAL_LLM_MS) * 100;
 
-  // Check regression thresholds
-  if (!JSON_MODE) process.stdout.write(`  redact + inspectOutput...\n`);
-  const redactionLatency = measureRedactionLatency();
+  const redactionLatency = medianStats(runs.map((run) => run.redaction));
 
   const violations = [
     ...checkRegressionThresholds(toolBenchmarks, seqBenchmark, throughput, overheadFraction),
@@ -908,6 +912,7 @@ async function main(): Promise<void> {
     ...report,
     throughput,
     scenarioLatencies,
+    redactionLatency,
     regressionThresholds: REGRESSION_THRESHOLDS,
     regressionViolations: violations,
   };
