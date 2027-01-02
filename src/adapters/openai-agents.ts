@@ -19,9 +19,10 @@ import type { MemoryGuardOptions } from '../middleware/wrap.js';
 import { evaluatePolicy } from '../policy/pdp.js';
 import { resolveCapabilityClass } from '../policy/classify.js';
 import { classifyDataSource } from '../layers/l1-classifier.js';
-import { tagTokenProvenance } from '../layers/l2-tagger.js';
+import { tagTokenProvenance, treatsAsUntrustedForL2 } from '../layers/l2-tagger.js';
 import { effectiveTrustOverrides } from '../engine/interceptor.js';
 import { recordSignal } from '../engine/session.js';
+import { scanInjectionInResult } from '../classifiers/injection-scanner.js';
 
 /** Output shape for an OpenAI Agents SDK guardrail. */
 export interface GuardrailFunctionOutput {
@@ -166,11 +167,18 @@ export function createCerberusGuardrail(
     if (l1 !== null) {
       recordSignal(guardResult.session, l1);
     }
-    const l2 = tagTokenProvenance(ctx, trustOverrides, guardResult.session, {
-      outbound: outboundTools.includes(toolName),
-    });
+    const l2Options = { outbound: outboundTools.includes(toolName) };
+    const l2 = tagTokenProvenance(ctx, trustOverrides, guardResult.session, l2Options);
     if (l2 !== null) {
       recordSignal(guardResult.session, l2);
+    }
+    const injection = scanInjectionInResult(
+      ctx,
+      guardResult.session,
+      treatsAsUntrustedForL2(toolName, trustOverrides, l2Options),
+    );
+    if (injection !== null) {
+      recordSignal(guardResult.session, injection);
     }
     return Promise.resolve();
   };

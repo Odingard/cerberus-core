@@ -93,13 +93,22 @@ export function sanitizeHandoff<T>(state: T, options: HandoffOptions = {}): Hand
     if (typeof value === 'string') return cleanText(value, path, options, findings);
     if (Array.isArray(value)) return value.map((v, i) => walk(v, `${path}[${String(i)}]`));
     if (typeof value !== 'object' || value === null) return value;
+    const entries = Object.entries(value);
+    const cleanedKeys = entries.map(([key]) => cleanText(key, path, options, findings));
+    const reserved = new Set(entries.flatMap(([key], i) => (cleanedKeys[i] === key ? [key] : [])));
     const used = new Set<string>();
     return Object.fromEntries(
-      Object.entries(value).map(([key, v]) => {
-        // Keys reach the next agent too. Cleaned keys may collide: keep every entry.
-        const cleaned = cleanText(key, path, options, findings);
+      entries.map(([key, v], i) => {
+        // Keys reach the next agent too. Keep unchanged names; suffix only renamed keys.
+        const cleaned = cleanedKeys[i] ?? key;
         let safeKey = cleaned;
-        for (let n = 2; used.has(safeKey); n++) safeKey = `${cleaned}_${String(n)}`;
+        if (cleaned !== key) {
+          for (let n = 2; reserved.has(safeKey) || used.has(safeKey); n++) {
+            safeKey = `${cleaned}_${String(n)}`;
+          }
+        } else if (used.has(safeKey)) {
+          for (let n = 2; used.has(safeKey); n++) safeKey = `${cleaned}_${String(n)}`;
+        }
         used.add(safeKey);
         return [safeKey, walk(v, path === '' ? safeKey : `${path}.${safeKey}`)];
       }),

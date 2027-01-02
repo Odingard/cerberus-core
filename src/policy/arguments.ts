@@ -8,7 +8,7 @@
 import type { Principal } from './types.js';
 import { principalHasRole } from './identity.js';
 import { detectSecrets } from '../classifiers/secrets-detector.js';
-import { scanForInjection } from '../classifiers/injection-scanner.js';
+import { normalizeForScan } from '../classifiers/injection-scanner.js';
 import { collectArgumentStrings, inspectArguments, walkArguments } from './walk.js';
 import { expandArgumentsForInspection } from './decode.js';
 import { pathHasTraversal } from './paths.js';
@@ -417,9 +417,10 @@ export function argumentsContainHighSensitivity(args: Record<string, unknown>): 
 
 /** Injection-like instructions in write or memory arguments. */
 export function argumentsContainInjection(args: Record<string, unknown>): boolean {
-  return collectArgumentStrings(args).some(
-    (text) => INJECTION_ARG_RE.test(text) || scanForInjection(text).patternsFound.length > 0,
-  );
+  return collectArgumentStrings(args).some((text) => {
+    const readable = normalizeForScan(text);
+    return INJECTION_ARG_RE.test(text) || INJECTION_ARG_RE.test(readable);
+  });
 }
 
 /** Nested or top-level resource paths that traverse out of their directory. */

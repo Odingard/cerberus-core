@@ -40,9 +40,9 @@ export function createRogueAgentHook(options: RogueAgentOptions): RogueAgentHook
   const fail = (error: unknown): void => options.onError?.(error);
   return {
     onAssessment: (assessment): void => {
-      const strike =
-        assessment.action === 'interrupt' ||
-        assessment.signals.includes('BEHAVIORAL_DRIFT_DETECTED');
+      // Count blocked turns. Drift alone is not a strike: the detector also
+      // labels a third authorized outbound call as repeated_exfiltration.
+      const strike = assessment.action === 'interrupt';
       if (!strike) return;
       strikes += 1;
       if (done || strikes < limit) return;
