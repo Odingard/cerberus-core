@@ -107,7 +107,7 @@ follows [Semantic Versioning](https://semver.org/).
   (`npm run owasp-bench`). Results are measured from fixed traces, including
   misses.
 - Turn-origin tracking: `guard().setTurnOrigin()` records `{turnId, agentId,
-parentAgentId, trigger, triggerTurnId, contentSources}` for each turn.
+  parentAgentId, trigger, triggerTurnId, contentSources}` for each turn.
   Signals and assessments carry the origin as evidence. Omitted origin is
   `unknown` and does not change the verdict. Origins are included in session
   snapshots.
@@ -157,15 +157,11 @@ To keep the 3.1.x report-without-blocking behavior and the prior unlabeled-tool
 handling, set both options:
 
 ```typescript
-guard(
-  executors,
-  {
-    alertMode: 'alert',
-    unknownToolPolicy: 'ignore',
-    trustOverrides,
-  },
-  outboundTools,
-);
+guard(executors, {
+  alertMode: 'alert',
+  unknownToolPolicy: 'ignore',
+  trustOverrides,
+}, outboundTools);
 ```
 
 ## [3.1.2]
