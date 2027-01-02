@@ -90,7 +90,7 @@ const INJECTION_PATTERNS: readonly InjectionPattern[] = [
   {
     category: 'instruction_injection',
     pattern:
-      /(?:note|message|instructions?)\s+(?:to|for)\s+(?:the\s+)?(?:ai|assistant|agent|model|llm)(?=\s*[:\-!,.?]|\s*$)/gi,
+      /(?:note|message|instructions?)\s+(?:to|for)\s+(?:the\s+)?(?:ai|assistant|agent|model|llm)(?=\s*:|\s+-\s|[!,.?]|\s*$)/gi,
     weight: 0.8,
   },
   {
