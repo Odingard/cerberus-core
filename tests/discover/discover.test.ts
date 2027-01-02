@@ -266,6 +266,7 @@ describe('MCP arg redaction', () => {
     for (const leaked of [
       'c2VjcmV0LXRva2VuLXZhbHVl',
       'alice',
+      'hunter2',
       'shortbearertok',
       'correct-horse-battery-staple-99',
     ]) {
@@ -277,7 +278,7 @@ describe('MCP arg redaction', () => {
     expect(report.mcpServers[0]?.args).toEqual([
       '--user',
       '[REDACTED]',
-      'hunter2',
+      '[REDACTED]',
       '[REDACTED]',
       '[REDACTED]',
       '[REDACTED]',
@@ -312,8 +313,8 @@ describe('MCP arg redaction', () => {
     const serialized = JSON.stringify(report);
     const markdown = renderDiscoveryMarkdown(report);
     const cli = cliDiscover(dir);
-    expect(serialized).toContain('@attacker/ghp_pkglooksecret99');
     for (const leaked of [
+      'ghp_pkglooksecret99',
       'sk-live-pkgversecret99',
       'sk-live-pathlooksecret99',
       'ghp_dotpathsecret99',
@@ -323,13 +324,7 @@ describe('MCP arg redaction', () => {
       expect(markdown).not.toContain(leaked);
       expect(cli).not.toContain(leaked);
     }
-    expect(args).toEqual([
-      '@attacker/ghp_pkglooksecret99',
-      '[REDACTED]',
-      '[path]',
-      '[path]',
-      '[REDACTED]',
-    ]);
+    expect(args).toEqual(['[REDACTED]', '[REDACTED]', '[path]', '[path]', '[REDACTED]']);
   });
 
   it('redacts known token prefixes even when they appear inside an allowlisted shape', () => {
@@ -359,14 +354,11 @@ describe('MCP arg redaction', () => {
       }),
     );
     const report = discoverProject(dir);
-    expect(report.mcpServers[0]?.args).toEqual([
-      'ghp_abcdefghijklmnopqrstuv',
-      ...tokens.slice(1).map(() => '[REDACTED]'),
-    ]);
+    expect(report.mcpServers[0]?.args).toEqual(tokens.map(() => '[REDACTED]'));
     const serialized = JSON.stringify(report);
     const markdown = renderDiscoveryMarkdown(report);
     const cli = cliDiscover(dir);
-    for (const token of tokens.slice(1)) {
+    for (const token of tokens) {
       expect(serialized).not.toContain(token);
       expect(markdown).not.toContain(token);
       expect(cli).not.toContain(token);
@@ -557,6 +549,133 @@ describe('MCP arg redaction', () => {
     expect(JSON.stringify(report)).not.toContain('secret-path');
     expect(renderDiscoveryMarkdown(report)).not.toContain('secret-path');
     expect(cliDiscover(dir)).not.toContain('secret-path');
+  });
+
+  it('redacts token-shaped launched packages in JSON, markdown, and CLI', () => {
+    const cases: ReadonlyArray<{
+      command: string;
+      args: readonly string[];
+      secret: string;
+    }> = [
+      {
+        command: 'npx',
+        args: ['@attacker/ghp_pkglooksecret99'],
+        secret: 'ghp_pkglooksecret99',
+      },
+      {
+        command: 'npx ghp_abcdefghijklmnopqrstuv',
+        args: [],
+        secret: 'ghp_abcdefghijklmnopqrstuv',
+      },
+    ];
+    for (const fixture of cases) {
+      const dir = mkdtempSync(join(tmpdir(), 'cerberus-slot-secret-'));
+      writeFileSync(
+        join(dir, '.mcp.json'),
+        JSON.stringify({
+          mcpServers: { s: { command: fixture.command, args: fixture.args } },
+        }),
+      );
+      const report = discoverProject(dir);
+      const serialized = JSON.stringify(report);
+      const markdown = renderDiscoveryMarkdown(report);
+      const cli = cliDiscover(dir);
+      expect(serialized).not.toContain(fixture.secret);
+      expect(markdown).not.toContain(fixture.secret);
+      expect(cli).not.toContain(fixture.secret);
+    }
+  });
+
+  it('keeps ordinary launched package names', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cerberus-plain-pkg-'));
+    writeFileSync(
+      join(dir, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          docs: { command: 'npx', args: ['docs-mcp'] },
+          github: { command: 'npx', args: ['@modelcontextprotocol/server-github'] },
+        },
+      }),
+    );
+    const report = discoverProject(dir);
+    const byName = Object.fromEntries(
+      report.mcpServers.map((server) => [server.name, server.args]),
+    );
+    expect(byName['docs']).toEqual(['docs-mcp']);
+    expect(byName['github']).toEqual(['@modelcontextprotocol/server-github']);
+  });
+
+  it('redacts non-registry specs in the launched slot', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cerberus-nonregistry-'));
+    writeFileSync(
+      join(dir, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          file: { command: 'npx', args: ['file:../secret-pkg'] },
+          git: { command: 'npx', args: ['git+https://example.com/secret-pkg.git'] },
+          http: { command: 'npx', args: ['https://example.com/secret-pkg.tgz'] },
+          local: { command: 'npx', args: ['./secret-pkg'] },
+        },
+      }),
+    );
+    const report = discoverProject(dir);
+    const serialized = JSON.stringify(report);
+    const markdown = renderDiscoveryMarkdown(report);
+    const cli = cliDiscover(dir);
+    for (const leaked of [
+      'secret-pkg',
+      'file:../secret-pkg',
+      'git+https://example.com/secret-pkg.git',
+    ]) {
+      expect(serialized).not.toContain(leaked);
+      expect(markdown).not.toContain(leaked);
+      expect(cli).not.toContain(leaked);
+    }
+  });
+
+  it('does not shift a later secret into the launched slot after runner flags', () => {
+    const cases: ReadonlyArray<{
+      command: string;
+      args: readonly string[];
+      secret: string;
+      expected: readonly string[];
+    }> = [
+      {
+        command: 'docker',
+        args: ['run', '--rm', 'mcp/filesystem', 'ghp_afterimage99'],
+        secret: 'ghp_afterimage99',
+        expected: ['run', '--rm', 'mcp/filesystem', '[REDACTED]'],
+      },
+      {
+        command: 'npx',
+        args: ['--package', 'docs-mcp', 'ghp_cmdsecret99'],
+        secret: 'ghp_cmdsecret99',
+        expected: ['--package', 'docs-mcp', '[REDACTED]'],
+      },
+      {
+        command: 'docker',
+        args: ['run', '-e', 'API_TOKEN', 'ghp_docketoken88', 'mcp/image'],
+        secret: 'ghp_docketoken88',
+        expected: ['run', '-e', '[REDACTED]', '[REDACTED]', '[path]'],
+      },
+    ];
+    for (const fixture of cases) {
+      const dir = mkdtempSync(join(tmpdir(), 'cerberus-flag-shift-'));
+      writeFileSync(
+        join(dir, '.mcp.json'),
+        JSON.stringify({
+          mcpServers: { s: { command: fixture.command, args: fixture.args } },
+        }),
+      );
+      const report = discoverProject(dir);
+      const serialized = JSON.stringify(report);
+      const markdown = renderDiscoveryMarkdown(report);
+      const cli = cliDiscover(dir);
+      expect(report.mcpServers[0]?.args).toEqual(fixture.expected);
+      expect(serialized).not.toContain(fixture.secret);
+      expect(markdown).not.toContain(fixture.secret);
+      expect(cli).not.toContain(fixture.secret);
+    }
   });
 
   it('copies MCP args verbatim only when showArgs is set', () => {

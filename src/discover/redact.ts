@@ -17,16 +17,66 @@ export const KNOWN_MCP_RUNNERS = [
   { command: 'docker', subcommand: 'run' },
 ] as const;
 
-const BOOLEAN_SWITCHES = new Set([
-  '-y',
-  '--yes',
-  '-h',
-  '--help',
-  '-v',
-  '--verbose',
-  '--quiet',
-  '-q',
-]);
+const COMMON_BOOLEAN_FLAGS = new Set(['-y', '--yes', '-h', '--help', '--verbose', '--quiet', '-q']);
+
+/** Per-runner flags. Unknown flags fail closed instead of guessing arity. */
+const RUNNER_BOOLEAN_FLAGS: Record<string, ReadonlySet<string>> = {
+  npx: new Set([...COMMON_BOOLEAN_FLAGS, '-v']),
+  uvx: new Set([...COMMON_BOOLEAN_FLAGS, '-v']),
+  bunx: new Set([...COMMON_BOOLEAN_FLAGS, '-v']),
+  pnpm: new Set([...COMMON_BOOLEAN_FLAGS, '-v']),
+  yarn: new Set([...COMMON_BOOLEAN_FLAGS, '-v']),
+  pipx: new Set([...COMMON_BOOLEAN_FLAGS, '-v']),
+  docker: new Set([
+    '--rm',
+    '-d',
+    '--detach',
+    '-i',
+    '--interactive',
+    '-t',
+    '--tty',
+    '-it',
+    '--init',
+    '--privileged',
+    '--read-only',
+    '--sig-proxy',
+  ]),
+};
+
+const RUNNER_VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
+  npx: new Set(['--cache', '--userconfig']),
+  uvx: new Set(['--with']),
+  bunx: new Set(),
+  pnpm: new Set(),
+  yarn: new Set(),
+  pipx: new Set(['--python']),
+  docker: new Set([
+    '-e',
+    '--env',
+    '-v',
+    '--volume',
+    '--name',
+    '--network',
+    '-p',
+    '--publish',
+    '--entrypoint',
+    '--env-file',
+    '-w',
+    '--workdir',
+    '-u',
+    '--user',
+  ]),
+};
+
+const RUNNER_PACKAGE_FLAGS: Record<string, ReadonlySet<string>> = {
+  npx: new Set(['--package', '-p']),
+  uvx: new Set(['--from']),
+  bunx: new Set(),
+  pnpm: new Set(),
+  yarn: new Set(),
+  pipx: new Set(['--spec']),
+  docker: new Set(),
+};
 
 const NPM_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 const STRICT_SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -117,10 +167,44 @@ function printableVersion(version: string): string {
   return STRICT_SEMVER.test(version) || ALLOWED_TAGS.has(version) ? version : REDACTED;
 }
 
+function packageNameParts(name: string): string[] {
+  return name.startsWith('@') ? name.slice(1).split('/') : [name];
+}
+
+function launchedPartsAreSafe(parts: readonly string[]): boolean {
+  return parts.every((part) => part.length > 0 && !looksLikeSecret(part));
+}
+
+function isRegistryPackageSpec(value: string): boolean {
+  if (value.includes(':') || value.startsWith('file:') || value.startsWith('git+')) {
+    return false;
+  }
+  if (value.startsWith('@')) {
+    const slash = value.indexOf('/');
+    if (slash === -1) {
+      return false;
+    }
+    const versionAt = value.indexOf('@', slash);
+    const name = versionAt === -1 ? value : value.slice(0, versionAt);
+    return name.indexOf('/', slash + 1) === -1;
+  }
+  return !value.includes('/') && !value.includes('\\');
+}
+
 function redactLaunchedPackage(value: string): string {
+  if (!isRegistryPackageSpec(value)) {
+    return isPathShaped(value) ? PATH_PLACEHOLDER : REDACTED;
+  }
   const parsed = splitPackageSpec(value);
   if (parsed === undefined || !NPM_NAME.test(parsed.name)) {
-    return isPathShaped(value) ? PATH_PLACEHOLDER : REDACTED;
+    return REDACTED;
+  }
+  const parts = packageNameParts(parsed.name);
+  if (parsed.version !== undefined) {
+    parts.push(parsed.version);
+  }
+  if (!launchedPartsAreSafe(parts) || looksLikeSecret(value)) {
+    return REDACTED;
   }
   if (parsed.version === undefined) {
     return parsed.name;
@@ -132,16 +216,44 @@ function redactDockerImage(value: string): string {
   if (value.startsWith('.') || value.startsWith('/') || value.startsWith('\\')) {
     return PATH_PLACEHOLDER;
   }
+  if (value.includes('://') || value.startsWith('file:') || value.startsWith('git+')) {
+    return REDACTED;
+  }
   const tagAt = value.lastIndexOf(':');
   const name = tagAt === -1 ? value : value.slice(0, tagAt);
   const tag = tagAt === -1 ? undefined : value.slice(tagAt + 1);
   if (!DOCKER_IMAGE.test(name)) {
     return REDACTED;
   }
+  const parts = name.split('/');
+  if (tag !== undefined) {
+    parts.push(tag);
+  }
+  if (!launchedPartsAreSafe(parts) || looksLikeSecret(value)) {
+    return REDACTED;
+  }
   if (tag === undefined) {
     return name;
   }
   return `${name}:${printableVersion(tag)}`;
+}
+
+type FlagRole = 'boolean' | 'value' | 'package' | 'unknown';
+
+function flagRole(runner: string | undefined, flag: string): FlagRole {
+  if (runner === undefined) {
+    return COMMON_BOOLEAN_FLAGS.has(flag) ? 'boolean' : 'unknown';
+  }
+  if (RUNNER_PACKAGE_FLAGS[runner]?.has(flag) === true) {
+    return 'package';
+  }
+  if (RUNNER_BOOLEAN_FLAGS[runner]?.has(flag) === true) {
+    return 'boolean';
+  }
+  if (RUNNER_VALUE_FLAGS[runner]?.has(flag) === true) {
+    return 'value';
+  }
+  return 'unknown';
 }
 
 function redactPositional(value: string): string {
@@ -185,42 +297,6 @@ function redactUrl(value: string): string {
   return out;
 }
 
-interface TokenOut {
-  readonly text: string;
-  readonly consumedNext: boolean;
-}
-
-/**
- * Redact one argv token. `launched` is true only for the single package or
- * image slot after a known runner.
- */
-function redactArgToken(
-  token: string,
-  next: string | undefined,
-  launched: 'package' | 'image' | undefined,
-): TokenOut {
-  if (token === '--') {
-    return { text: token, consumedNext: false };
-  }
-  if (token.startsWith('-')) {
-    const name = flagName(token);
-    if (token.includes('=')) {
-      return { text: `${name}=${REDACTED}`, consumedNext: false };
-    }
-    if (!BOOLEAN_SWITCHES.has(token) && next !== undefined && !next.startsWith('-')) {
-      return { text: name, consumedNext: true };
-    }
-    return { text: name, consumedNext: false };
-  }
-  if (launched === 'package') {
-    return { text: redactLaunchedPackage(token), consumedNext: false };
-  }
-  if (launched === 'image') {
-    return { text: redactDockerImage(token), consumedNext: false };
-  }
-  return { text: redactPositional(token), consumedNext: false };
-}
-
 function redactArgv(
   tokens: readonly string[],
   runner: (typeof KNOWN_MCP_RUNNERS)[number] | undefined,
@@ -230,6 +306,12 @@ function redactArgv(
   let sawSubcommand = runner === undefined || !('subcommand' in runner);
   let launchedSeen = false;
   let flagsEnded = false;
+  let ambiguous = false;
+  const runnerName = runner?.command;
+  const launchKind = runner?.command === 'docker' ? 'image' : 'package';
+
+  const printLaunched = (value: string): string =>
+    launchKind === 'image' ? redactDockerImage(value) : redactLaunchedPackage(value);
 
   while (index < tokens.length) {
     const token = tokens[index] ?? '';
@@ -241,14 +323,44 @@ function redactArgv(
       continue;
     }
     if (!flagsEnded && token.startsWith('-')) {
-      const redacted = redactArgToken(token, next, undefined);
-      out.push(redacted.text);
-      if (redacted.consumedNext) {
-        out.push(REDACTED);
-        index += 2;
-      } else {
+      const name = flagName(token);
+      const role = flagRole(runnerName, name);
+      if (token.includes('=')) {
+        const rawValue = token.slice(token.indexOf('=') + 1);
+        if (role === 'package' && !launchedSeen && !ambiguous) {
+          out.push(`${name}=${printLaunched(rawValue)}`);
+          launchedSeen = true;
+        } else {
+          out.push(`${name}=${REDACTED}`);
+          if (role === 'unknown') {
+            ambiguous = true;
+          }
+        }
         index += 1;
+        continue;
       }
+      out.push(name);
+      if (role === 'boolean') {
+        index += 1;
+        continue;
+      }
+      if (next !== undefined && !next.startsWith('-')) {
+        if (role === 'package' && !launchedSeen && !ambiguous) {
+          out.push(printLaunched(next));
+          launchedSeen = true;
+        } else {
+          out.push(isPathShaped(next) ? PATH_PLACEHOLDER : REDACTED);
+        }
+        if (role === 'unknown') {
+          ambiguous = true;
+        }
+        index += 2;
+        continue;
+      }
+      if (role === 'unknown' || role === 'package' || role === 'value') {
+        ambiguous = true;
+      }
+      index += 1;
       continue;
     }
     if (!sawSubcommand && runner !== undefined && 'subcommand' in runner) {
@@ -257,9 +369,8 @@ function redactArgv(
       index += 1;
       continue;
     }
-    if (!launchedSeen && runner !== undefined && sawSubcommand) {
-      const kind = runner.command === 'docker' ? 'image' : 'package';
-      out.push(redactArgToken(token, next, kind).text);
+    if (!launchedSeen && !ambiguous && runner !== undefined && sawSubcommand) {
+      out.push(printLaunched(token));
       launchedSeen = true;
       index += 1;
       continue;
