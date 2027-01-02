@@ -105,6 +105,12 @@ export interface PolicyConfig {
   readonly toolContracts?: readonly ToolExecutionContract[];
   /** Trusted argument schemas. Sensitive tools fail closed without one. */
   readonly toolSchemas?: readonly import('./schema.js').ToolPolicySchema[];
+  /**
+   * Framework tool definitions used to build trusted schemas when
+   * `toolSchemas` does not already declare the tool. Names come from the
+   * host Zod or JSON Schema, never from live call arguments.
+   */
+  readonly toolDefinitions?: readonly import('./from-definitions.js').ToolDefinition[];
   /** Signed-in connector identities used to select catalog rows. */
   readonly connectors?: readonly import('./catalog.js').ConnectorIdentity[];
   /** Verifier for connections established through sign-in. */

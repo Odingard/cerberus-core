@@ -8,6 +8,27 @@
 
 import type { IdentityConfig, PolicyPreset, Principal } from './types.js';
 
+/**
+ * Host-attested identity for local onboarding. Production hosts should
+ * pass the authenticated principal from the gateway or SDK instead.
+ */
+export function createLocalIdentity(
+  id = 'local-developer',
+  roles: readonly string[] = ['developer'],
+): IdentityConfig {
+  const principal: Principal = {
+    id,
+    kind: 'human',
+    roles,
+    verified: true,
+    verification: 'host-attested',
+  };
+  return {
+    principal,
+    verify: (): boolean => true,
+  };
+}
+
 /** Process-local principal used when the host has not supplied identity. */
 export const PROCESS_LOCAL_PRINCIPAL: Principal = {
   id: 'local-runtime',

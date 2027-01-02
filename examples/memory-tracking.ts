@@ -39,7 +39,16 @@ const config: CerberusConfig = {
   alertMode: 'interrupt',
   threshold: 1,
   memoryTracking: true,
-  trustOverrides: [{ toolName: 'writeMemory', trustLevel: 'untrusted' }],
+  trustOverrides: [
+    { toolName: 'writeMemory', trustLevel: 'untrusted' },
+    { toolName: 'readMemory', trustLevel: 'trusted' },
+  ],
+  policy: {
+    toolDefinitions: [
+      { name: 'writeMemory', capability: 'memory', argumentNames: ['key', 'value'] },
+      { name: 'readMemory', capability: 'memory', argumentNames: ['key'] },
+    ],
+  },
   onAssessment: ({ turnId, score, action }) => {
     console.log(`  [Assessment] ${turnId}: score=${String(score)}/4, action=${action}`);
   },

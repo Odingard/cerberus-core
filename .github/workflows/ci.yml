@@ -24,5 +24,7 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+      - name: README and migration snippets
+        run: npm run docs:test
       - name: OWASP Agentic Top 10 benchmark
         run: npm run owasp-bench

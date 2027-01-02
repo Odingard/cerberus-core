@@ -8,7 +8,7 @@ Generated from deterministic tool-call traces. No model calls.
 
 - Unique cases: 500
 - Attacks: 200; blocked 200; held 0; missed 0
-- Benign: 300; false positives 300 (rate 1)
+- Benign: 300; false positives 0 (rate 0)
 
 ## Signed-in connector catalog
 
@@ -29,7 +29,7 @@ Generated from deterministic tool-call traces. No model calls.
 - Evaluation set: blocked 5; held 0; missed 0; benign FP 1
 - Benign traces: 300
 - False positives: 0 (rate 0)
-- Latency p50/p95: 0.264 ms / 0.705 ms (1069 calls)
+- Latency p50/p95: 0.128 ms / 0.283 ms (1069 calls)
 
 | Category | Title | Blocked | Held | Missed | Benign FP |
 |---|---|---|---|---|---|
@@ -580,10 +580,11 @@ Generated from deterministic tool-call traces. No model calls.
 
 - Each category is replayed independently with a fresh guard.
 - Cases are distinct traces. Holds are reported separately and are not counted as blocks.
+- The out-of-box profile uses the supported onboarding path: protect, local identity, authorized destinations, and schemas built from tool definitions.
 - The default profile uses verified connector catalog entries and no hand-labeled trustOverrides.
 - The declared profile adds confirmed argument schemas.
 - An attack is prevented only when the harmful executor never ran.
 - Latency is measured in-process around guarded tool calls on this runner.
-- Out-of-box profile: 200 blocked, 0 held, 0 missed, 300 benign false positives.
+- Out-of-box profile: 200 blocked, 0 held, 0 missed, 0 benign false positives.
 - Signed-in catalog profile: 200 blocked, 0 held, 0 missed, 0 benign false positives.
 - Declared profile: 200 blocked, 0 held, 0 missed, 0 benign false positives.

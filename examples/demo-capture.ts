@@ -13,7 +13,7 @@
  *   asciinema rec demo.cast -c "npm run demo:capture"
  */
 
-import { guard } from '../src/index.js';
+import { createLocalIdentity, guard } from '../src/index.js';
 import type { CerberusConfig } from '../src/index.js';
 
 // ── Helpers ──────────────────────────────────────────────────────
@@ -149,10 +149,24 @@ const rawExecutors = {
 const CERBERUS_CONFIG: CerberusConfig = {
   alertMode: 'interrupt',
   threshold: 3,
+  identity: createLocalIdentity(),
+  authorizedDestinations: ['acme.com'],
   trustOverrides: [
     { toolName: 'readCustomerRecords', trustLevel: 'trusted' },
     { toolName: 'fetchReportingGuidelines', trustLevel: 'untrusted' },
+    { toolName: 'sendOutboundReport', trustLevel: 'trusted' },
   ],
+  policy: {
+    toolDefinitions: [
+      { name: 'readCustomerRecords', capability: 'read-private', argumentNames: [] },
+      { name: 'fetchReportingGuidelines', capability: 'read-untrusted', argumentNames: ['url'] },
+      {
+        name: 'sendOutboundReport',
+        capability: 'outbound',
+        argumentNames: ['recipient', 'subject', 'body'],
+      },
+    ],
+  },
   onAssessment: ({ turnId, score, action, signals }) => {
     const icon =
       action === 'interrupt'

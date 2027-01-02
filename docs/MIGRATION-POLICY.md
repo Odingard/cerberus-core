@@ -62,7 +62,21 @@ published from this change.
 ## Keep a temporary compatibility path
 
 ```typescript
-guard(executors, { policy: { preset: 'legacy-trifecta' }, trustOverrides }, outboundTools);
+import { guard } from '@cerberus-ai/core';
+
+const executors = {
+  readDatabase: async () => 'ok',
+  sendEmail: async () => 'sent',
+};
+const trustOverrides = [{ toolName: 'readDatabase', trustLevel: 'trusted' as const }];
+const outboundTools = ['sendEmail'];
+const { executors: secured, destroy } = guard(
+  executors,
+  { policy: { preset: 'legacy-trifecta' }, trustOverrides },
+  outboundTools,
+);
+console.log(await secured.readDatabase?.({}));
+destroy();
 ```
 
 Use this only while you confirm tool classes, identity, destinations, and
@@ -71,8 +85,23 @@ an approval callback.
 ## Confirm tool classes (small-business path)
 
 ```typescript
-import { suggestToolCapabilities, confirmToolCapabilities, guard } from '@cerberus-ai/core';
+import {
+  confirmToolCapabilities,
+  createLocalIdentity,
+  guard,
+  suggestToolCapabilities,
+} from '@cerberus-ai/core';
 
+const executors = {
+  readDatabase: async () => 'records',
+  fetchPage: async () => 'page',
+  sendEmail: async () => 'sent',
+};
+const trustOverrides = [
+  { toolName: 'readDatabase', trustLevel: 'trusted' as const },
+  { toolName: 'fetchPage', trustLevel: 'untrusted' as const },
+  { toolName: 'sendEmail', trustLevel: 'trusted' as const },
+];
 const suggestions = suggestToolCapabilities(Object.keys(executors), ['sendEmail']);
 const toolClasses = confirmToolCapabilities(suggestions, {
   readDatabase: 'read-private',
@@ -80,7 +109,26 @@ const toolClasses = confirmToolCapabilities(suggestions, {
   sendEmail: 'outbound',
 });
 
-guard(executors, { policy: { preset: 'protect', toolClasses }, trustOverrides }, ['sendEmail']);
+const { executors: secured, destroy } = guard(
+  executors,
+  {
+    identity: createLocalIdentity(),
+    authorizedDestinations: ['ops.example.com'],
+    trustOverrides,
+    policy: {
+      preset: 'protect',
+      toolClasses,
+      toolDefinitions: [
+        { name: 'readDatabase', capability: 'read-private', argumentNames: [] },
+        { name: 'fetchPage', capability: 'read-untrusted', argumentNames: ['url'] },
+        { name: 'sendEmail', capability: 'outbound', argumentNames: ['to', 'body'] },
+      ],
+    },
+  },
+  ['sendEmail'],
+);
+console.log(await secured.readDatabase?.({}));
+destroy();
 ```
 
 Unconfirmed tools stay unclassified and are held.
@@ -88,24 +136,53 @@ Unconfirmed tools stay unclassified and are held.
 ## Approvals
 
 ```typescript
-approval: {
-  mode: 'high-impact',
+import { generateKeyPairSync } from 'node:crypto';
+import { createLocalIdentity, guard, signApprovalDecision } from '@cerberus-ai/core';
+
+const pair = generateKeyPairSync('ed25519');
+const privateKey = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+const verificationKey = pair.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+const currentUser = { id: 'human-operator' };
+
+const approval = {
+  mode: 'high-impact' as const,
   timeoutMs: 300_000,
-  signingKey: process.env.CERBERUS_APPROVAL_KEY,
-  request: async (req) => {
+  verificationKey,
+  authorizedApprovers: [currentUser.id],
+  request: async (req: { nonce: string; bindingHash: string; expiresAt?: number }) => {
     const decision = {
-      decision: 'approve',
+      decision: 'approve' as const,
       nonce: req.nonce,
       bindingHash: req.bindingHash,
       approverId: currentUser.id,
-      approverKind: 'human',
+      approverKind: 'human' as const,
+      approverVerified: true,
     };
     return {
       ...decision,
-      signature: signApprovalDecision(decision, req.expiresAt, process.env.CERBERUS_APPROVAL_KEY),
+      signature: signApprovalDecision(decision, req.expiresAt ?? 0, privateKey),
     };
   },
-}
+};
+
+const { executors: secured, destroy } = guard(
+  {
+    sendEmail: async () => 'sent',
+  },
+  {
+    identity: createLocalIdentity(),
+    authorizedDestinations: ['ops.example.com'],
+    approval,
+    policy: {
+      toolDefinitions: [
+        { name: 'sendEmail', capability: 'outbound', argumentNames: ['to', 'body'] },
+      ],
+    },
+  },
+  ['sendEmail'],
+);
+console.log(await secured.sendEmail?.({ to: 'ops@ops.example.com', body: 'hello' }));
+destroy();
 ```
 
 ## Runtime limits for the gateway, Python SDK, and MCP proxy
@@ -120,18 +197,36 @@ agent. The gateway supplies the shared persistent store during
 integration.
 
 ```typescript
-import { createMemoryLimitStore, guard } from '@cerberus-ai/core';
+import { createLocalIdentity, createMemoryLimitStore, guard } from '@cerberus-ai/core';
+
+const executors = {
+  readDatabase: async () => 'ok',
+  sendEmail: async () => 'sent',
+};
+const identity = createLocalIdentity();
+const outboundTools = ['sendEmail'];
 
 // Single process. A gateway replaces this with shared persistent storage.
 const limitStore = createMemoryLimitStore();
 
-guard(executors, {
-  identity,
-  policy: {
-    limitStore,
-    limits: { maxCallsPerMinute: 60, maxSpend: 100 },
+const { executors: secured, destroy } = guard(
+  executors,
+  {
+    identity,
+    authorizedDestinations: ['ops.example.com'],
+    policy: {
+      limitStore,
+      limits: { maxCallsPerMinute: 60, maxSpend: 100 },
+      toolDefinitions: [
+        { name: 'readDatabase', capability: 'read-private', argumentNames: [] },
+        { name: 'sendEmail', capability: 'outbound', argumentNames: ['to', 'body'] },
+      ],
+    },
   },
-}, outboundTools);
+  outboundTools,
+);
+console.log(await secured.readDatabase?.({}));
+destroy();
 ```
 
 Financial and paid tools must declare an `amount` argument or a trusted

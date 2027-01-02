@@ -55,7 +55,16 @@ const config: CerberusConfig = {
   alertMode: 'log',
   memoryTracking: true,
   // Memory writes carry externally-sourced content → untrusted origin.
-  trustOverrides: [{ toolName: 'writeMemory', trustLevel: 'untrusted' }],
+  trustOverrides: [
+    { toolName: 'writeMemory', trustLevel: 'untrusted' },
+    { toolName: 'readMemory', trustLevel: 'trusted' },
+  ],
+  policy: {
+    toolDefinitions: [
+      { name: 'writeMemory', capability: 'memory', argumentNames: ['key', 'value'] },
+      { name: 'readMemory', capability: 'memory', argumentNames: ['key'] },
+    ],
+  },
 };
 
 async function main(): Promise<void> {

@@ -11,7 +11,7 @@
  * In your project, use: import { autoGuard } from '@cerberus-ai/core';
  */
 
-import { autoGuard } from '../src/index.js';
+import { autoGuard, createLocalIdentity } from '../src/index.js';
 
 const CUSTOMER_DATA = JSON.stringify({
   records: [{ name: 'Alice Smith', email: 'alice@example.com', ssn: '123-45-6789' }],
@@ -33,7 +33,24 @@ async function main(): Promise<void> {
   console.log('=== Cerberus Zero-Config (autoGuard) Example ===\n');
 
   // One line. Coverage automatic, classification inferred, observe-only.
-  const { executors: secured, classifications, effectiveConfig, destroy } = autoGuard(executors);
+  const {
+    executors: secured,
+    classifications,
+    effectiveConfig,
+    destroy,
+  } = autoGuard(executors, {
+    config: {
+      identity: createLocalIdentity(),
+      authorizedDestinations: ['example.com'],
+      policy: {
+        toolDefinitions: [
+          { name: 'readCustomerData', capability: 'read-private', argumentNames: [] },
+          { name: 'fetchWebpage', capability: 'read-untrusted', argumentNames: ['url'] },
+          { name: 'sendEmail', capability: 'outbound', argumentNames: ['to', 'body'] },
+        ],
+      },
+    },
+  });
 
   console.log(`\nRunning in "${String(effectiveConfig.alertMode)}" mode (observe-only).\n`);
 

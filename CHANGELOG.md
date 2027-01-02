@@ -5,6 +5,21 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `schemasFromToolDefinitions()` builds trusted argument schemas from Zod or
+  JSON Schema tool definitions. `guard()` accepts `policy.toolDefinitions`
+  and materializes those schemas. Explicit `toolSchemas` still win.
+- `createLocalIdentity()` supplies a host-attested principal for local
+  onboarding. Production hosts should pass the authenticated gateway identity.
+- CI executes every TypeScript snippet in `README.md` and
+  `docs/MIGRATION-POLICY.md`.
+
+### Changed
+
+- The README quickstart now shows the 4.0 `protect` onboarding path.
+  Missing schemas and unverified identity still fail closed.
+
 ## [4.0.0]
 
 ### Changed

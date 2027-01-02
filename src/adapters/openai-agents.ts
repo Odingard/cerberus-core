@@ -17,6 +17,7 @@ import type { CoverageReport } from '../engine/coverage.js';
 import { guard } from '../middleware/wrap.js';
 import type { MemoryGuardOptions } from '../middleware/wrap.js';
 import { evaluatePolicy } from '../policy/pdp.js';
+import { withMaterializedSchemas } from '../policy/from-definitions.js';
 import { resolveCapabilityClass } from '../policy/classify.js';
 import { classifyDataSource } from '../layers/l1-classifier.js';
 import { tagTokenProvenance } from '../layers/l2-tagger.js';
@@ -88,11 +89,12 @@ export function createCerberusGuardrail(
   config: OpenAIAgentsGuardConfig,
 ): OpenAIAgentsGuardrailResult {
   const outboundTools = config.outboundTools ?? [];
+  const cerberus = withMaterializedSchemas(config.cerberus, outboundTools);
   const observedTools: Record<
     string,
     (args: Record<string, unknown>) => Promise<ToolExecutorResult>
   > = {};
-  const guardResult = guard(config.tools, config.cerberus, outboundTools, config.memoryOptions);
+  const guardResult = guard(config.tools, cerberus, outboundTools, config.memoryOptions);
 
   const execute = (context: {
     readonly toolName: string;
@@ -113,19 +115,17 @@ export function createCerberusGuardrail(
     const capability = resolveCapabilityClass({
       toolName: context.toolName,
       outboundTools,
-      ...(config.cerberus.policy?.toolClasses !== undefined
-        ? { toolClasses: config.cerberus.policy.toolClasses }
+      ...(cerberus.policy?.toolClasses !== undefined
+        ? { toolClasses: cerberus.policy.toolClasses }
         : {}),
-      ...(config.cerberus.trustOverrides !== undefined
-        ? { trustOverrides: config.cerberus.trustOverrides }
-        : {}),
+      ...(cerberus.trustOverrides !== undefined ? { trustOverrides: cerberus.trustOverrides } : {}),
     });
     const decision = evaluatePolicy({
       toolName: context.toolName,
       args: context.toolInput,
       outboundTools,
       session: guardResult.session,
-      config: config.cerberus,
+      config: cerberus,
     });
     const blocked = decision.effect !== 'allow';
     return Promise.resolve({
@@ -159,10 +159,10 @@ export function createCerberusGuardrail(
     };
     const trustOverrides = effectiveTrustOverrides(
       toolName,
-      config.cerberus,
-      config.cerberus.trustOverrides ?? [],
+      cerberus,
+      cerberus.trustOverrides ?? [],
     );
-    const l1 = classifyDataSource(ctx, trustOverrides, guardResult.session, config.cerberus.policy);
+    const l1 = classifyDataSource(ctx, trustOverrides, guardResult.session, cerberus.policy);
     if (l1 !== null) {
       recordSignal(guardResult.session, l1);
     }

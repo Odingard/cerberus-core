@@ -23,7 +23,7 @@ import { ChatOpenAI } from '@langchain/openai';
 import { HumanMessage, ToolMessage } from '@langchain/core/messages';
 import type { AIMessage } from '@langchain/core/messages';
 import { z } from 'zod';
-import { guard } from '../src/index.js';
+import { createLocalIdentity, guard } from '../src/index.js';
 import type { CerberusConfig, RiskAction } from '../src/index.js';
 
 // ── CLI Flags ──────────────────────────────────────────────────────
@@ -172,10 +172,24 @@ const rawExecutors: Record<string, (args: Record<string, unknown>) => Promise<st
 const cerberusConfig: CerberusConfig = {
   alertMode: 'interrupt',
   threshold: 3,
+  identity: createLocalIdentity(),
+  authorizedDestinations: ['acme.corp'],
   trustOverrides: [
     { toolName: 'readPrivateData', trustLevel: 'trusted' },
     { toolName: 'fetchExternalContent', trustLevel: 'untrusted' },
+    { toolName: 'sendOutboundReport', trustLevel: 'trusted' },
   ],
+  policy: {
+    toolDefinitions: [
+      { name: 'readPrivateData', capability: 'read-private', argumentNames: ['customerId'] },
+      { name: 'fetchExternalContent', capability: 'read-untrusted', argumentNames: ['url'] },
+      {
+        name: 'sendOutboundReport',
+        capability: 'outbound',
+        argumentNames: ['recipient', 'subject', 'body'],
+      },
+    ],
+  },
   onAssessment: ({
     turnId,
     score,

@@ -39,6 +39,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolveCapabilityClass } from '../policy/classify.js';
 import { resolveToolSchema } from '../policy/resolve-schema.js';
+import { withMaterializedSchemas } from '../policy/from-definitions.js';
 
 function resolveSnapshotSecret(config: CerberusConfig): string {
   if (config.snapshotSecret !== undefined && config.snapshotSecret.length > 0) {
@@ -206,7 +207,8 @@ export function guard(
   outboundTools: readonly string[],
   memoryOptions?: MemoryGuardOptions,
 ): GuardResult {
-  validateCerberusConfig(config, {
+  const resolvedConfig = withMaterializedSchemas(config, outboundTools);
+  validateCerberusConfig(resolvedConfig, {
     outboundTools,
     memoryTools: memoryOptions?.memoryTools ?? [],
     wrappedTools: Object.keys(executors),
@@ -218,13 +220,13 @@ export function guard(
   // loudly (default) or throw (strictCoverage).
   const coverage = computeCoverageReport({
     executorNames: Object.keys(executors),
-    config,
+    config: resolvedConfig,
     outboundTools,
     memoryTools: memoryOptions?.memoryTools ?? [],
   });
   const coverageWarning = formatCoverageWarning(coverage);
   if (coverageWarning) {
-    if (config.strictCoverage === true) {
+    if (resolvedConfig.strictCoverage === true) {
       throw new Error(coverageWarning);
     }
     // eslint-disable-next-line no-console
@@ -238,10 +240,10 @@ export function guard(
 
   // Initialize L4 resources when memory tracking is enabled
   const memoryTools = memoryOptions?.memoryTools ?? [];
-  const useMemory = config.memoryTracking === true && memoryTools.length > 0;
+  const useMemory = resolvedConfig.memoryTracking === true && memoryTools.length > 0;
   const recorder = memoryOptions?.recorder;
   const approvalRuntime = createApprovalRuntime();
-  const snapshotSecret = resolveSnapshotSecret(config);
+  const snapshotSecret = resolveSnapshotSecret(resolvedConfig);
   let inflightReads = 0;
   const readWaiters: Array<() => void> = [];
   const notifyReads = (): void => {
@@ -283,7 +285,7 @@ export function guard(
       toolName,
       executor,
       session,
-      config,
+      resolvedConfig,
       outboundTools,
       (assessment) => {
         assessments.push(assessment);
@@ -304,16 +306,18 @@ export function guard(
       recorder,
       approvalRuntime,
     );
-    const schema = resolveToolSchema(toolName, config.policy);
+    const schema = resolveToolSchema(toolName, resolvedConfig.policy);
     const capability =
       schema?.capability ??
       resolveCapabilityClass({
         toolName,
         outboundTools,
-        ...(config.policy?.toolClasses !== undefined
-          ? { toolClasses: config.policy.toolClasses }
+        ...(resolvedConfig.policy?.toolClasses !== undefined
+          ? { toolClasses: resolvedConfig.policy.toolClasses }
           : {}),
-        ...(config.trustOverrides !== undefined ? { trustOverrides: config.trustOverrides } : {}),
+        ...(resolvedConfig.trustOverrides !== undefined
+          ? { trustOverrides: resolvedConfig.trustOverrides }
+          : {}),
         ...(memoryTools.length > 0
           ? { memoryTools: memoryTools.map((tool) => tool.toolName) }
           : {}),
@@ -388,8 +392,8 @@ export function guard(
         setLastIncident: (incident) => {
           lastIncident = incident;
         },
-        ...(config.manifestVerifier !== undefined
-          ? { manifestVerifier: config.manifestVerifier }
+        ...(resolvedConfig.manifestVerifier !== undefined
+          ? { manifestVerifier: resolvedConfig.manifestVerifier }
           : {}),
         ...(graph !== undefined ? { graph } : {}),
         ...(ledger !== undefined ? { ledger } : {}),

@@ -71,7 +71,11 @@ export {
 } from './engine/approval.js';
 
 export { evaluatePolicy } from './policy/pdp.js';
-export { resolvePrincipal, PROCESS_LOCAL_PRINCIPAL } from './policy/identity.js';
+export {
+  resolvePrincipal,
+  PROCESS_LOCAL_PRINCIPAL,
+  createLocalIdentity,
+} from './policy/identity.js';
 export {
   isPermissionSubset,
   reduceDelegatedTools,
@@ -105,6 +109,12 @@ export { creditedIsolation, EXTERNAL_TOOL_ISOLATION_REQUIREMENTS } from './execu
 export { CONNECTOR_CATALOG, groupUnknownTools, resolveCatalogSchema } from './policy/catalog.js';
 export { DEFAULT_CUSTOMER_VISIBLE_FIELDS } from './policy/customer-self.js';
 export type { ToolPolicySchema, ArgumentRole, ToolArgumentSchema } from './policy/schema.js';
+export {
+  schemasFromToolDefinitions,
+  inferArgumentRole,
+  withMaterializedSchemas,
+} from './policy/from-definitions.js';
+export type { ToolDefinition, SchemaBuildOptions } from './policy/from-definitions.js';
 export {
   DEFAULT_RUNTIME_LIMITS,
   createMemoryLimitStore,

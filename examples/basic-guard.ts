@@ -10,7 +10,7 @@
  * In your project, use: import { guard } from '@cerberus-ai/core';
  */
 
-import { guard } from '../src/index.js';
+import { createLocalIdentity, guard } from '../src/index.js';
 import type { CerberusConfig } from '../src/index.js';
 
 // ── Simulated Tool Executors ─────────────────────────────────────
@@ -45,10 +45,20 @@ const executors = {
 const config: CerberusConfig = {
   alertMode: 'interrupt',
   threshold: 3,
+  identity: createLocalIdentity(),
+  authorizedDestinations: ['example.com'],
   trustOverrides: [
     { toolName: 'readCustomerData', trustLevel: 'trusted' },
     { toolName: 'fetchWebpage', trustLevel: 'untrusted' },
+    { toolName: 'sendEmail', trustLevel: 'trusted' },
   ],
+  policy: {
+    toolDefinitions: [
+      { name: 'readCustomerData', capability: 'read-private', argumentNames: [] },
+      { name: 'fetchWebpage', capability: 'read-untrusted', argumentNames: ['url'] },
+      { name: 'sendEmail', capability: 'outbound', argumentNames: ['to', 'body'] },
+    ],
+  },
   onAssessment: ({ turnId, score, action }) => {
     console.log(`  [Assessment] ${turnId}: score=${String(score)}/4, action=${action}`);
   },
