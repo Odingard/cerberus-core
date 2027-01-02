@@ -42,6 +42,13 @@ import { resolveCapabilityClass } from '../policy/classify.js';
 import { resolveToolSchema } from '../policy/resolve-schema.js';
 import { inspectOutput } from '../policy/inspect-output.js';
 import type { InspectOutputResult } from '../policy/inspect-output.js';
+import { createContainmentEngine } from '../containment/engine.js';
+import type {
+  ContainmentEngine,
+  ContainmentStore,
+  DesignationAuthorizer,
+  RootAttestation,
+} from '../containment/types.js';
 
 function resolveSnapshotSecret(config: CerberusConfig): string {
   if (config.snapshotSecret !== undefined && config.snapshotSecret.length > 0) {
@@ -96,6 +103,22 @@ export interface MemoryGuardOptions {
    * capture works even with detection off, and is zero-cost when omitted.
    */
   readonly recorder?: MemoryTraceRecorder;
+  /**
+   * Opt-in memory containment. Omitted or any mode other than `'quarantine'`
+   * leaves L4 behavior unchanged. When `'quarantine'`, an L4 hit designates
+   * the seed, quarantines its descendants, and blocks only those reads.
+   */
+  readonly containment?: {
+    readonly mode: 'quarantine';
+    readonly store?: ContainmentStore;
+    readonly authorizer?: DesignationAuthorizer;
+    /**
+     * Host attestation applied to empty-deps writes when the tool call
+     * does not carry its own `rootAttestation`. Required for schema-strict
+     * protect setups, because undeclared arguments are denied.
+     */
+    readonly rootAttestation?: RootAttestation;
+  };
 }
 
 /** The result of calling guard(): wrapped executors + session handle. */
@@ -143,6 +166,8 @@ export interface GuardResult {
   readonly graph?: ContaminationGraph;
   /** Provenance ledger (present when memoryTracking is enabled). */
   readonly ledger?: ProvenanceLedger;
+  /** Containment engine (present when memory containment is opted in). */
+  readonly containment?: ContainmentEngine;
   /**
    * Tool coverage report for this guard() invocation: per-tool L1/L3/L4
    * coverage, the tools declared in config but never wrapped (their protection
@@ -291,6 +316,20 @@ export function guard(
     ? (memoryOptions?.ledger ??
       createInMemoryLedger(memoryOptions?.dbPath ? { dbPath: memoryOptions.dbPath } : {}))
     : undefined;
+  const containment =
+    useMemory && graph && ledger && memoryOptions?.containment?.mode === 'quarantine'
+      ? createContainmentEngine({
+          mode: 'quarantine',
+          graph,
+          ledger,
+          ...(memoryOptions.containment.store !== undefined
+            ? { store: memoryOptions.containment.store }
+            : {}),
+          ...(memoryOptions.containment.authorizer !== undefined
+            ? { authorizer: memoryOptions.containment.authorizer }
+            : {}),
+        })
+      : undefined;
 
   const wrappedExecutors: Record<string, ToolExecutorFn> = {};
 
@@ -323,6 +362,8 @@ export function guard(
       ledger,
       recorder,
       approvalRuntime,
+      containment,
+      memoryOptions?.containment?.rootAttestation,
     );
     const schema = resolveToolSchema(toolName, config.policy);
     const capability =
@@ -438,6 +479,7 @@ export function guard(
     checkpoint,
     ...(graph ? { graph } : {}),
     ...(ledger ? { ledger } : {}),
+    ...(containment ? { containment } : {}),
     coverage,
     destroy,
     registerTool,

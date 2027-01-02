@@ -43,6 +43,7 @@
     "ci": "npm run typecheck && npm run lint && npm run test",
     "bench": "tsx harness/bench.ts",
     "measure:l4": "tsx harness/l4-taint-over-time.ts",
+    "measure:containment": "tsx harness/containment-e2e.ts",
     "measure:l3": "tsx harness/l3-entropy-hold.ts",
     "owasp-bench": "tsx owasp-agentic-bench/run.mjs",
     "test:docs": "vitest run tests/docs/snippets.test.ts",

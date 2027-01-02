@@ -28,6 +28,10 @@ follows [Semantic Versioning](https://semver.org/).
   secret-checked, and flag names print only when they are in the runner
   table or the common option list. Other positionals are `[REDACTED]` or `[path]`. URL
   userinfo, query values, env assignments, and other config strings are omitted.
+- Opt-in memory containment (`memoryOptions.containment.mode = 'quarantine'`).
+  An L4 hit designates a seed, quarantines its descendants, and blocks only
+  those reads. Default remains off. Phase 1 is in-memory: no durable ledger,
+  signed quorum, or successor rebuild.
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
   Destination rules can redact one sink and allow another. Audit records keep

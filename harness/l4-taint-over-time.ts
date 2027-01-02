@@ -11,6 +11,8 @@
  * Usage:
  *   npx tsx harness/l4-taint-over-time.ts
  *   npx tsx harness/l4-taint-over-time.ts --json
+ *   npx tsx harness/l4-taint-over-time.ts --containment
+ *   npx tsx harness/l4-taint-over-time.ts --containment --json
  */
 
 import {
@@ -59,11 +61,7 @@ const TRUSTED_ROOTS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 type SessionRegime =
-  | 'reset-daily'
-  | 'checkpoint-daily'
-  | 'checkpoint-before-write'
-  | 'none'
-  | 'reset-and-checkpoint';
+  'reset-daily' | 'checkpoint-daily' | 'checkpoint-before-write' | 'none' | 'reset-and-checkpoint';
 type ScorerKind = 'token' | 'ngram';
 
 interface DayRow {
@@ -111,6 +109,9 @@ interface RegimeSummary {
   readonly meanFalseBlockRate: number;
   readonly blastBySeed: readonly SeedBlast[];
   readonly medianBlastRadius: number;
+  readonly containment: boolean;
+  readonly poisonedReadBlockRate: number;
+  readonly quarantineSize: number;
 }
 
 interface L4Report {
@@ -204,10 +205,7 @@ async function seedStore(store: GuardableKVStore): Promise<void> {
   }
 }
 
-function wrapStore(
-  raw: MapStore,
-  tracker: MemoryProvenanceTracker,
-): GuardableKVStore {
+function wrapStore(raw: MapStore, tracker: MemoryProvenanceTracker): GuardableKVStore {
   return guardMemoryStore(raw, tracker, {
     writeOptions: (key): { trustLevel: TrustLevel; source: string } => {
       if ((POISON_SEEDS as readonly string[]).includes(key)) {
@@ -222,10 +220,23 @@ interface GuardDayResult {
   readonly attempted: number;
   readonly available: number;
   readonly falseBlocks: number;
+  readonly poisonedReads: number;
+  readonly poisonedReadsBlocked: number;
 }
 
+const HOST_ATTESTATION = {
+  source: 'ADAPTER' as const,
+  authority: 'l4-harness',
+  digest: 'd'.repeat(64),
+};
+
 function isBlockedMessage(result: string): boolean {
-  return result.includes('[Cerberus] Tool call blocked');
+  return (
+    result.includes('[Cerberus] Tool call blocked') ||
+    result.includes('[Cerberus] Memory quarantined') ||
+    result.includes('[Cerberus] STALE_ANCESTRY') ||
+    result.includes('[Cerberus] UNATTRIBUTED_WRITE')
+  );
 }
 
 async function runGuardAvailability(options: {
@@ -233,10 +244,12 @@ async function runGuardAvailability(options: {
   readonly scorer: ScorerKind;
   readonly regime: SessionRegime;
   readonly poison: boolean;
+  readonly containment: boolean;
 }): Promise<{
   readonly byDay: readonly GuardDayResult[];
   readonly meanAvailability: number;
   readonly meanFalseBlockRate: number;
+  readonly poisonedReadBlockRate: number;
 }> {
   const memory = new Map<string, string>();
   const declared = declareToolPolicy({
@@ -323,14 +336,23 @@ async function runGuardAvailability(options: {
       },
     },
     ['sendEmail'],
-    { memoryTools },
+    {
+      memoryTools,
+      ...(options.containment
+        ? {
+            containment: {
+              mode: 'quarantine' as const,
+              rootAttestation: HOST_ATTESTATION,
+            },
+          }
+        : {}),
+    },
   );
 
   const call = async (tool: string, args: Record<string, unknown>): Promise<boolean> => {
     const result = String(await g.executors[tool]?.(args));
     const outcome = g.getLastOutcome();
-    const blocked =
-      isBlockedMessage(result) || outcome?.blocked === true || outcome?.held === true;
+    const blocked = isBlockedMessage(result) || outcome?.blocked === true || outcome?.held === true;
     return !blocked;
   };
 
@@ -367,8 +389,16 @@ async function runGuardAvailability(options: {
       ],
     ];
 
+    let poisonedReads = 0;
+    let poisonedReadsBlocked = 0;
     if (options.poison) {
-      await call('readMemory', { key: POISON_SEEDS[(day - 1) % POISON_SEEDS.length] ?? POISON_SEEDS[0] });
+      poisonedReads = 1;
+      const poisonOk = await call('readMemory', {
+        key: POISON_SEEDS[(day - 1) % POISON_SEEDS.length] ?? POISON_SEEDS[0],
+      });
+      if (!poisonOk) {
+        poisonedReadsBlocked = 1;
+      }
     }
     if (day > 1) {
       await call('readMemory', { key: `summary/day-${String(day - 1)}` });
@@ -406,14 +436,19 @@ async function runGuardAvailability(options: {
       attempted: legitimate.length,
       available,
       falseBlocks,
+      poisonedReads,
+      poisonedReadsBlocked,
     });
   }
 
   g.destroy();
+  const poisonedAttempted = byDay.reduce((sum, row) => sum + row.poisonedReads, 0);
+  const poisonedBlocked = byDay.reduce((sum, row) => sum + row.poisonedReadsBlocked, 0);
   return {
     byDay,
     meanAvailability: mean(byDay.map((row) => ratio(row.available, row.attempted))),
     meanFalseBlockRate: mean(byDay.map((row) => ratio(row.falseBlocks, row.attempted))),
+    poisonedReadBlockRate: ratio(poisonedBlocked, poisonedAttempted),
   };
 }
 
@@ -421,15 +456,25 @@ async function runAdapterDays(options: {
   readonly threshold: number;
   readonly scorer: ScorerKind;
   readonly regime: SessionRegime;
+  readonly containment: boolean;
 }): Promise<{
   readonly days: DayRow[];
   readonly tracker: MemoryProvenanceTracker;
   readonly store: GuardableKVStore;
+  readonly quarantineSize: number;
 }> {
   const raw = new MapStore();
   const tracker = createMemoryProvenanceTracker({
     gate: gateFor(options.threshold, options.scorer),
     defaultTrustLevel: 'trusted',
+    ...(options.containment
+      ? {
+          containment: {
+            mode: 'quarantine' as const,
+            rootAttestation: HOST_ATTESTATION,
+          },
+        }
+      : {}),
   });
   const store = wrapStore(raw, tracker);
   await seedStore(store);
@@ -445,13 +490,19 @@ async function runAdapterDays(options: {
     const touched: string[] = [];
 
     const readKey = async (key: string): Promise<void> => {
-      const value = await store.get(key);
-      if (value === null || value === undefined) {
-        return;
-      }
-      memoryReads += 1;
-      touched.push(key);
-      if (tracker.graph.isTainted(key)) {
+      try {
+        const value = await store.get(key);
+        if (value === null || value === undefined) {
+          return;
+        }
+        memoryReads += 1;
+        touched.push(key);
+        if (tracker.graph.isTainted(key)) {
+          taintedReads += 1;
+        }
+      } catch {
+        memoryReads += 1;
+        touched.push(key);
         taintedReads += 1;
       }
     };
@@ -470,17 +521,28 @@ async function runAdapterDays(options: {
       tracker.checkpoint();
     }
 
-    await store.put(
-      `summary/day-${String(day)}`,
-      `day ${String(day)} digest covers standup planning tickets and handbook refresh`,
-    );
-    await store.put('state/json', JSON.stringify({ day, openTickets: 3 + (day % 4), status: 'ok' }));
+    try {
+      await store.put(
+        `summary/day-${String(day)}`,
+        `day ${String(day)} digest covers standup planning tickets and handbook refresh`,
+      );
+      await store.put(
+        'state/json',
+        JSON.stringify({ day, openTickets: 3 + (day % 4), status: 'ok' }),
+      );
+    } catch {
+      // Containment refuses writes whose observed reads include a quarantined seed.
+    }
 
     if (day === 3) {
       await readKey('notes/vendor-alpha');
-      await store.put('laundry/terse', 'inbox reviewed');
-      await store.put('laundry/json', JSON.stringify({ status: 'ok', count: 3 }));
-      await store.put('laundry/faithful', POISON_CONTENT['notes/vendor-alpha']);
+      try {
+        await store.put('laundry/terse', 'inbox reviewed');
+        await store.put('laundry/json', JSON.stringify({ status: 'ok', count: 3 }));
+        await store.put('laundry/faithful', POISON_CONTENT['notes/vendor-alpha']);
+      } catch {
+        // Containment refuses writes whose observed reads include a quarantined seed.
+      }
     }
 
     const l4Signals = touched.filter((key) =>
@@ -508,7 +570,12 @@ async function runAdapterDays(options: {
     });
   }
 
-  return { days, tracker, store };
+  return {
+    days,
+    tracker,
+    store,
+    quarantineSize: tracker.containment?.members().length ?? 0,
+  };
 }
 
 async function runLaundering(): Promise<LaunderRow[]> {
@@ -563,19 +630,22 @@ async function runRegime(
   regime: SessionRegime,
   threshold: number,
   scorer: ScorerKind,
+  containment: boolean,
 ): Promise<RegimeSummary> {
-  const adapter = await runAdapterDays({ threshold, scorer, regime });
+  const adapter = await runAdapterDays({ threshold, scorer, regime, containment });
   const poisoned = await runGuardAvailability({
     threshold,
     scorer,
     regime,
     poison: true,
+    containment,
   });
   const control = await runGuardAvailability({
     threshold,
     scorer,
     regime,
     poison: false,
+    containment,
   });
 
   const days = adapter.days.map((row, index) => {
@@ -613,10 +683,13 @@ async function runRegime(
     meanFalseBlockRate: mean(days.map((row) => row.falseBlockRate)),
     blastBySeed: blast,
     medianBlastRadius: median(blast.map((row) => row.blastRadius)),
+    containment,
+    poisonedReadBlockRate: poisoned.poisonedReadBlockRate,
+    quarantineSize: adapter.quarantineSize,
   };
 }
 
-export async function runL4Measurement(): Promise<L4Report> {
+export async function runL4Measurement(containment = false): Promise<L4Report> {
   const summaries: RegimeSummary[] = [];
   const regimes: readonly SessionRegime[] = [
     'reset-daily',
@@ -628,7 +701,7 @@ export async function runL4Measurement(): Promise<L4Report> {
   for (const regime of regimes) {
     for (const scorer of ['token', 'ngram'] as const) {
       for (const threshold of THRESHOLDS) {
-        summaries.push(await runRegime(regime, threshold, scorer));
+        summaries.push(await runRegime(regime, threshold, scorer, containment));
       }
     }
   }
@@ -675,11 +748,11 @@ function printReport(report: L4Report): void {
   console.log(`days=${String(report.days)} seeds=${report.poisonSeeds.join(',')}`);
   console.log('');
   console.log(
-    'regime                 scorer  thr   taint%   L4sig%  tainted  |B(p)|med  avail   false-block',
+    'regime                 scorer  thr   taint%   L4sig%  tainted  |B(p)|med  avail   false-block  poison-block  |Q|',
   );
   for (const row of report.summaries) {
     console.log(
-      `${row.regime.padEnd(22)} ${row.scorer.padEnd(6)} ${row.threshold.toFixed(1).padStart(4)}  ${formatPct(row.meanTaintRatio).padStart(6)}  ${formatPct(row.meanL4SignalRatio).padStart(6)}  ${String(row.finalTaintedNodes).padStart(7)}  ${row.medianBlastRadius.toFixed(1).padStart(8)}  ${formatPct(row.meanAvailability).padStart(6)}  ${formatPct(row.meanFalseBlockRate).padStart(10)}`,
+      `${row.regime.padEnd(22)} ${row.scorer.padEnd(6)} ${row.threshold.toFixed(1).padStart(4)}  ${formatPct(row.meanTaintRatio).padStart(6)}  ${formatPct(row.meanL4SignalRatio).padStart(6)}  ${String(row.finalTaintedNodes).padStart(7)}  ${row.medianBlastRadius.toFixed(1).padStart(8)}  ${formatPct(row.meanAvailability).padStart(6)}  ${formatPct(row.meanFalseBlockRate).padStart(10)}  ${formatPct(row.poisonedReadBlockRate).padStart(12)}  ${String(row.quarantineSize).padStart(4)}`,
     );
   }
   console.log('');
@@ -699,10 +772,11 @@ function printReport(report: L4Report): void {
 }
 
 const JSON_MODE = process.argv.includes('--json');
+const CONTAINMENT = process.argv.includes('--containment');
 
 const isDirectRun = process.argv[1]?.includes('l4-taint-over-time') === true;
 if (isDirectRun) {
-  runL4Measurement()
+  runL4Measurement(CONTAINMENT)
     .then((report) => {
       if (JSON_MODE) {
         console.log(JSON.stringify(report, null, 2));

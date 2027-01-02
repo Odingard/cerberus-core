@@ -304,7 +304,7 @@ export { scanToolDescriptions } from './classifiers/mcp-scanner.js';
 export type { MemoryToolConfig } from './layers/l4-memory.js';
 // Reusable L4 recording core — feed a read/write into the contamination graph +
 // provenance ledger directly (the live framework memory adapter builds on this).
-export { recordMemoryRead, recordMemoryWrite } from './layers/l4-memory.js';
+export { previewMemoryWriteDeps, recordMemoryRead, recordMemoryWrite } from './layers/l4-memory.js';
 export type { MemoryReadEvent, MemoryWriteEvent, RecordedWrite } from './layers/l4-memory.js';
 // Read-relevance (content-derivation) gate helpers (L4 dependency capture).
 export {
@@ -445,6 +445,26 @@ export {
   defaultStoreContent,
   langGraphNodeId,
 } from './adapters/memory-store.js';
+export {
+  createContainmentEngine,
+  createMemoryContainmentStore,
+  ContainmentError,
+  formatQuarantineWithhold,
+} from './containment/index.js';
+export type {
+  ContainmentEngine,
+  ContainmentHealth,
+  ContainmentOptions,
+  ContainmentStore,
+  ContinuityDeclaration,
+  Designation,
+  DesignationAuthorizer,
+  DesignationRequest,
+  QuarantineReceipt,
+  RecordCriticality,
+  ReleaseRequest,
+  RootAttestation,
+} from './containment/index.js';
 export type {
   MemoryProvenanceTracker,
   MemoryProvenanceTrackerOptions,

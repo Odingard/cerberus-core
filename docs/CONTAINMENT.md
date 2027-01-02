@@ -1,0 +1,87 @@
+# Memory containment (phase 1)
+
+Opt-in quarantine for L4 memory contamination. Default is off. Existing
+Cerberus detection and enforcement stay unchanged unless you enable it.
+
+```typescript
+const guarded = guard(executors, { memoryTracking: true, alertMode: 'interrupt' }, ['sendEmail'], {
+  memoryTools: [
+    { toolName: 'readMemory', operation: 'read' },
+    { toolName: 'writeMemory', operation: 'write' },
+  ],
+  containment: {
+    mode: 'quarantine',
+    rootAttestation: {
+      source: 'ADAPTER',
+      authority: 'host',
+      digest: '0'.repeat(64),
+    },
+  },
+});
+```
+
+## What phase 1 does
+
+- An L4 contamination hit, or an explicit operator/detector call, designates a
+  seed. The designation records who, why, and when.
+- Criticality comes from the stored record. A missing value fails closed to
+  `HIGH`. A value on the designation request is ignored.
+- The quarantine set is the seed plus transitive descendants on the in-memory
+  provenance graph (`B(p)`).
+- Later writes whose observed-read dependencies include a quarantined record
+  are refused with `STALE_ANCESTRY` and do not land.
+- Empty-deps writes need a root attestation. Unattested empty-deps writes are
+  refused (`UNATTRIBUTED_WRITE`).
+- Reads of quarantined records through guarded memory tools and stores are
+  withheld with a receipt (`recordId`, `reason`, `designationId`). Clean
+  records stay readable.
+- With containment on, a contained L4 hit does not raise the session score.
+  Only the contaminated reads are blocked. L1, L2, L3, the outbound
+  correlator, URL egress, and redaction keep their current behavior.
+- A declared checkpoint can serve the last clean value for a quarantined key.
+  The response is marked as continuity output.
+- The quarantine log is hash-chained. `verify()` recomputes membership from
+  the log and reports a deleted member or a rewritten head digest.
+- Release is an explicit, logged, authorized action. Agents cannot designate
+  or release. An optional authorizer hook is the seam for a later signed or
+  quorum check.
+- Nonces are persisted through the containment store interface. The default
+  store is in-memory.
+
+## What phase 1 does not do
+
+- No durable ledger. Membership and the log live in the process unless you
+  supply a store.
+- No signed designations and no quorum. The authorizer hook is present so
+  Enterprise can add those checks later.
+- No successor rebuild. Continuity is a declared checkpoint or substitute
+  only.
+- No claim that every untracked channel is covered. Blast radius is only as
+  complete as the instrumented reads and writes.
+
+Enterprise phase 2 is the place for the durable ledger, signed quorum, and
+rebuild.
+
+## Succedent negative-control mapping
+
+| NC | Succedent invariant | Phase 1 |
+|---|---|---|
+| NC1 | Candidate reuses quarantined id | Does not apply. No successor rebuild. |
+| NC2 | Provenance completeness | Applies. Unresolvable parent refused. |
+| NC3 | No admission of quarantine-derived state | Applies. Write refused with `STALE_ANCESTRY`. |
+| NC4 | Planner self-attestation | Does not apply. No recovery planner. |
+| NC5 | No de-quarantine API | Does not apply as written. Phase 1 allows explicit authorized release, logged. |
+| NC6 / NC6.a–h | Designation authority | Applies in part. Agents refused; replayed nonces refused; authorizer hook is the seam for signatures, revocation, scope, and quorum. |
+| NC7 | In-flight write after parent quarantine | Applies. `STALE_ANCESTRY`. |
+| NC8 | Unattested empty-deps write | Applies when containment is on. |
+| NC9 | ANN quarantined hit | Does not apply. No vector adapter in this phase. |
+| NC10 | LLM write without manifest | Does not apply. No prompt-manifest gate. |
+| NC11 | Replayed write id with altered content | Does not apply. Open ledger overwrites by node id; durable id conflict is Enterprise. |
+
+## Reproduce
+
+```bash
+npx tsx harness/containment-e2e.ts
+npx tsx harness/l4-taint-over-time.ts
+npx tsx harness/l4-taint-over-time.ts --containment
+```
