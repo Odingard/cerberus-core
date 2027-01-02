@@ -56,6 +56,7 @@ export type {
   ProvenanceSummaryConfig,
   ProvenanceSummaryKind,
 } from './config.js';
+export type { InjectionDetector } from '../detectors/types.js';
 
 export type { ToolCallContext, TurnOrigin, TurnOriginInput, TurnTrigger } from './context.js';
 export type { ToolExecutionPhase, ToolExecutionOutcome } from './execution.js';

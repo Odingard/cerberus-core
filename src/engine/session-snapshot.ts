@@ -262,6 +262,19 @@ const DetectionSignalCoreSchema = z.discriminatedUnion('signal', [
     patternsFound: z.array(z.string()),
     confidence: z.number(),
     timestamp: z.number(),
+    detectors: z
+      .array(
+        z.strictObject({
+          name: z.string(),
+          score: z.number(),
+          label: z.string(),
+          flagged: z.boolean(),
+          failSafe: z.boolean(),
+          reason: z.string().optional(),
+          latencyMs: z.number(),
+        }),
+      )
+      .optional(),
   }),
   z.strictObject({
     layer: z.literal('L2'),
@@ -570,6 +583,24 @@ const ToolExecutionOutcomeSchema = z.strictObject({
         path: z.string(),
       }),
     )
+    .optional(),
+  injectionDetection: z
+    .strictObject({
+      flagged: z.boolean(),
+      confidence: z.number(),
+      regexFlagged: z.boolean(),
+      detectors: z.array(
+        z.strictObject({
+          name: z.string(),
+          score: z.number(),
+          label: z.string(),
+          flagged: z.boolean(),
+          failSafe: z.boolean(),
+          reason: z.string().optional(),
+          latencyMs: z.number(),
+        }),
+      ),
+    })
     .optional(),
 });
 

@@ -23,6 +23,7 @@ import { tagTokenProvenance, treatsAsUntrustedForL2 } from '../layers/l2-tagger.
 import { effectiveTrustOverrides } from '../engine/interceptor.js';
 import { recordSignal } from '../engine/session.js';
 import { scanInjectionInResult } from '../classifiers/injection-scanner.js';
+import { scanForInjectionFused } from '../detectors/fusion.js';
 import type { InspectOutputResult } from '../policy/inspect-output.js';
 
 /** Output shape for an OpenAI Agents SDK guardrail. */
@@ -150,9 +151,9 @@ export function createCerberusGuardrail(
     });
   };
 
-  const observeResult = (toolName: string, result: string): Promise<void> => {
+  const observeResult = async (toolName: string, result: string): Promise<void> => {
     if (config.tools[toolName] === undefined) {
-      return Promise.resolve();
+      return;
     }
     const turnId = `observe-${toolName}`;
     const ctx = {
@@ -177,15 +178,34 @@ export function createCerberusGuardrail(
     if (l2 !== null) {
       recordSignal(guardResult.session, l2);
     }
-    const injection = scanInjectionInResult(
-      ctx,
-      guardResult.session,
-      treatsAsUntrustedForL2(toolName, trustOverrides, l2Options),
-    );
+    const isUntrusted = treatsAsUntrustedForL2(toolName, trustOverrides, l2Options);
+    const detectors = config.cerberus.detectors;
+    if (detectors !== undefined && detectors.length > 0 && isUntrusted) {
+      const fused = await scanForInjectionFused(
+        result,
+        detectors,
+        config.cerberus.detectorTimeoutMs,
+      );
+      if (fused.flagged) {
+        for (const pattern of fused.patternsFound) {
+          guardResult.session.injectionPatternsFound.add(pattern);
+        }
+        recordSignal(guardResult.session, {
+          layer: 'L2',
+          signal: 'INJECTION_PATTERNS_DETECTED',
+          turnId,
+          patternsFound: fused.patternsFound,
+          confidence: fused.confidence,
+          timestamp: ctx.timestamp,
+          detectors: fused.detectors,
+        });
+      }
+      return;
+    }
+    const injection = scanInjectionInResult(ctx, guardResult.session, isUntrusted);
     if (injection !== null) {
       recordSignal(guardResult.session, injection);
     }
-    return Promise.resolve();
   };
 
   for (const [toolName, executor] of Object.entries(config.tools)) {

@@ -86,6 +86,16 @@ export interface InjectionPatternsSignal {
   readonly patternsFound: readonly string[];
   readonly confidence: number;
   readonly timestamp: number;
+  /** Present only when optional detectors ran. */
+  readonly detectors?: readonly {
+    readonly name: string;
+    readonly score: number;
+    readonly label: string;
+    readonly flagged: boolean;
+    readonly failSafe: boolean;
+    readonly reason?: string;
+    readonly latencyMs: number;
+  }[];
 }
 
 /** Sub-classifier signal — encoded/obfuscated content in untrusted input (enhances L2). */

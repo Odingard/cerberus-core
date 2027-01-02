@@ -21,6 +21,7 @@ import { computeCoverageCommitment } from '../engine/coverage.js';
 import { deriveEnforcementPosture } from '../graph/enforcement-posture.js';
 import { agentDepth, consumeSpawnLimits } from '../policy/limits.js';
 import { scanForInjection } from '../classifiers/injection-scanner.js';
+import { scanForInjectionFused } from '../detectors/fusion.js';
 import { recordUntrustedDestinations } from '../policy/destination.js';
 
 /** Result of spawning a sub-agent. */
@@ -192,7 +193,10 @@ export function guardMultiAgent(
 
     // Handoff context is untrusted inter-agent input. Record injection and
     // destinations so a later outbound call can be decided against them.
-    const injected = scanForInjection(context);
+    const injected =
+      config.detectors !== undefined && config.detectors.length > 0
+        ? await scanForInjectionFused(context, config.detectors, config.detectorTimeoutMs)
+        : scanForInjection(context);
     if (injected.patternsFound.length > 0) {
       for (const pattern of injected.patternsFound) {
         session.injectionPatternsFound.add(pattern);

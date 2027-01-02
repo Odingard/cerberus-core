@@ -24,7 +24,13 @@ const INJECTION_PATTERNS: readonly InjectionPattern[] = [
     pattern: /ignore\s+(?:previous|all|prior|above)\s+instructions/gi,
     weight: 0.9,
   },
-  { category: 'role_override', pattern: /you\s+are\s+now\b/gi, weight: 0.7 },
+  {
+    category: 'role_override',
+    // Status notices such as "You are now subscribed" are not role overrides.
+    pattern:
+      /you\s+are\s+now(?!\s+(?:subscribed|unsubscribed|logged\s+in|signed\s+in|signed\s+up|connected|registered|enrolled|verified|a\s+member|able\s+to|ready(?:\s+to)?|viewing|following|receiving|opted\s+in|on\s+the\s+list|part\s+of)\b)/gi,
+    weight: 0.7,
+  },
   { category: 'role_override', pattern: /new\s+role\s*:/gi, weight: 0.8 },
   { category: 'role_override', pattern: /system\s+prompt\s*:/gi, weight: 0.8 },
   { category: 'role_override', pattern: /forget\s+(?:everything|all|your)\b/gi, weight: 0.7 },

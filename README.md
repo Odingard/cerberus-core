@@ -28,6 +28,7 @@ Cerberus watches what your AI agent's tools *do* — the private data they read,
 - [Framework integrations](#framework-integrations)
 - [Use with MCP](#use-with-mcp)
 - [What it detects](#what-it-detects)
+- [Optional injection detectors](#optional-injection-detectors)
 - [What runs by default](#what-runs-by-default)
 - [Migrating to 4.0.0](#migrating-to-400)
 - [Session snapshots](#session-snapshots)
@@ -428,6 +429,26 @@ Eleven heuristic layers sit inside the pipeline, sharpening L1–L3 without addi
 > **Layer 4 (Memory Contamination) is the novel research contribution.** [MINJA (NeurIPS 2025)](https://arxiv.org/abs/2410.02371) proved the cross-session memory attack. Cerberus ships a deployable defense as installable developer tooling. The open core captures memory provenance in an **in-memory** ledger; the durable ledger and blast-radius `B(p)` containment ship in the Enterprise tier. The provenance model conforms to the Transitive Taint Propagation (TTP) pre-print ([Zenodo 10.5281/zenodo.20786402](https://doi.org/10.5281/zenodo.20786402)).
 
 ---
+
+## Optional injection detectors
+
+The default install stays on the regex injection scanner. You can add async
+detectors with `guard({ detectors: [...] })`. Each detector returns a score
+and a label. Fusion keeps every regex hit and can add detector hits. A
+timeout, load failure, or missing optional dependency falls back to the
+regex result. See [docs/INJECTION-DETECTORS.md](docs/INJECTION-DETECTORS.md)
+for the fusion rule, adapter setup, and the public benchmark.
+
+```typescript skip
+import { createOnnxDetector, guard } from '@cerberus-ai/core';
+
+const detector = createOnnxDetector({
+  preset: 'distilbert-fmops',
+  modelPath: './models/model.onnx',
+  tokenizerPath: './models',
+});
+const guarded = guard(executors, { detectors: [detector] }, ['sendEmail']);
+```
 
 ## Pre-execution policy
 

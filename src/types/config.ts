@@ -11,6 +11,7 @@ import type { VerdictWeightConfig } from '../intelligence-validation/types.js';
 import type { Signer, SignerVerifier, Verifier } from '../crypto/signer.js';
 import type { RelevanceScorer } from '../layers/read-relevance.js';
 import type { ApprovalFacts, IdentityConfig, PolicyConfig } from '../policy/types.js';
+import type { InjectionDetector } from '../detectors/types.js';
 
 export type {
   IdentityConfig,
@@ -481,4 +482,18 @@ export interface CerberusConfig {
    * when missing so snapshots survive process restart.
    */
   readonly snapshotSecretPath?: string;
+
+  /**
+   * Optional prompt-injection detectors fused with the regex scanner.
+   * Omitted or empty: the default regex path, byte-identical to a guard
+   * without this field. Each detector is async and returns a score and
+   * label. See `docs/INJECTION-DETECTORS.md` for the fusion rule.
+   */
+  readonly detectors?: readonly InjectionDetector[];
+
+  /**
+   * Per-detector latency cap in milliseconds. Default: 250.
+   * A timeout fails safe to the regex result.
+   */
+  readonly detectorTimeoutMs?: number;
 }
