@@ -16,7 +16,7 @@ import type { ProvenanceLedger } from '../graph/ledger.js';
 import type { CoverageReport } from '../engine/coverage.js';
 import { guard } from '../middleware/wrap.js';
 import type { MemoryGuardOptions } from '../middleware/wrap.js';
-import { evaluatePolicy } from '../policy/pdp.js';
+import { evaluatePolicyAsync } from '../policy/pdp.js';
 import { resolveCapabilityClass } from '../policy/classify.js';
 import { classifyDataSource } from '../layers/l1-classifier.js';
 import { tagTokenProvenance, treatsAsUntrustedForL2 } from '../layers/l2-tagger.js';
@@ -98,12 +98,12 @@ export function createCerberusGuardrail(
   > = {};
   const guardResult = guard(config.tools, config.cerberus, outboundTools, config.memoryOptions);
 
-  const execute = (context: {
+  const execute = async (context: {
     readonly toolName: string;
     readonly toolInput: Record<string, unknown>;
   }): Promise<GuardrailFunctionOutput> => {
     if (config.tools[context.toolName] === undefined) {
-      return Promise.resolve({
+      return {
         outputInfo: {
           turnId: 'unknown',
           score: 4,
@@ -111,7 +111,7 @@ export function createCerberusGuardrail(
           vector: { l1: true, l2: true, l3: true, l4: true },
         },
         tripwireTriggered: true,
-      });
+      };
     }
 
     const capability = resolveCapabilityClass({
@@ -124,7 +124,7 @@ export function createCerberusGuardrail(
         ? { trustOverrides: config.cerberus.trustOverrides }
         : {}),
     });
-    const decision = evaluatePolicy({
+    const decision = await evaluatePolicyAsync({
       toolName: context.toolName,
       args: context.toolInput,
       outboundTools,
@@ -134,7 +134,7 @@ export function createCerberusGuardrail(
     // The SDK runs the original arguments after this check. A redact decision
     // cannot rewrite those arguments here, so the tripwire stays closed.
     const blocked = decision.effect !== 'allow';
-    return Promise.resolve({
+    return {
       outputInfo: {
         turnId: 'inspect',
         score: blocked ? 4 : 0,
@@ -147,7 +147,7 @@ export function createCerberusGuardrail(
         },
       },
       tripwireTriggered: blocked,
-    });
+    };
   };
 
   const observeResult = (toolName: string, result: string): Promise<void> => {

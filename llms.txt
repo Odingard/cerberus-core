@@ -1,6 +1,6 @@
 # Cerberus Core
 
-> Cerberus is open-core runtime security for AI agent tool execution, built by Odingard Security LLC. It watches what an agent's tools do: the private data they read, the untrusted content they ingest, and the outbound calls they make. When one session combines all three (the Lethal Trifecta), Cerberus blocks the outbound tool call before it runs. Fetch and destination URLs are also inspected after a private read. It works at the tool-call level, so it does not depend on prompt wording. MIT licensed. Not audited or certified for SOC 2, the EU AI Act, NIST AI RMF, or ISO 42001.
+> Cerberus is open-core runtime security for AI agent tool execution, built by Odingard Security LLC. It watches what an agent's tools do: the private data they read, the untrusted content they ingest, and the outbound calls they make. When one session combines all three (the Lethal Trifecta), Cerberus blocks the outbound tool call before it runs. Fetch and destination URLs are also inspected after a private read. Under the protect preset, URL-bearing arguments that target private or reserved addresses are denied. It works at the tool-call level, so it does not depend on prompt wording. MIT licensed. Not audited or certified for SOC 2, the EU AI Act, NIST AI RMF, or ISO 42001.
 
 ## Install
 

@@ -70,7 +70,7 @@ export {
   signApprovalDecision,
 } from './engine/approval.js';
 
-export { evaluatePolicy } from './policy/pdp.js';
+export { evaluatePolicy, evaluatePolicyAsync } from './policy/pdp.js';
 export { inspectOutput } from './policy/inspect-output.js';
 export type {
   InspectOutputFinding,
@@ -98,6 +98,7 @@ export {
   confirmToolCapabilities,
 } from './policy/classify.js';
 export { destinationIsAuthorized, parseDestination } from './policy/destination.js';
+export { hostIsPrivateOrReserved, ssrfProtectionEnabled } from './policy/ssrf.js';
 export {
   argumentNamesFromParameters,
   declareToolPolicy,
@@ -122,6 +123,8 @@ export type {
   RedactionRecord,
   DestinationRedactionRule,
   RedactionConfig,
+  SsrfConfig,
+  SsrfHostResolver,
   PolicyPreset,
   Principal,
   AgentPermissions,

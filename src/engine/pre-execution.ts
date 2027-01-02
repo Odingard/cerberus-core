@@ -7,7 +7,7 @@ import type { CerberusConfig } from '../types/config.js';
 import type { DetectionSignal, RiskAssessment } from '../types/signals.js';
 import type { DetectionSession } from './session.js';
 import { recordSignal } from './session.js';
-import { evaluatePolicy } from '../policy/pdp.js';
+import { evaluatePolicyAsync } from '../policy/pdp.js';
 import { policyDetectionSignal } from '../policy/signals.js';
 import type { IsolationLevel, PolicyDecision, RedactionRecord } from '../policy/types.js';
 import type { ApprovalRuntime } from './approval.js';
@@ -60,7 +60,7 @@ function recordPolicySignals(
 export async function applyPreExecutionGate(
   input: PreExecutionGateInput,
 ): Promise<PreExecutionGateResult> {
-  const decision = evaluatePolicy({
+  const decision = await evaluatePolicyAsync({
     toolName: input.toolName,
     args: input.args,
     outboundTools: input.outboundTools,
@@ -219,7 +219,7 @@ export async function applyPreExecutionGate(
       input.session,
       input.config,
     );
-    const recheck = evaluatePolicy({
+    const recheck = await evaluatePolicyAsync({
       toolName: input.toolName,
       args: remasked.arguments,
       outboundTools: input.outboundTools,

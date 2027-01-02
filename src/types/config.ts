@@ -19,6 +19,8 @@ export type {
   RedactableEntityType,
   DestinationRedactionRule,
   RedactionRecord,
+  SsrfConfig,
+  SsrfHostResolver,
 } from '../policy/types.js';
 
 /** Alert mode determines the maximum action Cerberus will take. */
