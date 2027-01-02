@@ -25,7 +25,8 @@ follows [Semantic Versioning](https://semver.org/).
   of agent frameworks, tools, MCP configs, and unguarded trifecta-role tools.
   MCP command and argument output prints the command basename, flag names,
   and one launched package after a known runner. The launched slot is
-  secret-checked. Other positionals are `[REDACTED]` or `[path]`. URL
+  secret-checked, and flag names print only when they are known or short
+  plain options. Other positionals are `[REDACTED]` or `[path]`. URL
   userinfo, query values, env assignments, and other config strings are omitted.
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
@@ -94,7 +95,7 @@ follows [Semantic Versioning](https://semver.org/).
   (`npm run owasp-bench`). Results are measured from fixed traces, including
   misses.
 - Turn-origin tracking: `guard().setTurnOrigin()` records `{turnId, agentId,
-  parentAgentId, trigger, triggerTurnId, contentSources}` for each turn.
+parentAgentId, trigger, triggerTurnId, contentSources}` for each turn.
   Signals and assessments carry the origin as evidence. Omitted origin is
   `unknown` and does not change the verdict. Origins are included in session
   snapshots.
@@ -144,11 +145,15 @@ To keep the 3.1.x report-without-blocking behavior and the prior unlabeled-tool
 handling, set both options:
 
 ```typescript
-guard(executors, {
-  alertMode: 'alert',
-  unknownToolPolicy: 'ignore',
-  trustOverrides,
-}, outboundTools);
+guard(
+  executors,
+  {
+    alertMode: 'alert',
+    unknownToolPolicy: 'ignore',
+    trustOverrides,
+  },
+  outboundTools,
+);
 ```
 
 ## [3.1.2]

@@ -1,5 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -677,6 +684,155 @@ describe('MCP arg redaction', () => {
       expect(cli).not.toContain(fixture.secret);
     }
   });
+
+  it('redacts secret-bearing flag names in JSON, markdown, CLI, and the command string', () => {
+    const cases: ReadonlyArray<{
+      command: string;
+      args: readonly string[];
+      secret: string;
+    }> = [
+      {
+        command: 'docker',
+        args: ['run', '-eREVIEW_SECRET_TOKEN_9f3a7c=x', 'mcp/image'],
+        secret: 'REVIEW_SECRET_TOKEN_9f3a7c',
+      },
+      {
+        command: 'docker',
+        args: ['run', '-eREVIEW_SECRET_TOKEN_9f3a7c', 'mcp/image'],
+        secret: 'REVIEW_SECRET_TOKEN_9f3a7c',
+      },
+      {
+        command: 'npx',
+        args: ['--REVIEW_SECRET_TOKEN_9f3a7c=x', 'docs-mcp'],
+        secret: 'REVIEW_SECRET_TOKEN_9f3a7c',
+      },
+      {
+        command: 'docker run -eREVIEW_SECRET_TOKEN_9f3a7c=x mcp/image',
+        args: [],
+        secret: 'REVIEW_SECRET_TOKEN_9f3a7c',
+      },
+      {
+        command: 'npx --REVIEW_SECRET_TOKEN_9f3a7c=x docs-mcp',
+        args: [],
+        secret: 'REVIEW_SECRET_TOKEN_9f3a7c',
+      },
+      {
+        command: 'docker',
+        args: ['run', '-eghp_eattached99', 'mcp/image'],
+        secret: 'ghp_eattached99',
+      },
+      { command: 'npx', args: ['--ghp_flagnamesecret99'], secret: 'ghp_flagnamesecret99' },
+      { command: 'npx', args: ['-ghp_shortflag99'], secret: 'ghp_shortflag99' },
+      { command: 'npx', args: ['--ghp_flageqname99=1'], secret: 'ghp_flageqname99' },
+      {
+        command: 'npx --ghp_cmdflag99 docs-mcp',
+        args: [],
+        secret: 'ghp_cmdflag99',
+      },
+      { command: 'npx', args: ['--sk-live-flagname99'], secret: 'sk-live-flagname99' },
+      { command: 'npx', args: ['--xoxb-flagname99'], secret: 'xoxb-flagname99' },
+      { command: 'npx', args: ['--AKIAIOSFODNN7EXAMPLE'], secret: 'AKIAIOSFODNN7EXAMPLE' },
+      {
+        command: 'docker',
+        args: ['run', '-eghp_eattachname99=unused', 'mcp/image'],
+        secret: 'ghp_eattachname99',
+      },
+    ];
+    for (const fixture of cases) {
+      const dir = mkdtempSync(join(tmpdir(), 'cerberus-flag-name-'));
+      writeFileSync(
+        join(dir, '.mcp.json'),
+        JSON.stringify({
+          mcpServers: { s: { command: fixture.command, args: fixture.args } },
+        }),
+      );
+      const report = discoverProject(dir);
+      const serialized = JSON.stringify(report);
+      const markdown = renderDiscoveryMarkdown(report);
+      const cli = cliDiscover(dir);
+      expect(serialized).not.toContain(fixture.secret);
+      expect(markdown).not.toContain(fixture.secret);
+      expect(cli).not.toContain(fixture.secret);
+    }
+    const glued = mkdtempSync(join(tmpdir(), 'cerberus-glued-flag-'));
+    writeFileSync(
+      join(glued, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          s: { command: 'docker', args: ['run', '-eREVIEW_SECRET_TOKEN_9f3a7c=x', 'mcp/image'] },
+        },
+      }),
+    );
+    expect(discoverProject(glued).mcpServers[0]?.args).toEqual([
+      'run',
+      `-e${'[REDACTED]'}`,
+      'mcp/image',
+    ]);
+  });
+
+  it('redacts reviewer flag-name secrets from an installed npm pack', () => {
+    const repo = join(dirname(fileURLToPath(import.meta.url)), '../..');
+    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    const packDir = mkdtempSync(join(tmpdir(), 'cerberus-pack-'));
+    const build = spawnSync(npm, ['run', 'build'], { cwd: repo, encoding: 'utf8' });
+    expect(build.status).toBe(0);
+    const packed = spawnSync(npm, ['pack', '--pack-destination', packDir], {
+      cwd: repo,
+      encoding: 'utf8',
+    });
+    expect(packed.status).toBe(0);
+    const tarball = readdirSync(packDir).find((name) => name.endsWith('.tgz'));
+    expect(tarball).toBeDefined();
+    const installDir = mkdtempSync(join(tmpdir(), 'cerberus-pack-install-'));
+    writeFileSync(
+      join(installDir, 'package.json'),
+      JSON.stringify({ name: 'pack-consumer', private: true }),
+    );
+    const installed = spawnSync(npm, ['install', join(packDir, tarball ?? '')], {
+      cwd: installDir,
+      encoding: 'utf8',
+    });
+    expect(installed.status).toBe(0);
+    const project = mkdtempSync(join(tmpdir(), 'cerberus-pack-project-'));
+    const secrets = [
+      'ghp_eattached99',
+      'ghp_flagnamesecret99',
+      'ghp_shortflag99',
+      'ghp_flageqname99',
+      'ghp_cmdflag99',
+      'sk-live-flagname99',
+      'xoxb-flagname99',
+      'AKIAIOSFODNN7EXAMPLE',
+      'ghp_eattachname99',
+    ];
+    writeFileSync(
+      join(project, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          attached: { command: 'docker', args: ['run', '-eghp_eattached99', 'mcp/image'] },
+          long: { command: 'npx', args: ['--ghp_flagnamesecret99'] },
+          short: { command: 'npx', args: ['-ghp_shortflag99'] },
+          eq: { command: 'npx', args: ['--ghp_flageqname99=1'] },
+          cmd: { command: 'npx --ghp_cmdflag99 docs-mcp', args: [] },
+          sk: { command: 'npx', args: ['--sk-live-flagname99'] },
+          xox: { command: 'npx', args: ['--xoxb-flagname99'] },
+          akia: { command: 'npx', args: ['--AKIAIOSFODNN7EXAMPLE'] },
+          glued: { command: 'docker', args: ['run', '-eghp_eattachname99=unused', 'mcp/image'] },
+        },
+      }),
+    );
+    const bin = join(
+      installDir,
+      'node_modules',
+      '.bin',
+      process.platform === 'win32' ? 'cerberus.cmd' : 'cerberus',
+    );
+    const proc = spawnSync(bin, ['discover', '--root', project], { encoding: 'utf8' });
+    expect(proc.status).toBe(0);
+    for (const secret of secrets) {
+      expect(proc.stdout).not.toContain(secret);
+    }
+  }, 180_000);
 
   it('copies MCP args verbatim only when showArgs is set', () => {
     const dir = mkdtempSync(join(tmpdir(), 'cerberus-show-args-'));

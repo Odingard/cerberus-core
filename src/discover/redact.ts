@@ -144,6 +144,29 @@ function flagName(arg: string): string {
   return eq === -1 ? arg : arg.slice(0, eq);
 }
 
+const PLAIN_OPTION = /^--[a-z][a-z0-9-]{0,31}$/;
+const GLUED_SHORT_FLAG = /^-([A-Za-z])(.+)$/;
+
+function knownFlag(runner: string | undefined, flag: string): boolean {
+  return flagRole(runner, flag) !== 'unknown';
+}
+
+/** Flag text safe to print, or null when the whole token must be redacted. */
+function printableFlag(runner: string | undefined, token: string): string | null {
+  const name = flagName(token);
+  if (knownFlag(runner, name)) {
+    return token.includes('=') ? `${name}=${REDACTED}` : name;
+  }
+  const glued = GLUED_SHORT_FLAG.exec(token);
+  if (glued !== null && !token.startsWith('--')) {
+    return `-${glued[1]}${REDACTED}`;
+  }
+  if (PLAIN_OPTION.test(name) && !looksLikeSecret(name)) {
+    return token.includes('=') ? `${name}=${REDACTED}` : name;
+  }
+  return null;
+}
+
 function splitPackageSpec(value: string): { name: string; version?: string } | undefined {
   if (value.startsWith('@')) {
     const slash = value.indexOf('/');
@@ -325,13 +348,16 @@ function redactArgv(
     if (!flagsEnded && token.startsWith('-')) {
       const name = flagName(token);
       const role = flagRole(runnerName, name);
-      if (token.includes('=')) {
+      const printed = printableFlag(runnerName, token);
+      const glued =
+        printed !== null && GLUED_SHORT_FLAG.test(token) && !knownFlag(runnerName, name);
+      if (token.includes('=') && !glued) {
         const rawValue = token.slice(token.indexOf('=') + 1);
-        if (role === 'package' && !launchedSeen && !ambiguous) {
+        if (role === 'package' && !launchedSeen && !ambiguous && printed !== null) {
           out.push(`${name}=${printLaunched(rawValue)}`);
           launchedSeen = true;
         } else {
-          out.push(`${name}=${REDACTED}`);
+          out.push(printed ?? REDACTED);
           if (role === 'unknown') {
             ambiguous = true;
           }
@@ -339,7 +365,14 @@ function redactArgv(
         index += 1;
         continue;
       }
-      out.push(name);
+      out.push(printed ?? REDACTED);
+      if (glued) {
+        if (!knownFlag(runnerName, `-${token[1] ?? ''}`)) {
+          ambiguous = true;
+        }
+        index += 1;
+        continue;
+      }
       if (role === 'boolean') {
         index += 1;
         continue;
