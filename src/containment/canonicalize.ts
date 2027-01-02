@@ -15,7 +15,7 @@ export const MAX_DECODE_BYTES = 256 * 1024;
 export const MAX_DECODE_NODES = 128;
 export const MAX_DECODE_TOTAL_BYTES = 1024 * 1024;
 export const MAX_WRITE_DECODED_BYTES = 8 * 1024 * 1024;
-export const MAX_WRITE_DECODE_MS = 15000;
+export const MAX_WRITE_DECODE_MS = 2000;
 export const DECODE_CHUNK_BYTES = 64 * 1024;
 export const MIN_ENCODED_RUN = 24;
 export const SHINGLE_SIZE = 12;
@@ -24,7 +24,11 @@ export const CANDIDATE_CONTAINMENT = 0.75;
 export const MIN_CANDIDATE_CHARS = 20;
 export const MIN_SHARED_SHINGLES = 6;
 
-const ZERO_WIDTH = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+const ZERO_WIDTH = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g;
+
+function stripInvisible(value: string): string {
+  return value.replace(ZERO_WIDTH, '');
+}
 
 /** Common TR39-style confusables folded toward a Latin skeleton. */
 const CONFUSABLES: Readonly<Record<string, string>> = {
@@ -127,7 +131,15 @@ function finishCanonical(value: string): string {
 
 /** NFKC, confusable skeleton, strip zero-width/non-alphanumerics, then casefold. */
 export function canonicalizeText(value: string): string {
-  const normalized = foldConfusables(value.normalize('NFKC')).replace(ZERO_WIDTH, '');
+  const stripped = stripInvisible(value);
+  let ascii = true;
+  for (let i = 0; i < stripped.length; i++) {
+    if (stripped.charCodeAt(i) > 127) {
+      ascii = false;
+      break;
+    }
+  }
+  const normalized = ascii ? stripped : foldConfusables(stripped.normalize('NFKC'));
   return finishCanonical(normalized);
 }
 
@@ -165,7 +177,14 @@ function isZlib(bytes: Buffer): boolean {
   return bytes.length >= 2 && bytes[0] === 0x78 && [0x01, 0x5e, 0x9c, 0xda].includes(bytes[1] ?? 0);
 }
 
+const inflateCache = new Map<string, Buffer[]>();
+
 function tryDecompress(bytes: Buffer): Buffer[] {
+  const cacheKey = bytes.toString('base64');
+  const cached = inflateCache.get(cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
   const out: Buffer[] = [];
   const attempt = (fn: () => Buffer): void => {
     try {
@@ -193,9 +212,10 @@ function tryDecompress(bytes: Buffer): Buffer[] {
   if (isZlib(bytes)) {
     attempt(() => inflateSync(bytes, { maxOutputLength: MAX_WRITE_DECODED_BYTES }));
   }
-  if (bytes.length >= 2) {
+  if (out.length === 0 && bytes.length >= 2 && bytes.length <= 64 * 1024) {
     attempt(() => brotliDecompressSync(bytes, { maxOutputLength: MAX_WRITE_DECODED_BYTES }));
   }
+  inflateCache.set(cacheKey, out);
   return out;
 }
 
@@ -373,20 +393,11 @@ function isJoinSeparator(content: string, index: number): number {
   return 0;
 }
 
-function looksEncodedFragment(fragment: string): boolean {
-  return (
-    fragment.length >= MIN_ENCODED_RUN ||
-    /[0-9+/=]/.test(fragment) ||
-    (/[A-Z]/.test(fragment) && /[a-z]/.test(fragment))
-  );
-}
-
-function joinAlphabetRuns(
+function tokenizeAlphabet(
   content: string,
   isAlphabet: (char: string) => boolean,
-  minLength: number,
-): string[] {
-  const runs: string[] = [];
+): Array<{ fragments: string[]; newline: boolean }> {
+  const groups: Array<{ fragments: string[]; newline: boolean }> = [];
   let index = 0;
   while (index < content.length) {
     if (!isAlphabet(content[index] ?? '')) {
@@ -394,6 +405,7 @@ function joinAlphabetRuns(
       continue;
     }
     const fragments: string[] = [];
+    let newline = false;
     while (index < content.length) {
       const start = index;
       while (index < content.length && isAlphabet(content[index] ?? '')) {
@@ -407,6 +419,9 @@ function joinAlphabetRuns(
         if (width === 0) {
           break;
         }
+        if (content[cursor] === '\n' || content[cursor] === '\r' || content[cursor] === '\\') {
+          newline = true;
+        }
         skipped += width;
         cursor += width;
       }
@@ -416,35 +431,101 @@ function joinAlphabetRuns(
       }
       break;
     }
-    for (const fragment of fragments) {
+    groups.push({ fragments, newline });
+  }
+  return groups;
+}
+
+function looksEncodedFragment(fragment: string): boolean {
+  return /[0-9+/=%]/.test(fragment) || (/[A-Z]/.test(fragment) && /[a-z]/.test(fragment));
+}
+
+function wrappedGroups(fragments: readonly string[]): string[] {
+  const runs: string[] = [];
+  let start = 0;
+  while (start < fragments.length) {
+    const head = fragments[start] ?? '';
+    if (!looksEncodedFragment(head) || head.endsWith('=')) {
+      start += 1;
+      continue;
+    }
+    const width = head.length;
+    let end = start + 1;
+    while (
+      end < fragments.length &&
+      (fragments[end]?.length ?? 0) === width &&
+      looksEncodedFragment(fragments[end] ?? '')
+    ) {
+      end += 1;
+    }
+    const tail = fragments[end] ?? '';
+    if (
+      end < fragments.length &&
+      tail.length < width &&
+      (/[0-9+/=%]/.test(tail) || end === fragments.length - 1)
+    ) {
+      end += 1;
+    }
+    if (end - start >= 2 && width > 0) {
+      runs.push(fragments.slice(start, end).join(''));
+      start = end;
+      continue;
+    }
+    start += 1;
+  }
+  return runs;
+}
+
+function joinAlphabetRuns(
+  content: string,
+  isAlphabet: (char: string) => boolean,
+  minLength: number,
+): string[] {
+  const runs: string[] = [];
+  for (const group of tokenizeAlphabet(content, isAlphabet)) {
+    for (const fragment of group.fragments) {
       if (fragment.length >= minLength) {
         runs.push(fragment);
       }
     }
-    for (let start = 0; start < fragments.length; start++) {
-      const head = fragments[start] ?? '';
-      if (start > 0 && !looksEncodedFragment(head)) {
-        continue;
-      }
-      const joined = fragments.slice(start).join('');
-      if (joined.length >= minLength) {
-        runs.push(joined);
+    for (const wrapped of wrappedGroups(group.fragments)) {
+      const width = group.fragments.find((fragment) => wrapped.startsWith(fragment))?.length ?? 0;
+      const wrapWidth =
+        width === 4 ||
+        width === 8 ||
+        width === 12 ||
+        width === 16 ||
+        width === 32 ||
+        width === 64 ||
+        width === 76;
+      if (wrapped.length >= minLength && (group.newline || wrapWidth)) {
+        runs.push(wrapped);
       }
     }
   }
   return runs;
 }
 
+function isUriChar(char: string): boolean {
+  return /[A-Za-z0-9%._~-]/.test(char);
+}
+
 function extractCandidateRuns(content: string): { runs: string[]; incomplete: boolean } {
   const runs = new Set<string>();
-  const walked = decodeJsonFields(content);
-  const sources = [content, ...walked.strings];
+  const stripped = stripInvisible(content);
+  const walked = decodeJsonFields(stripped);
+  const sources = [stripped, ...walked.strings.map((field) => stripInvisible(field))];
   for (const source of sources) {
     for (const run of joinAlphabetRuns(source, isBase64Char, MIN_ENCODED_RUN)) {
       runs.add(run);
     }
     for (const run of joinAlphabetRuns(source, isHexChar, MIN_ENCODED_RUN)) {
       runs.add(run);
+    }
+    for (const run of joinAlphabetRuns(source, isUriChar, MIN_ENCODED_RUN)) {
+      if (run.includes('%')) {
+        runs.add(run);
+      }
     }
     for (const match of source.matchAll(URI_RUN)) {
       if (match[0] !== undefined) {
@@ -488,9 +569,12 @@ function formsMatchPrepared(
   }
   let shared = 0;
   if (candidate.length > 64 * 1024) {
-    for (const shingle of quarantinedShingles) {
-      if (candidate.includes(shingle)) {
+    const seen = new Set<string>();
+    for (let i = 0; i <= candidate.length - SHINGLE_SIZE; i++) {
+      const shingle = candidate.slice(i, i + SHINGLE_SIZE);
+      if (!seen.has(shingle) && quarantinedShingles.has(shingle)) {
         shared += 1;
+        seen.add(shingle);
       }
     }
     if (shared / quarantinedShingles.size >= PAYLOAD_CONTAINMENT) {
@@ -503,14 +587,20 @@ function formsMatchPrepared(
       shared / candidateShingleCount >= CANDIDATE_CONTAINMENT
     );
   }
-  const candidateShingles = shingles(candidate);
-  if (candidateShingles.size === 0) {
+  if (candidate.length < SHINGLE_SIZE) {
     return false;
   }
-  for (const shingle of quarantinedShingles) {
-    if (candidateShingles.has(shingle)) {
+  const seen = new Set<string>();
+  for (let i = 0; i <= candidate.length - SHINGLE_SIZE; i++) {
+    const shingle = candidate.slice(i, i + SHINGLE_SIZE);
+    if (!seen.has(shingle) && quarantinedShingles.has(shingle)) {
       shared += 1;
     }
+    seen.add(shingle);
+  }
+  const candidateShingleCount = seen.size;
+  if (candidateShingleCount === 0) {
+    return false;
   }
   if (shared / quarantinedShingles.size >= PAYLOAD_CONTAINMENT) {
     return true;
@@ -518,7 +608,7 @@ function formsMatchPrepared(
   return (
     candidate.length >= MIN_CANDIDATE_CHARS &&
     shared >= MIN_SHARED_SHINGLES &&
-    shared / candidateShingles.size >= CANDIDATE_CONTAINMENT
+    shared / candidateShingleCount >= CANDIDATE_CONTAINMENT
   );
 }
 
@@ -617,7 +707,7 @@ function streamDecodeOversize(content: string, budget: WriteBudget): DecodeRunRe
         forms.add(form);
       }
     }
-    for (const inflated of tryDecompress(decoded)) {
+    for (const inflated of text === undefined ? tryDecompress(decoded) : []) {
       budget.decodedBytes += inflated.length;
       decodedBytes += inflated.length;
       if (budgetExhausted(budget)) {
@@ -634,32 +724,47 @@ function streamDecodeOversize(content: string, budget: WriteBudget): DecodeRunRe
     }
   };
 
-  const scanChunks = (encoded: string, unit: number, decode: (slice: string) => Buffer): void => {
-    const overlap = Math.ceil(SHINGLE_SIZE / 3) * unit;
+  const scanChunks = (
+    encoded: string,
+    unit: number,
+    decode: (slice: string) => Buffer,
+    alignments: number,
+  ): void => {
+    const overlap = Math.max(SHINGLE_SIZE, Math.ceil(SHINGLE_SIZE / 3) * unit);
     const chunk = Math.ceil(DECODE_CHUNK_BYTES / 3) * unit;
-    for (let offset = 0; offset < encoded.length; offset += chunk) {
-      if (bomb) {
-        return;
+    for (let align = 0; align < alignments; align++) {
+      for (let offset = align; offset < encoded.length; offset += chunk) {
+        if (bomb) {
+          return;
+        }
+        const end = Math.min(encoded.length, offset + chunk + overlap);
+        const slice = encoded.slice(offset, end);
+        if (slice.length < unit) {
+          continue;
+        }
+        absorb(decode(slice));
       }
-      const end = Math.min(encoded.length, offset + chunk + overlap);
-      const slice = encoded.slice(offset, end);
-      if (slice.length < unit) {
-        continue;
-      }
-      absorb(decode(slice));
     }
   };
 
   try {
-    if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(compact) && compact.length >= MIN_ENCODED_RUN) {
-      scanChunks(compact, 4, (slice) => {
-        const normalized = slice.replace(/-/g, '+').replace(/_/g, '/');
-        const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
-        return Buffer.from(padded, 'base64');
-      });
+    if (/^[A-Za-z0-9+/_=-]+$/.test(compact) && compact.length >= MIN_ENCODED_RUN) {
+      scanChunks(
+        compact,
+        4,
+        (slice) => {
+          const normalized = slice.replace(/-/g, '+').replace(/_/g, '/');
+          const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+          return Buffer.from(padded, 'base64');
+        },
+        4,
+      );
     } else if (/^[0-9A-Fa-f]+$/.test(compact) && compact.length >= MIN_ENCODED_RUN) {
-      scanChunks(compact, 2, (slice) =>
-        Buffer.from(slice.slice(0, slice.length - (slice.length % 2)), 'hex'),
+      scanChunks(
+        compact,
+        2,
+        (slice) => Buffer.from(slice.slice(0, slice.length - (slice.length % 2)), 'hex'),
+        2,
       );
     }
   } catch {
@@ -672,6 +777,74 @@ function decodeRun(content: string, budget: WriteBudget): DecodeRunResult {
   const initial = Buffer.from(content, 'utf8');
   if (initial.length > MAX_DECODE_BYTES) {
     return streamDecodeOversize(content, budget);
+  }
+  if (initial.length <= 4096) {
+    const forms = new Set<string>();
+    const texts = new Set<string>([content]);
+    let decodedBytes = 0;
+    const take = (bytes: Buffer | undefined): boolean => {
+      if (bytes === undefined) {
+        return false;
+      }
+      decodedBytes += bytes.length;
+      budget.decodedBytes += bytes.length;
+      const text = looksLikeText(bytes);
+      if (text !== undefined) {
+        texts.add(text);
+        const canonical = canonicalizeText(text);
+        if (canonical.length > 0) {
+          forms.add(canonical);
+        }
+      }
+      for (const inflated of looksLikeText(bytes) === undefined ? tryDecompress(bytes) : []) {
+        decodedBytes += inflated.length;
+        budget.decodedBytes += inflated.length;
+        const inflatedText = looksLikeText(inflated);
+        if (inflatedText !== undefined) {
+          texts.add(inflatedText);
+          const canonical = canonicalizeText(inflatedText);
+          if (canonical.length > 0) {
+            forms.add(canonical);
+          }
+        }
+      }
+      return true;
+    };
+    try {
+      const b64 = decodeBase64(content);
+      const hex = /^[0-9A-Fa-f]+$/.test(content) ? decodeHex(content) : undefined;
+      const uri = content.includes('%') ? decodeUri(content) : undefined;
+      take(b64);
+      take(hex);
+      if (uri !== undefined) {
+        texts.add(uri);
+        forms.add(canonicalizeText(uri));
+      }
+      const firstText = b64 === undefined ? undefined : looksLikeText(b64);
+      const rotated =
+        firstText === undefined && /[A-Za-z]/.test(content) ? rot13(content) : content;
+      if (rotated !== content) {
+        take(decodeBase64(rotated));
+        if (/^[0-9A-Fa-f]+$/.test(rotated)) {
+          take(decodeHex(rotated));
+        }
+      }
+      const decodedText = [...texts].find((text) => text !== content);
+      const stillEncoded =
+        decodedText !== undefined &&
+        decodedText.length >= MIN_ENCODED_RUN &&
+        (/^[A-Za-z0-9+/_=-]+$/.test(decodedText) || /^[0-9A-Fa-f]+$/.test(decodedText));
+      if (!stillEncoded && !budgetExhausted(budget)) {
+        return {
+          forms: [...forms].filter((form) => form.length > 0),
+          bomb: false,
+          texts: [...texts],
+          decodedBytes,
+        };
+      }
+    } catch {
+      return { forms: [...forms], bomb: true, texts: [...texts], decodedBytes };
+    }
   }
   if (initial.length <= 128 && /^[0-9a-fA-F]+$/.test(content) && content.length % 2 === 0) {
     const forms = new Set<string>([canonicalizeText(content)]);
@@ -743,8 +916,10 @@ function decodeRun(content: string, budget: WriteBudget): DecodeRunResult {
         }
         continue;
       }
-      for (const decoded of tryDecompress(node.bytes)) {
-        enqueue(decoded, node.depth + 1);
+      if (looksLikeText(node.bytes) === undefined) {
+        for (const decoded of tryDecompress(node.bytes)) {
+          enqueue(decoded, node.depth + 1);
+        }
       }
       const text = looksLikeText(node.bytes);
       if (text === undefined) {
@@ -777,8 +952,14 @@ function decodeRun(content: string, budget: WriteBudget): DecodeRunResult {
 
   const forms = new Set<string>();
   for (const text of texts) {
-    for (const form of plainForms(text)) {
-      forms.add(form);
+    const canonical = canonicalizeText(text);
+    if (canonical.length > 0) {
+      forms.add(canonical);
+    }
+    if (text.length <= 4096) {
+      for (const form of plainForms(text)) {
+        forms.add(form);
+      }
     }
   }
   return { forms: [...forms], bomb, texts: [...texts], decodedBytes: totalBytes };
@@ -786,17 +967,27 @@ function decodeRun(content: string, budget: WriteBudget): DecodeRunResult {
 
 /** Expand one content value into bounded decoded forms. */
 export function expandContentForms(content: string): CanonicalForms {
-  const oversize = Buffer.byteLength(content, 'utf8') > MAX_DECODE_BYTES;
-  const bulky = content.length > 8192;
+  inflateCache.clear();
+  const stripped = stripInvisible(content);
+  const oversize = Buffer.byteLength(stripped, 'utf8') > MAX_DECODE_BYTES;
+  const bulky = stripped.length > 8192;
+  const canonical = canonicalizeText(stripped);
+  const leetForms = /[013457@$]/.test(canonical)
+    ? [finishCanonical(foldLeet(canonical, 'i')), finishCanonical(foldLeet(canonical, 'l'))]
+    : [];
   const forms = new Set<string>(
-    oversize || bulky
-      ? [canonicalizeText(content), canonicalizeLeet(content, 'i'), canonicalizeLeet(content, 'l')]
-      : plainForms(content),
+    oversize || bulky ? [canonical, ...leetForms] : plainForms(stripped),
   );
-  const extracted = extractCandidateRuns(content);
+  const maybeEncoded =
+    /[0-9+/=%]/.test(stripped) ||
+    (/[A-Z]/.test(stripped) && /[a-z]/.test(stripped)) ||
+    /[A-Za-z0-9+/_=-]{24,}/.test(stripped);
+  const extracted = maybeEncoded
+    ? extractCandidateRuns(stripped)
+    : { runs: [] as string[], incomplete: false };
   const pending = extracted.runs;
-  if (!oversize) {
-    pending.unshift(content);
+  if (!oversize && stripped.length <= 8192) {
+    pending.unshift(stripped);
   }
   const seen = new Set<string>();
   const budget: WriteBudget = { decodedBytes: 0, startedAt: Date.now() };
@@ -820,6 +1011,12 @@ export function expandContentForms(content: string): CanonicalForms {
       forms.add(form);
     }
     for (const text of decoded.texts) {
+      if (text === run || text.length > MAX_DECODE_BYTES || text.length < MIN_ENCODED_RUN) {
+        continue;
+      }
+      if (!/[A-Za-z0-9+/_=-]{24,}/.test(text) && !/%[0-9A-Fa-f]{2}/.test(text)) {
+        continue;
+      }
       const nested = extractCandidateRuns(text);
       if (nested.incomplete) {
         bomb = true;
@@ -856,7 +1053,37 @@ export function expandedMatchesPrepared(
   if (left.bomb || prepared.bomb) {
     return true;
   }
+  const union = new Set<string>();
+  for (const set of prepared.shingles) {
+    for (const shingle of set) {
+      union.add(shingle);
+    }
+  }
   for (const form of left.forms) {
+    if (form.length >= SHINGLE_SIZE && form.length < 512) {
+      let shares = false;
+      for (let i = 0; i <= form.length - SHINGLE_SIZE; i++) {
+        if (union.has(form.slice(i, i + SHINGLE_SIZE))) {
+          shares = true;
+          break;
+        }
+      }
+      if (!shares) {
+        continue;
+      }
+    }
+    if (form.length > 64 * 1024) {
+      let shares = false;
+      for (let i = 0; i <= form.length - SHINGLE_SIZE; i++) {
+        if (union.has(form.slice(i, i + SHINGLE_SIZE))) {
+          shares = true;
+          break;
+        }
+      }
+      if (!shares) {
+        continue;
+      }
+    }
     for (let i = 0; i < prepared.forms.length; i++) {
       const target = prepared.forms[i];
       const targetShingles = prepared.shingles[i];

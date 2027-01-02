@@ -254,6 +254,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     const added: string[] = [];
     for (const id of ids) {
       if (!membership.has(id)) {
+        lastMatchedContent = undefined;
         membership.add(id);
         added.push(id);
       }
@@ -359,6 +360,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
         receipt(request.targetId, 'record is not quarantined', 'none', 'RELEASE_DENIED'),
       );
     }
+    lastMatchedContent = undefined;
     membership.delete(request.targetId);
     if (request.coverLineage === true) {
       for (const descendant of graph.getDescendants(request.targetId)) {
@@ -535,6 +537,9 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     return graph.getAncestors(nodeId).some((ancestor) => membership.has(ancestor.nodeId));
   };
 
+  let lastMatchedContent: string | undefined;
+  let lastMatch = false;
+
   const preparedFor = (member: string): PreparedQuarantineContent | undefined => {
     const quarantined = store.get(`${CONTENT_PREFIX}${member}`);
     if (quarantined === undefined || quarantined.length === 0) {
@@ -553,6 +558,9 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     if (membership.size === 0) {
       return false;
     }
+    if (content === lastMatchedContent) {
+      return lastMatch;
+    }
     const expanded = expandContentForms(content);
     if (expanded.bomb) {
       return true;
@@ -560,9 +568,13 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     for (const member of membership) {
       const prepared = preparedFor(member);
       if (prepared !== undefined && expandedMatchesPrepared(expanded, prepared)) {
+        lastMatchedContent = content;
+        lastMatch = true;
         return true;
       }
     }
+    lastMatchedContent = content;
+    lastMatch = false;
     return false;
   };
 
@@ -732,6 +744,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
       }
       membership.clear();
       preparedContent.clear();
+      lastMatchedContent = undefined;
       for (const [key, value] of Object.entries(entries)) {
         store.put(key, value);
         if (key.startsWith(MEMBER_PREFIX)) {

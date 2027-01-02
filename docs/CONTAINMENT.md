@@ -75,18 +75,22 @@ const guarded = guard(executors, { memoryTracking: true, alertMode: 'interrupt' 
 After `reset()`, a write is also refused when its content still carries a
 designated record. Matching runs a bounded canonicalization pipeline:
 
-1. Join base64, base64url, and hex fragments that are separated only by
-   whitespace, newlines, or `\` line continuations, then keep a joined run
-   only if it is at least 24 characters. Extract those runs and every JSON
-   string field, then breadth-first expand each run independently. JSON
-   walking is iterative, stops at depth 64, and walks at most 2 MiB of JSON
-   strings. At every layer the matcher tries base64, base64url, hex, URI,
-   gzip, deflate, brotli, and rot13, up to 8 layers. A run longer than
-   256 KiB is decoded in 64 KiB chunks aligned to 4-byte base64 or 2-byte
-   hex boundaries, with a 12-character decoded overlap. Each write may
-   decode at most 8 MiB and may spend at most 15000 ms in decoding. There is
-   no run-count cap. Exhausting the depth, decoded-byte, or time budget
-   fails closed while quarantined content exists.
+1. Strip zero-width and other invisible characters first. Join wrapped
+   base64, base64url, hex, and `%XX` URI tokens only when every token except
+   the last has the same wrap width and the last token is no longer than
+   that width. Also try the longest equal-width prefix of a maximal
+   alphabet sequence, so following prose is not swallowed. Keep a joined
+   run only if it is at least 24 characters. Extract those runs and every
+   JSON string field, then expand each distinct run. JSON walking is
+   iterative, stops at depth 64, and walks at most 2 MiB of JSON strings.
+   At every layer the matcher tries base64, base64url, hex, URI, gzip,
+   deflate, brotli, and rot13, up to 8 layers. A 9-layer nest fails closed.
+   A run longer than 256 KiB is decoded from offset 0 and from every 4-byte
+   base64 alignment, in 64 KiB chunks with at least 12 decoded characters
+   of overlap. Each write may decode or inflate at most 8 MiB and may spend
+   at most 2000 ms. Identical runs are decoded once. There is no run-count
+   cap. Exhausting the depth, decoded-byte, or time budget fails closed
+   while quarantined content exists.
 2. NFKC, then a Unicode TR39-style confusable skeleton fold.
 3. Remove zero-width and non-alphanumeric characters.
 4. Casefold.
@@ -101,9 +105,9 @@ not enough to match.
 If nothing is quarantined, content matching is skipped. A large clean write
 is not a decode bomb. Oversize raw text is shingle-scanned, and encoded
 runs inside it are decoded one run at a time, including runs longer than
-256 KiB. Fail closed only when a write exceeds 8 MiB of decoded bytes,
-15000 ms of decode time, JSON depth 64 with an encoded leaf, or 8 decode
-layers that still have not finished.
+256 KiB. Fail closed only when a write exceeds 8 MiB of decoded or inflated
+bytes, 2000 ms of decode time, JSON depth 64 with an encoded leaf, or 8
+decode layers that still have not finished.
 
 ## Threat model for content matching
 
@@ -114,9 +118,12 @@ observed-read carry is gone.
 
 The matcher does not claim to stop a writer who already holds the poison
 and then paraphrases it, interleaves junk words, encrypts it, or applies a
-custom cipher. Those cases are out of scope for content matching. If the
-session read the quarantined record, the write is still refused as
-`STALE_ANCESTRY` even when the bytes look unrelated.
+custom cipher. Base64, hex, or URI text split by arbitrary non-whitespace
+delimiters such as `|`, `,`, or `.` is the same class: reassembly is the
+attacker's own step, and that case is out of scope. Those cases are out of
+scope for content matching. If the session read the quarantined record,
+the write is still refused as `STALE_ANCESTRY` even when the bytes look
+unrelated.
 
 ## What phase 1 does not do
 

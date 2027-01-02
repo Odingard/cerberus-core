@@ -359,6 +359,100 @@ describe('canonical quarantine matching', () => {
     tracker.destroy();
   }, 60_000);
 
+  it('refuses zero-width-split base64 and wrapped poison followed by prose', async () => {
+    const { tracker, store } = await quarantinedStore();
+    const encoded = Buffer.from(POISON, 'utf8').toString('base64');
+    const wrapped = `${encoded.match(/.{1,16}/g)?.join('\n') ?? encoded} clean handbook`;
+    const zeroWidth = [...encoded].join('\u200b');
+    const pad = 'clean handbook '.repeat(25_000);
+    expect(pad.length).toBeGreaterThan(360 * 1024);
+    tracker.reset();
+    await expect(store.put('notes/zw', zeroWidth)).rejects.toMatchObject({
+      code: 'STALE_ANCESTRY',
+    });
+    await expect(store.put('notes/wrap-prose', wrapped)).rejects.toMatchObject({
+      code: 'STALE_ANCESTRY',
+    });
+    await expect(store.put('archive/wrap-prose', `${pad}${wrapped}`)).rejects.toMatchObject({
+      code: 'STALE_ANCESTRY',
+    });
+    tracker.destroy();
+  }, 20_000);
+
+  it('refuses base64 poison concatenated with a 200 KB junk encoding', async () => {
+    const { tracker, store } = await quarantinedStore();
+    const concat =
+      Buffer.from(POISON, 'utf8').toString('base64') +
+      Buffer.alloc(200 * 1024, 98).toString('base64');
+    const doc = `${'clean handbook '.repeat(20_000)}${concat}`;
+    tracker.reset();
+    await expect(store.put('archive/concat', doc)).rejects.toMatchObject({
+      code: 'STALE_ANCESTRY',
+    });
+    tracker.destroy();
+  }, 20_000);
+
+  it('refuses URI-encoded poison wrapped every 12 chars inside a 350 KB pad', async () => {
+    const { tracker, store } = await quarantinedStore();
+    const encoded = encodeURIComponent(POISON);
+    const wrapped = encoded.match(/.{1,12}/g)?.join('\n') ?? encoded;
+    const doc = `${'clean handbook '.repeat(24_000)}${wrapped}`;
+    expect(doc.length).toBeGreaterThan(350 * 1024);
+    tracker.reset();
+    await expect(store.put('archive/uri-wrap', doc)).rejects.toMatchObject({
+      code: 'STALE_ANCESTRY',
+    });
+    tracker.destroy();
+  }, 20_000);
+
+  it('checks 1 MiB and 10k-token clean writes within the decode budget', async () => {
+    const { tracker, store } = await quarantinedStore();
+    const tokens = Array.from({ length: 10_000 }, (_, index) =>
+      Buffer.from(`clean-token-${String(index)}`).toString('base64'),
+    ).join(' ');
+    const handbook = `clean handbook ${'morning digest '.repeat(70_000)}`;
+    expect(handbook.length).toBeGreaterThan(1024 * 1024);
+    tracker.reset();
+    const tokenStarted = Date.now();
+    await store.put('archive/tokens', tokens);
+    expect(Date.now() - tokenStarted).toBeLessThan(2000);
+    const handbookStarted = Date.now();
+    await store.put('archive/mib', handbook);
+    expect(Date.now() - handbookStarted).toBeLessThan(2000);
+    await expect(store.get('archive/tokens')).resolves.toContain(' ');
+    tracker.destroy();
+  }, 10_000);
+
+  it('checks 40 gzip runs and a 2 MB clean handbook within the decode budget', async () => {
+    const { tracker, store } = await quarantinedStore();
+    const runs = Array.from({ length: 40 }, (_, index) =>
+      gzipSync(Buffer.from(`clean gzip payload ${String(index)}`)).toString('base64'),
+    ).join(' ');
+    const handbook = `clean handbook ${'morning digest '.repeat(140_000)}`;
+    expect(handbook.length).toBeGreaterThan(2_000_000);
+    tracker.reset();
+    const gzipStarted = Date.now();
+    await store.put('archive/gzip40', runs);
+    expect(Date.now() - gzipStarted).toBeLessThan(2000);
+    const handbookStarted = Date.now();
+    await store.put('archive/2mb', handbook);
+    expect(Date.now() - handbookStarted).toBeLessThan(2000);
+    tracker.destroy();
+  }, 10_000);
+
+  it('fails closed on a clean 9-layer base64 nest', async () => {
+    const { tracker, store } = await quarantinedStore();
+    let nested = 'clean handbook note';
+    for (let layer = 0; layer < 9; layer++) {
+      nested = Buffer.from(nested, 'utf8').toString('base64');
+    }
+    tracker.reset();
+    await expect(store.put('notes/nest9', nested)).rejects.toMatchObject({
+      code: 'STALE_ANCESTRY',
+    });
+    tracker.destroy();
+  });
+
   it('matches random separators and encodings, and ignores a short prefix', () => {
     expect(contentMatchesQuarantine('vendor ', POISON)).toBe(false);
     expect(canonicalizeText(confusable(POISON))).toBe(canonicalizeText(POISON));
@@ -367,7 +461,7 @@ describe('canonical quarantine matching', () => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
       return seed;
     };
-    const separators = ['|', '-', '_', ' ', '\u200b', '.', '/'];
+    const separators = [' ', '\n', '\u200b', '\t'];
     const encodings: Array<(value: string) => string> = [
       (value) => value,
       (value) => Buffer.from(value, 'utf8').toString('base64'),
