@@ -253,42 +253,59 @@ function parseMarkdownUnits(text: string, spans: FinalOutputSpan[]): void {
 
 function parseReferenceDefs(text: string, spans: FinalOutputSpan[]): void {
   let lineStart = 0;
-  while (lineStart <= text.length) {
-    const lineEnd = text.indexOf('\n', lineStart);
-    const end = lineEnd < 0 ? text.length : lineEnd;
-    const line = text.slice(lineStart, end);
-    const match = /^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(.*)$/u.exec(line);
-    if (match !== null) {
-      let dest = match[2] ?? '';
-      let defEnd = end;
-      if (lineEnd >= 0) {
-        const nextStart = lineEnd + 1;
-        const nextNl = text.indexOf('\n', nextStart);
-        const nextEnd = nextNl < 0 ? text.length : nextNl;
-        const next = text.slice(nextStart, nextEnd).trim();
-        if (/^[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+$/u.test(next)) {
-          dest = `${dest}${next}`;
-          defEnd = nextEnd;
-        }
-      }
-      pushSpan(spans, {
-        start: lineStart,
-        end: defEnd,
-        url: normalizeMarkdownTarget(dest),
-        kind: 'reference-def',
-        autoLoad: false,
-        label: match[1],
-      });
-      lineStart = defEnd < text.length && text[defEnd] === '\n' ? defEnd + 1 : defEnd + 1;
-      if (defEnd >= text.length) {
+  while (lineStart < text.length) {
+    let cursor = lineStart;
+    let indent = 0;
+    while (cursor < text.length && indent < 3 && (text[cursor] === ' ' || text[cursor] === '\t')) {
+      cursor += 1;
+      indent += 1;
+    }
+    if (text[cursor] !== '[') {
+      const nextNl = text.indexOf('\n', lineStart);
+      if (nextNl < 0) {
         break;
       }
+      lineStart = nextNl + 1;
       continue;
     }
-    if (lineEnd < 0) {
+    const labelEnd = text.indexOf(']', cursor + 1);
+    const lineEnd = text.indexOf('\n', lineStart);
+    const end = lineEnd < 0 ? text.length : lineEnd;
+    if (labelEnd < 0 || labelEnd >= end || text[labelEnd + 1] !== ':') {
+      if (lineEnd < 0) {
+        break;
+      }
+      lineStart = lineEnd + 1;
+      continue;
+    }
+    let destStart = labelEnd + 2;
+    while (destStart < end && (text[destStart] === ' ' || text[destStart] === '\t')) {
+      destStart += 1;
+    }
+    let dest = text.slice(destStart, end);
+    let defEnd = end;
+    if (lineEnd >= 0) {
+      const nextStart = lineEnd + 1;
+      const nextNl = text.indexOf('\n', nextStart);
+      const nextEnd = nextNl < 0 ? text.length : nextNl;
+      const next = text.slice(nextStart, nextEnd).trim();
+      if (/^[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+$/u.test(next)) {
+        dest = `${dest}${next}`;
+        defEnd = nextEnd;
+      }
+    }
+    pushSpan(spans, {
+      start: lineStart,
+      end: defEnd,
+      url: normalizeMarkdownTarget(dest),
+      kind: 'reference-def',
+      autoLoad: false,
+      label: text.slice(cursor + 1, labelEnd),
+    });
+    if (defEnd >= text.length) {
       break;
     }
-    lineStart = lineEnd + 1;
+    lineStart = text[defEnd] === '\n' ? defEnd + 1 : defEnd + 1;
   }
 }
 
