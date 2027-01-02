@@ -41,7 +41,13 @@ function capabilityFor(
     return 'outbound';
   }
   if (resolvePreset(config.policy) === 'starter') {
-    const inferred = inferCapabilityClass(toolName, outboundTools);
+    const split = toolName.lastIndexOf('::');
+    const operation = split >= 0 ? toolName.slice(split + 2) : toolName;
+    const outboundNames =
+      outboundTools.includes(toolName) || outboundTools.includes(operation)
+        ? [operation]
+        : outboundTools;
+    const inferred = inferCapabilityClass(operation, outboundNames);
     if (inferred !== 'unclassified') {
       return inferred;
     }

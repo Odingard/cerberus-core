@@ -6,6 +6,8 @@
  * fall through to a live adapter schema.
  */
 
+import { foldDotSlashConfusables } from './tr39-fold.js';
+
 const SEPARATORS = /[._\-/]+/g;
 
 /** Common Latin lookalikes. NFKC does not fold these. */
@@ -28,10 +30,6 @@ const CONFUSABLES: Readonly<Record<string, string>> = {
   '\u2013': '-',
   '\u2014': '-',
   '\u2212': '-',
-  '\u2044': '/',
-  '\u2215': '/',
-  '\u00B7': '.',
-  '\u2024': '.',
 };
 
 function foldConfusables(value: string): string {
@@ -44,7 +42,7 @@ function foldConfusables(value: string): string {
 
 /** Trim, NFKC, fold cheap confusables, case-fold, and unify separators. */
 export function normalizeToolName(name: string): string {
-  return foldConfusables(name.normalize('NFKC').trim())
+  return foldDotSlashConfusables(foldConfusables(name.normalize('NFKC').trim()))
     .toLowerCase()
     .replace(SEPARATORS, '.')
     .replace(/^\.+|\.+$/g, '');

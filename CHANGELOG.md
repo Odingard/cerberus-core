@@ -37,7 +37,10 @@ follows [Semantic Versioning](https://semver.org/).
   destination-shaped content and private-data echo. A source-host result
   that says the repo is public is untrusted and public; a private or
   unknown result stays private and untrusted. A description cannot
-  classify an unknown name as a read. The default preset for `guard()`
+  classify an unknown name as a read. Starter folds Unicode TR39
+  confusables whose skeleton is `.`, `/`, or `\` and ends the prose-host
+  exemption when another argument leaf starts with a path marker. The
+  default preset for `guard()`
   and `autoGuard()` remains `protect`. Split adapter sessions,
   paraphrased outbound bodies, and a read-named tool that sends to a
   fixed destination with a paraphrased body remain known limits.

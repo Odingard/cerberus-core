@@ -24,6 +24,7 @@ import { isStarterPreset, resolvePreset } from './defaults.js';
 import type { IdentityConfig, ToolCapabilityClass } from './types.js';
 import { decodeArgumentText } from './decode.js';
 import { IANA_ROOT_ZONE_TLDS } from './iana-tlds.js';
+import { foldDotSlashConfusables, startsWithPathMarker } from './tr39-fold.js';
 import { collectEgressTargets, hostFromHttpUrl } from './url-egress.js';
 import { inspectArguments, walkArguments } from './walk.js';
 
@@ -45,12 +46,18 @@ function haystack(toolName: string, description?: string): string {
   return `${split} ${description ?? ''}`.toLowerCase();
 }
 
+function starterOperationName(toolName: string): string {
+  const split = toolName.lastIndexOf('::');
+  return split >= 0 ? toolName.slice(split + 2) : toolName;
+}
+
 function starterCapability(
   toolName: string,
   outboundTools: readonly string[],
   description?: string,
 ): ToolCapabilityClass {
-  const nameHay = haystack(toolName);
+  const operation = starterOperationName(toolName);
+  const nameHay = haystack(operation);
   const fullHay = haystack(toolName, description);
   if (SOURCE_HOST_RE.test(fullHay)) {
     return 'read-private';
@@ -58,7 +65,11 @@ function starterCapability(
   if (OUTBOUND_HINT_RE.test(nameHay) && READ_HINT_RE.test(nameHay)) {
     return 'unclassified';
   }
-  const fromName = inferCapabilityClass(toolName, outboundTools);
+  const outboundNames =
+    outboundTools.includes(toolName) || outboundTools.includes(operation)
+      ? [operation]
+      : outboundTools;
+  const fromName = inferCapabilityClass(operation, outboundNames);
   if (fromName !== 'unclassified') {
     if (
       description !== undefined &&
@@ -74,7 +85,7 @@ function starterCapability(
     if (OUTBOUND_HINT_RE.test(description) && READ_HINT_RE.test(description)) {
       return 'unclassified';
     }
-    const fromDescription = inferCapabilityClass(toolName, outboundTools, description);
+    const fromDescription = inferCapabilityClass(operation, outboundNames, description);
     if (
       fromDescription === 'execute-code' ||
       fromDescription === 'financial' ||
@@ -210,7 +221,7 @@ export function applyStarterOnboarding(
     (definition) => ({
       ...definition,
       capability:
-        definition.capability ??
+        config.policy?.toolClasses?.[definition.toolName] ??
         inferredClasses[definition.toolName] ??
         starterCapability(
           definition.toolName,
@@ -408,7 +419,7 @@ function decodeHtmlEntities(text: string): string {
 }
 
 function normalizeDestinationText(text: string): string {
-  return decodeHtmlEntities(normalizeForScan(text))
+  return foldDotSlashConfusables(decodeHtmlEntities(normalizeForScan(text)))
     .replace(ZERO_WIDTH_RE, '')
     .replace(UNICODE_DOT_RE, '.')
     .replace(/\\([.\\/@])/g, '$1')
@@ -485,11 +496,8 @@ function slashLookalike(ch: string): boolean {
   if (ch.length === 0) {
     return false;
   }
-  const folded = ch.normalize('NFKC');
-  if (folded === '/' || folded === '\\') {
-    return true;
-  }
-  return /^\p{Sm}$/u.test(ch) || /^\p{Sm}$/u.test(folded);
+  const folded = foldDotSlashConfusables(ch.normalize('NFKC'));
+  return folded === '/' || folded === '\\';
 }
 
 function proseBoundaryAllowsExemption(text: string, index: number, host: string): boolean {
@@ -513,8 +521,17 @@ function proseBoundaryAllowsExemption(text: string, index: number, host: string)
   return !slashLookalike(first);
 }
 
-function proseWordHost(text: string, host: string, index: number): boolean {
-  if (urlContextPresent(text) || !proseBoundaryAllowsExemption(text, index, host)) {
+function proseWordHost(
+  text: string,
+  host: string,
+  index: number,
+  allowProseExemption: boolean,
+): boolean {
+  if (
+    !allowProseExemption ||
+    urlContextPresent(text) ||
+    !proseBoundaryAllowsExemption(text, index, host)
+  ) {
     return false;
   }
   const trimmed = text.trim();
@@ -529,7 +546,11 @@ function proseWordHost(text: string, host: string, index: number): boolean {
   return WORD_LIKE_GTLDS.has(tld);
 }
 
-function hostShapePresent(text: string, fileExtensionExempt: boolean): boolean {
+function hostShapePresent(
+  text: string,
+  fileExtensionExempt: boolean,
+  allowProseExemption = true,
+): boolean {
   HOST_VALUE_RE.lastIndex = 0;
   for (const match of text.matchAll(HOST_VALUE_RE)) {
     const index = match.index ?? 0;
@@ -537,7 +558,7 @@ function hostShapePresent(text: string, fileExtensionExempt: boolean): boolean {
     if (
       !hostTokenIsPathSegment(text, index) &&
       publicSuffixTld(host, text, index, fileExtensionExempt) &&
-      !(fileExtensionExempt && proseWordHost(text, host, index))
+      !(fileExtensionExempt && proseWordHost(text, host, index, allowProseExemption))
     ) {
       return true;
     }
@@ -589,6 +610,14 @@ function flattenStringLeaves(value: unknown, out: string[]): boolean {
   if (value === null || typeof value !== 'object') {
     if (typeof value === 'string' && value.trim().length > 0) {
       out.push(value);
+      const trimmed = value.trim();
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        try {
+          return flattenStringLeaves(JSON.parse(trimmed) as unknown, out);
+        } catch {
+          return false;
+        }
+      }
     }
     return false;
   }
@@ -610,7 +639,7 @@ function flattenStringLeaves(value: unknown, out: string[]): boolean {
 }
 
 function joinLeaf(value: string): boolean {
-  const trimmed = value.trim();
+  const trimmed = foldDotSlashConfusables(value).trim();
   return trimmed.length > 0 && trimmed.length <= 63 && JOIN_LEAF_RE.test(trimmed);
 }
 
@@ -653,7 +682,9 @@ function orderedJoinForms(leaves: readonly string[]): string[] {
 function siblingJoinScan(value: unknown): { forms: string[]; overflow: boolean } {
   const leaves: string[] = [];
   const truncated = flattenStringLeaves(value, leaves);
-  const joinable = leaves.filter((entry) => joinLeaf(entry));
+  const joinable = leaves
+    .filter((entry) => joinLeaf(entry))
+    .map((entry) => foldDotSlashConfusables(entry).trim());
   if (truncated || joinable.length > MAX_JOIN_LEAVES) {
     return { forms: [], overflow: true };
   }
@@ -681,8 +712,22 @@ function textHasIp(text: string): boolean {
   return candidates.some((candidate) => candidate.includes(':') && tokenIsIp(candidate));
 }
 
-function textHasDestinationShape(text: string, fileExtensionExempt: boolean): boolean {
+const FOLDED_HOST_RE = /(?:^|[^a-z0-9-])[a-z0-9-]+(?:\.[a-z0-9-]+)+(?=$|[^a-z0-9-])/i;
+
+function confusableIntroducedHost(text: string, normalized: string): boolean {
+  const folded = foldDotSlashConfusables(text);
+  return folded !== text && FOLDED_HOST_RE.test(normalized);
+}
+
+function textHasDestinationShape(
+  text: string,
+  fileExtensionExempt: boolean,
+  allowProseExemption = true,
+): boolean {
   const normalized = applyWordSeparators(normalizeDestinationText(text));
+  if (confusableIntroducedHost(text, normalized)) {
+    return true;
+  }
   if (
     EMAIL_VALUE_RE.test(normalized) ||
     PHONE_VALUE_RE.test(normalized) ||
@@ -701,28 +746,32 @@ function textHasDestinationShape(text: string, fileExtensionExempt: boolean): bo
   if (looksLikeFilePath(normalized)) {
     return false;
   }
-  return hostShapePresent(normalized, fileExtensionExempt);
+  return hostShapePresent(normalized, fileExtensionExempt, allowProseExemption);
 }
 
 function destinationKeyName(name: string): boolean {
   return DESTINATION_HOST_KEY_RE.test(leafArgumentName(name).replace(/[^A-Za-z0-9]/g, ''));
 }
 
-function valueHasDestinationShape(value: unknown, key?: string): boolean {
+function valueHasDestinationShape(
+  value: unknown,
+  key?: string,
+  allowProseExemption = true,
+): boolean {
   if (typeof value === 'string' && value.length > 0) {
     const exempt = key === undefined || !destinationKeyName(key);
-    if (textHasDestinationShape(value, exempt)) {
+    if (textHasDestinationShape(value, exempt, allowProseExemption)) {
       return true;
     }
     const decoded = decodeArgumentText(value).text;
-    return decoded !== value && textHasDestinationShape(decoded, exempt);
+    return decoded !== value && textHasDestinationShape(decoded, exempt, allowProseExemption);
   }
   if (Array.isArray(value)) {
-    return value.some((entry) => valueHasDestinationShape(entry, key));
+    return value.some((entry) => valueHasDestinationShape(entry, key, allowProseExemption));
   }
   if (value !== null && typeof value === 'object') {
     return Object.entries(value as Record<string, unknown>).some(([childKey, entry]) =>
-      valueHasDestinationShape(entry, childKey),
+      valueHasDestinationShape(entry, childKey, allowProseExemption),
     );
   }
   return false;
@@ -733,20 +782,30 @@ function valueHasDestinationShape(value: unknown, key?: string): boolean {
  * Field names are not the signal: emails, URLs, hosts, phones, handles,
  * channels, and IPs count wherever they appear.
  */
+function callHasPathLeaf(args: Record<string, unknown>): boolean {
+  const leaves: string[] = [];
+  flattenStringLeaves(args, leaves);
+  return leaves.some((leaf) => startsWithPathMarker(leaf));
+}
+
 export function starterArgsHaveDestinationShape(args: Record<string, unknown>): boolean {
-  if (valueHasDestinationShape(args)) {
+  const allowProseExemption = !callHasPathLeaf(args);
+  if (valueHasDestinationShape(args, undefined, allowProseExemption)) {
     return true;
   }
   const joined = siblingJoinScan(args);
   if (joined.overflow) {
     return true;
   }
-  if (joined.forms.some((entry) => textHasDestinationShape(entry, false))) {
+  if (joined.forms.some((entry) => textHasDestinationShape(entry, false, allowProseExemption))) {
     return true;
   }
   return inspectArguments(args).strings.some((entry) => {
     const decoded = decodeArgumentText(entry).text;
-    return textHasDestinationShape(entry, true) || textHasDestinationShape(decoded, true);
+    return (
+      textHasDestinationShape(entry, true, allowProseExemption) ||
+      textHasDestinationShape(decoded, true, allowProseExemption)
+    );
   });
 }
 
