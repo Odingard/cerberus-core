@@ -226,7 +226,8 @@ function typesForOneDestination(
   return enabled;
 }
 
-function typesForDestination(
+/** Entity types that must still be masked for these destinations. */
+export function typesForDestination(
   destinations: readonly string[],
   config: CerberusConfig,
 ): ReadonlySet<RedactableEntityType> | undefined {
@@ -865,7 +866,14 @@ export function argumentsHaveResidualSensitive(
     if (allowed.has(text.trim().toLowerCase())) {
       continue;
     }
-    if (spansForText(text, types, session).length > 0) {
+    if (customerVisibleValue(text, session, destinations)) {
+      continue;
+    }
+    const spans = spansForText(text, types, session).filter((span) => {
+      const raw = text.slice(span.start, span.end);
+      return !customerVisibleValue(raw, session, destinations);
+    });
+    if (spans.length > 0) {
       return true;
     }
   }

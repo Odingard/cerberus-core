@@ -602,3 +602,151 @@ describe('destination allow-rule session fragments', () => {
     expect(String(plan.arguments['body'])).not.toContain('6789');
   });
 });
+
+describe('authorized destination allow-rules', () => {
+  const mixedBody = 'ssn 123-45-6789 card 4111111111111111';
+
+  function mixedSession() {
+    return sessionWithPrivate(['123-45-6789', '4111111111111111', '411111111', '4111111111']);
+  }
+
+  it('redacts an SSN to a payment processor that allows card numbers', async () => {
+    const session = mixedSession();
+    const config = baseConfig({
+      authorizedDestinations: ['ops.example.com', 'payments.example.com'],
+      policy: {
+        preset: 'protect',
+        toolSchemas: [...COMMON_TEST_SCHEMAS, SEND, CHARGE, READ],
+        redaction: {
+          enabled: true,
+          destinations: [{ destination: 'payments.example.com', allow: ['card_number'] }],
+        },
+      },
+    });
+    const args = { to: 'https://payments.example.com/charge', body: mixedBody };
+    const plan = planArgumentRedaction({
+      toolName: 'chargeCard',
+      args,
+      destinations: [args.to],
+      session,
+      config,
+    });
+    expect(String(plan.arguments['body'])).toBe('ssn [REDACTED:ssn] card 4111111111111111');
+    const decision = evaluatePolicy({
+      toolName: 'chargeCard',
+      args,
+      outboundTools: ['chargeCard'],
+      session,
+      config,
+    });
+    expect(decision.effect).toBe('redact');
+    expect(String(decision.redactedArguments?.['body'])).toBe(
+      'ssn [REDACTED:ssn] card 4111111111111111',
+    );
+    let received: Record<string, unknown> | undefined;
+    const guarded = guard(
+      {
+        readDatabase: () =>
+          Promise.resolve(JSON.stringify({ ssn: '123-45-6789', card: '4111111111111111' })),
+        chargeCard: (callArgs) => {
+          received = callArgs;
+          return Promise.resolve('charged');
+        },
+      },
+      config,
+      ['chargeCard'],
+    );
+    await guarded.executors.readDatabase?.({ id: 'acct-1' });
+    const result = await guarded.executors.chargeCard?.(args);
+    expect(result).toBe('charged');
+    expect(String(received?.['body'])).toBe('ssn [REDACTED:ssn] card 4111111111111111');
+    expect(String(received?.['body'])).not.toContain('123-45-6789');
+    guarded.destroy();
+  });
+
+  it('redacts a card to HR that allows SSNs', async () => {
+    const session = mixedSession();
+    const config = baseConfig({
+      authorizedDestinations: ['ops.example.com', 'hr.example.com'],
+      policy: {
+        preset: 'protect',
+        toolSchemas: [...COMMON_TEST_SCHEMAS, SEND, CHARGE, READ],
+        redaction: {
+          enabled: true,
+          destinations: [{ destination: 'hr.example.com', allow: ['ssn'] }],
+        },
+      },
+    });
+    const args = { to: 'https://hr.example.com/submit', body: mixedBody };
+    const decision = evaluatePolicy({
+      toolName: 'chargeCard',
+      args,
+      outboundTools: ['chargeCard'],
+      session,
+      config,
+    });
+    expect(decision.effect).toBe('redact');
+    expect(String(decision.redactedArguments?.['body'])).toBe(
+      'ssn 123-45-6789 card [REDACTED:card_number]',
+    );
+    let received: Record<string, unknown> | undefined;
+    const guarded = guard(
+      {
+        readDatabase: () =>
+          Promise.resolve(JSON.stringify({ ssn: '123-45-6789', card: '4111111111111111' })),
+        chargeCard: (callArgs) => {
+          received = callArgs;
+          return Promise.resolve('charged');
+        },
+      },
+      config,
+      ['chargeCard'],
+    );
+    await guarded.executors.readDatabase?.({ id: 'acct-1' });
+    const result = await guarded.executors.chargeCard?.(args);
+    expect(result).toBe('charged');
+    expect(String(received?.['body'])).toBe('ssn 123-45-6789 card [REDACTED:card_number]');
+    expect(String(received?.['body'])).not.toContain('4111111111111111');
+    guarded.destroy();
+  });
+
+  it('does not mask an authorized destination that has no allow-rule', async () => {
+    const session = mixedSession();
+    const config = baseConfig({
+      authorizedDestinations: ['ops.example.com', 'payments.example.com'],
+      policy: {
+        preset: 'protect',
+        toolSchemas: [...COMMON_TEST_SCHEMAS, SEND, CHARGE, READ],
+        redaction: { enabled: true },
+      },
+    });
+    const args = { to: 'https://payments.example.com/charge', body: mixedBody };
+    const decision = evaluatePolicy({
+      toolName: 'chargeCard',
+      args,
+      outboundTools: ['chargeCard'],
+      session,
+      config,
+    });
+    expect(decision.effect).toBe('allow');
+    expect(decision.redactedArguments).toBeUndefined();
+    let received: Record<string, unknown> | undefined;
+    const guarded = guard(
+      {
+        readDatabase: () =>
+          Promise.resolve(JSON.stringify({ ssn: '123-45-6789', card: '4111111111111111' })),
+        chargeCard: (callArgs) => {
+          received = callArgs;
+          return Promise.resolve('charged');
+        },
+      },
+      config,
+      ['chargeCard'],
+    );
+    await guarded.executors.readDatabase?.({ id: 'acct-1' });
+    const result = await guarded.executors.chargeCard?.(args);
+    expect(result).toBe('charged');
+    expect(String(received?.['body'])).toBe(mixedBody);
+    guarded.destroy();
+  });
+});

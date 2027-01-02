@@ -65,7 +65,11 @@ import type {
   PolicySignalName,
   ToolCapabilityClass,
 } from './types.js';
-import { argumentsHaveResidualSensitive, planArgumentRedaction } from './redact.js';
+import {
+  argumentsHaveResidualSensitive,
+  planArgumentRedaction,
+  typesForDestination,
+} from './redact.js';
 
 export interface PolicyDecisionInput {
   readonly toolName: string;
@@ -308,10 +312,32 @@ function applyRedaction(input: PolicyDecisionInput, decision: PolicyDecision): P
     session: input.session,
     config: input.config,
   });
+  const residualTypes = typesForDestination(destinations, input.config) ?? new Set();
+  const hasResidual = (args: Record<string, unknown>): boolean =>
+    residualTypes.size > 0 &&
+    argumentsHaveResidualSensitive(args, input.session, residualTypes, destinations);
+  const denyUnmasked = (reason: string): PolicyDecision => ({
+    ...decision,
+    effect: 'deny',
+    reasons: [...decision.reasons, reason],
+    signals: [
+      ...decision.signals.filter(
+        (signal) => signal !== 'POLICY_HOLD' && signal !== 'POLICY_REDACTED',
+      ),
+      'POLICY_DENIED',
+    ],
+    highImpact: true,
+  });
   if (plan.redactions.length === 0) {
+    if (decision.effect === 'allow' && hasResidual(input.args)) {
+      return denyUnmasked('Outbound arguments could not be masked.');
+    }
     return decision;
   }
-  if (argumentsHaveResidualSensitive(plan.arguments, input.session, undefined, destinations)) {
+  if (hasResidual(plan.arguments)) {
+    if (decision.effect === 'allow') {
+      return denyUnmasked('Masked arguments still contain sensitive values.');
+    }
     return decision;
   }
   if (decision.effect === 'allow') {
@@ -340,7 +366,7 @@ function applyRedaction(input: PolicyDecisionInput, decision: PolicyDecision): P
   if (remaining.redactions.length > 0) {
     return decision;
   }
-  if (argumentsHaveResidualSensitive(plan.arguments, input.session, undefined, destinations)) {
+  if (hasResidual(plan.arguments)) {
     return decision;
   }
   const recheck = evaluatePolicy({
