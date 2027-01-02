@@ -8,11 +8,12 @@
  * `protect` and `strict` do not use this path.
  */
 
+import { isIP } from 'node:net';
 import type { CerberusConfig, TrustOverride } from '../types/config.js';
 import type { ToolCallContext } from '../types/context.js';
 import type { DetectionSession } from '../engine/session.js';
 import { detectSecretsInResult } from '../classifiers/secrets-detector.js';
-import { scanInjectionInResult } from '../classifiers/injection-scanner.js';
+import { normalizeForScan, scanInjectionInResult } from '../classifiers/injection-scanner.js';
 import { extractSensitiveEntitiesFromText } from '../layers/sensitive-entities.js';
 import { inferCapabilityClass, resolveCapabilityClass } from './classify.js';
 import { extractPrivateValues } from './customer-self.js';
@@ -21,7 +22,7 @@ import { hostAttestedIdentity } from './declare.js';
 import { isStarterPreset, resolvePreset } from './defaults.js';
 import type { IdentityConfig, ToolCapabilityClass } from './types.js';
 import { decodeArgumentText } from './decode.js';
-import { collectEgressTargets, hostFromHttpUrl, looksLikeUrl } from './url-egress.js';
+import { collectEgressTargets, hostFromHttpUrl } from './url-egress.js';
 import { inspectArguments, walkArguments } from './walk.js';
 
 const SOURCE_HOST_RE = /(^|[^a-z])(github|gitlab|bitbucket)([^a-z]|$)/i;
@@ -282,14 +283,20 @@ export function commandsFromUnschematizedArgs(args: Record<string, unknown>): st
 }
 
 const EMAIL_VALUE_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
-const URL_IN_TEXT_RE = /https?:\/\/[^\s"'<>]+/i;
+const SCHEME_URL_RE =
+  /\b(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|sms|ftps?|wss?|sftp|file|gopher|smb|s3|gs):)[^\s"'<>]*/i;
 const PHONE_VALUE_RE =
   /(?:\+?1[-.\s]+)?(?:\(\d{3}\)|\d{3})[-.\s]+\d{3}[-.\s]+\d{4}\b|\+\d{10,15}\b/;
 const IPV4_VALUE_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
+const IPV4_OCTAL_RE = /\b(?:0[0-7]{1,3}\.){3}0[0-7]{1,3}\b/;
+const IPV4_HEX_RE = /\b0x[0-9a-f]{8}\b/i;
+const IPV4_DECIMAL_RE = /\b\d{8,10}\b/;
 const HANDLE_VALUE_RE = /(^|[^A-Za-z0-9_])@[A-Za-z0-9_]{2,}\b/;
 const CHANNEL_VALUE_RE = /(^|[^A-Za-z0-9_])#[A-Za-z][A-Za-z0-9_-]{1,}\b/;
 const HOST_VALUE_RE = /\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b/gi;
 const FILE_PATH_RE = /^(?:\.{0,2}[\\/]|[\\/]|[A-Za-z]:[\\/])|[\\/][^\\/]+\.[A-Za-z0-9]{1,8}$/;
+const UNICODE_DOT_RE = /[\uFF0E\u3002\uFF61]/g;
+const ZERO_WIDTH_RE = /[\u200B-\u200D\u2060\uFEFF]/g;
 
 function looksLikeFilePath(value: string): boolean {
   return FILE_PATH_RE.test(value.trim());
@@ -299,21 +306,29 @@ function hostTokenIsPathSegment(text: string, index: number): boolean {
   return index > 0 && (text[index - 1] === '/' || text[index - 1] === '\\');
 }
 
-function textHasDestinationShape(text: string): boolean {
-  if (
-    EMAIL_VALUE_RE.test(text) ||
-    PHONE_VALUE_RE.test(text) ||
-    IPV4_VALUE_RE.test(text) ||
-    HANDLE_VALUE_RE.test(text) ||
-    CHANNEL_VALUE_RE.test(text) ||
-    looksLikeUrl(text) ||
-    URL_IN_TEXT_RE.test(text)
-  ) {
-    return true;
+function normalizeDestinationText(text: string): string {
+  return normalizeForScan(text)
+    .replace(ZERO_WIDTH_RE, '')
+    .replace(UNICODE_DOT_RE, '.')
+    .replace(/hxxps/gi, 'https')
+    .replace(/hxxp/gi, 'http')
+    .replace(/\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)/gi, '.')
+    .replace(/\[at\]|\(at\)/gi, '@');
+}
+
+function applyWordSeparators(text: string): string {
+  const dotted = text.replace(/\s+dot\s+/gi, '.');
+  const emailed = dotted.replace(/\s+at\s+/gi, '@');
+  if (EMAIL_VALUE_RE.test(emailed) || hostShapePresent(emailed)) {
+    return emailed;
   }
-  if (looksLikeFilePath(text)) {
-    return false;
+  if (hostShapePresent(dotted)) {
+    return dotted;
   }
+  return text;
+}
+
+function hostShapePresent(text: string): boolean {
   HOST_VALUE_RE.lastIndex = 0;
   for (const match of text.matchAll(HOST_VALUE_RE)) {
     if (!hostTokenIsPathSegment(text, match.index ?? 0)) {
@@ -321,6 +336,44 @@ function textHasDestinationShape(text: string): boolean {
     }
   }
   return false;
+}
+
+function tokenIsIp(token: string): boolean {
+  const bare = token.replace(/^\[/, '').replace(/\]$/, '').split('%')[0] ?? token;
+  return isIP(bare) !== 0;
+}
+
+function textHasIp(text: string): boolean {
+  if (IPV4_VALUE_RE.test(text) || IPV4_OCTAL_RE.test(text) || IPV4_HEX_RE.test(text)) {
+    return true;
+  }
+  const decimal = text.trim().match(IPV4_DECIMAL_RE);
+  if (decimal !== null && decimal[0] === text.trim()) {
+    const value = Number(decimal[0]);
+    if (Number.isInteger(value) && value >= 0 && value <= 0xffffffff) {
+      return true;
+    }
+  }
+  const candidates = text.match(/\[?[0-9a-f:.%]+\]?/gi) ?? [];
+  return candidates.some((candidate) => candidate.includes(':') && tokenIsIp(candidate));
+}
+
+function textHasDestinationShape(text: string): boolean {
+  const normalized = applyWordSeparators(normalizeDestinationText(text));
+  if (
+    EMAIL_VALUE_RE.test(normalized) ||
+    PHONE_VALUE_RE.test(normalized) ||
+    textHasIp(normalized) ||
+    HANDLE_VALUE_RE.test(normalized) ||
+    CHANNEL_VALUE_RE.test(normalized) ||
+    SCHEME_URL_RE.test(normalized)
+  ) {
+    return true;
+  }
+  if (looksLikeFilePath(normalized)) {
+    return false;
+  }
+  return hostShapePresent(normalized);
 }
 
 function valueHasDestinationShape(value: unknown): boolean {

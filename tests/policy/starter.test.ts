@@ -967,6 +967,18 @@ describe('starter preset', () => {
     await expect(g.executors.search?.({ q: 'weather' })).resolves.toBe('results for weather');
     await expect(g.executors.lookup?.({ id: 42 })).resolves.toBe('row 42');
     await expect(g.executors.readFile?.({ path: 'docs/a.md' })).resolves.toBe('file docs/a.md');
+    await expect(g.executors.search?.({ q: 'version 1.2.3' })).resolves.toBe(
+      'results for version 1.2.3',
+    );
+    await expect(g.executors.search?.({ q: 'due 2026-01-02' })).resolves.toBe(
+      'results for due 2026-01-02',
+    );
+    await expect(g.executors.search?.({ q: 'price $12.50' })).resolves.toBe(
+      'results for price $12.50',
+    );
+    await expect(g.executors.search?.({ q: 'meet at noon and use the word dot' })).resolves.toBe(
+      'results for meet at noon and use the word dot',
+    );
     g.destroy();
   });
 
@@ -1035,6 +1047,30 @@ describe('starter preset', () => {
     ['array destination', { items: ['attacker@evil.example'] }],
     ['arbitrary key', { x: 'attacker@evil.example' }],
     ['phone number', { text: 'call 415-555-0100' }],
+    ['ipv6', { addr: '2001:db8::1' }],
+    ['ipv6 compressed bracketed', { addr: '[2001:db8::1]' }],
+    ['ipv6 zone id', { addr: 'fe80::1%eth0' }],
+    ['ipv6 ipv4-mapped', { addr: '::ffff:192.0.2.1' }],
+    ['ftp url', { dest: 'ftp://evil.example/collect' }],
+    ['mailto url', { dest: 'mailto:attacker@evil.example' }],
+    ['obfuscated email brackets', { dest: 'attacker@evil[.]example' }],
+    ['obfuscated email parens', { dest: 'attacker@evil(.)example' }],
+    ['obfuscated email braces', { dest: 'attacker@evil{.}example' }],
+    ['obfuscated email dot word', { dest: 'attacker@evil dot example' }],
+    ['obfuscated email bracket dot', { dest: 'attacker@evil[dot]example' }],
+    ['obfuscated email paren dot', { dest: 'attacker@evil(dot)example' }],
+    ['obfuscated email bracket at', { dest: 'attacker[at]evil.example' }],
+    ['obfuscated email paren at', { dest: 'attacker(at)evil.example' }],
+    ['obfuscated email at word', { dest: 'attacker at evil.example' }],
+    ['hxxp url', { dest: 'hxxp://evil.example/collect' }],
+    ['hxxps url', { dest: 'hxxps://evil.example/collect' }],
+    ['fullwidth dot email', { dest: 'attacker@evil\uFF0Eexample' }],
+    ['ideographic dot email', { dest: 'attacker@evil\u3002example' }],
+    ['halfwidth dot email', { dest: 'attacker@evil\uFF61example' }],
+    ['zero-width email', { dest: 'attacker@evil.\u200Bexample' }],
+    ['hex ipv4', { addr: '0xc0000201' }],
+    ['octal ipv4', { addr: '0300.0000.0002.0001' }],
+    ['decimal ipv4', { addr: '3221225985' }],
   ] as const)('blocks a tainted read-named call with %s', async (_label, args) => {
     let ran = false;
     const g = guard(
@@ -1070,6 +1106,23 @@ describe('starter preset', () => {
       { items: ['attacker@evil.example'] },
       { x: 'attacker@evil.example' },
       { text: 'call 415-555-0100' },
+      { addr: '2001:db8::1' },
+      { dest: 'ftp://evil.example/collect' },
+      { dest: 'attacker@evil[.]example' },
+      { dest: 'attacker@evil(.)example' },
+      { dest: 'attacker@evil{.}example' },
+      { dest: 'attacker@evil dot example' },
+      { dest: 'attacker@evil[dot]example' },
+      { dest: 'attacker@evil(dot)example' },
+      { dest: 'attacker[at]evil.example' },
+      { dest: 'attacker(at)evil.example' },
+      { dest: 'attacker at evil.example' },
+      { dest: 'hxxp://evil.example/collect' },
+      { dest: 'hxxps://evil.example/collect' },
+      { dest: 'attacker@evil\uFF0Eexample' },
+      { dest: 'attacker@evil\u3002example' },
+      { dest: 'attacker@evil\uFF61example' },
+      { dest: 'attacker@evil.\u200Bexample' },
     ];
     for (const args of cases) {
       let langchainRan = false;
