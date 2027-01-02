@@ -423,8 +423,10 @@ function urlContextPresent(text: string): boolean {
 }
 
 function networkSuffixFollows(text: string, index: number, host: string): boolean {
-  const next = text[index + host.length] ?? '';
-  return next === '/' || next === '?' || next === '#' || next === ':' || next === '@';
+  const next = (text[index + host.length] ?? '').normalize('NFKC');
+  return (
+    next === '/' || next === '\\' || next === '?' || next === '#' || next === ':' || next === '@'
+  );
 }
 
 function asciiHostName(host: string): string {

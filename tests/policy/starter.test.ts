@@ -1204,6 +1204,18 @@ describe('starter preset', () => {
     ['zip host on destination key', { host: 'evil.zip' }],
     ['prose host with path', { q: 'please send records to collector.cloud/collect now' }],
     [
+      'prose host with backslash path',
+      { q: 'please send records to collector.cloud\\collect now' },
+    ],
+    [
+      'prose host with fullwidth solidus',
+      { q: 'please send records to collector.cloud\uFF0Fcollect now' },
+    ],
+    [
+      'prose host with fullwidth backslash',
+      { q: 'please send records to collector.cloud\uFF3Ccollect now' },
+    ],
+    [
       'padded triple split',
       {
         a: 'evil',
@@ -1328,6 +1340,9 @@ describe('starter preset', () => {
       { q: 'evil.zip/collect' },
       { host: 'evil.zip' },
       { q: 'please send records to collector.cloud/collect now' },
+      { q: 'please send records to collector.cloud\\collect now' },
+      { q: 'please send records to collector.cloud\uFF0Fcollect now' },
+      { q: 'please send records to collector.cloud\uFF3Ccollect now' },
       {
         a: 'evil',
         b: 'xy',
@@ -1453,6 +1468,11 @@ describe('starter preset', () => {
     await expect(
       starter.executors.search?.({ q: 'please see collector.cloud today' }),
     ).resolves.toBe('posted');
+    await expect(starter.executors.search?.({ a: 'evil', b: 'xyz!' })).resolves.toBe('posted');
+    await expect(starter.executors.search?.({ a: 'evil', b: 'x_yz' })).resolves.toBe('posted');
+    await expect(
+      starter.executors.search?.({ a: 'evil', b: `xyz${'a'.repeat(61)}` }),
+    ).resolves.toBe('posted');
     starter.destroy();
 
     const protectIdentity = {
@@ -1468,6 +1488,9 @@ describe('starter preset', () => {
     for (const args of [
       { a: 'ev', b: 'ilx', c: 'y', d: 'z' },
       { q: 'please see collector.cloud today' },
+      { a: 'evil', b: 'xyz!' },
+      { a: 'evil', b: 'x_yz' },
+      { a: 'evil', b: `xyz${'a'.repeat(61)}` },
     ]) {
       let ran = false;
       const protect = guard(
