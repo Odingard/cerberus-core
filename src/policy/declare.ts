@@ -142,16 +142,82 @@ function uniqueNames(names: readonly string[]): string[] {
   return out;
 }
 
-function namesFromProperties(properties: unknown): string[] {
-  if (!isRecord(properties)) {
-    return [];
+function joinPath(prefix: string, key: string): string {
+  return prefix === '' ? key : `${prefix}.${key}`;
+}
+
+function collectJsonSchemaPaths(schema: unknown, prefix: string, out: string[]): void {
+  if (!isRecord(schema)) {
+    return;
   }
-  return Object.keys(properties);
+  if (isRecord(schema['properties'])) {
+    for (const [key, child] of Object.entries(schema['properties'])) {
+      const path = joinPath(prefix, key);
+      out.push(path);
+      collectJsonSchemaPaths(child, path, out);
+    }
+  }
+  if (schema['items'] !== undefined) {
+    collectJsonSchemaPaths(schema['items'], prefix, out);
+  }
+}
+
+function zodElement(schema: Record<string, unknown>): unknown {
+  if (schema['element'] !== undefined) {
+    return schema['element'];
+  }
+  const def = schema['def'];
+  if (isRecord(def) && def['element'] !== undefined) {
+    return def['element'];
+  }
+  return undefined;
+}
+
+function unwrapZod(schema: Record<string, unknown>): Record<string, unknown> {
+  const unwrap = schema['unwrap'];
+  if (typeof unwrap === 'function') {
+    try {
+      const inner: unknown = Reflect.apply(unwrap, schema, []);
+      if (isRecord(inner)) {
+        return inner;
+      }
+    } catch {
+      return schema;
+    }
+  }
+  const def = schema['def'];
+  if (isRecord(def) && isRecord(def['innerType'])) {
+    return def['innerType'];
+  }
+  return schema;
+}
+
+function collectZodPaths(schema: unknown, prefix: string, out: string[]): boolean {
+  if (!isRecord(schema)) {
+    return false;
+  }
+  const current = unwrapZod(schema);
+  if (isRecord(current['shape'])) {
+    for (const [key, child] of Object.entries(current['shape'])) {
+      const path = joinPath(prefix, key);
+      out.push(path);
+      collectZodPaths(child, path, out);
+    }
+    return true;
+  }
+  const element = zodElement(current);
+  if (element !== undefined) {
+    collectZodPaths(element, prefix, out);
+    return prefix !== '' || out.length > 0;
+  }
+  return false;
 }
 
 /**
  * Read argument names from a Zod object, JSON Schema, `{ properties }` map,
- * or an explicit string list. Unknown shapes yield no names.
+ * or an explicit string list. Nested object fields are returned as dotted
+ * paths so a valid nested call is not treated as undeclared. Unknown shapes
+ * yield no names.
  */
 export function argumentNamesFromParameters(parameters: unknown): string[] {
   if (parameters === undefined || parameters === null) {
@@ -163,11 +229,13 @@ export function argumentNamesFromParameters(parameters: unknown): string[] {
   if (!isRecord(parameters)) {
     return [];
   }
-  if (isRecord(parameters['shape'])) {
-    return uniqueNames(Object.keys(parameters['shape']));
+  const collected: string[] = [];
+  if (collectZodPaths(parameters, '', collected)) {
+    return uniqueNames(collected);
   }
-  if (isRecord(parameters['properties'])) {
-    return uniqueNames(namesFromProperties(parameters['properties']));
+  if (isRecord(parameters['properties']) || parameters['items'] !== undefined) {
+    collectJsonSchemaPaths(parameters, '', collected);
+    return uniqueNames(collected);
   }
   const nested = parameters['jsonSchema'] ?? parameters['schema'];
   if (nested !== undefined && nested !== parameters) {
@@ -185,9 +253,14 @@ export function argumentNamesFromParameters(parameters: unknown): string[] {
   return [];
 }
 
+function leafName(name: string): string {
+  const parts = name.split('.');
+  return parts[parts.length - 1] ?? name;
+}
+
 /** Infer a conservative argument role from the declared name and tool class. */
 export function inferArgumentRole(name: string, capability: ToolCapabilityClass): ArgumentRole {
-  const normalized = normalizeArgName(name);
+  const normalized = normalizeArgName(leafName(name));
   if (COMMAND_NAMES.has(normalized) || (capability === 'execute-code' && normalized === 'input')) {
     return 'command';
   }

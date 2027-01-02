@@ -80,6 +80,18 @@ export interface SchemaBinding {
   readonly ambiguous: readonly string[];
 }
 
+function pathWithoutIndexes(path: string): string {
+  return path.replace(/\[\d+\]/g, '');
+}
+
+function rolesForEntry(
+  roles: ReadonlyMap<string, ArgumentRole[]>,
+  key: string,
+  path: string,
+): ArgumentRole[] | undefined {
+  return roles.get(path) ?? roles.get(pathWithoutIndexes(path)) ?? roles.get(key);
+}
+
 /** Bind call arguments to a schema and report undeclared or ambiguous keys. */
 export function bindArgumentsToSchema(
   toolName: string,
@@ -104,7 +116,7 @@ export function bindArgumentsToSchema(
       continue;
     }
     seen.add(entry.path);
-    const found = roles.get(entry.key) ?? roles.get(entry.path);
+    const found = rolesForEntry(roles, entry.key, entry.path);
     if (found === undefined) {
       undeclared.push(entry.path);
     } else if (new Set(found).size > 1) {
@@ -124,7 +136,11 @@ function collectRoleValues(
   );
   const values: unknown[] = [];
   for (const entry of walkArguments(args)) {
-    if (names.has(entry.key) || names.has(entry.path)) {
+    if (
+      names.has(entry.key) ||
+      names.has(entry.path) ||
+      names.has(pathWithoutIndexes(entry.path))
+    ) {
       values.push(entry.value);
     }
   }

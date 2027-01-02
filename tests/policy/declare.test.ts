@@ -32,6 +32,30 @@ describe('argumentNamesFromParameters', () => {
       }),
     ).toEqual(['to', 'body']);
   });
+
+  it('reads nested Zod and JSON Schema paths', () => {
+    expect(
+      argumentNamesFromParameters(
+        z.object({
+          filters: z.object({ status: z.string() }),
+          items: z.array(z.object({ id: z.string() })),
+        }),
+      ),
+    ).toEqual(['filters', 'filters.status', 'items', 'items.id']);
+    expect(
+      argumentNamesFromParameters({
+        type: 'object',
+        properties: {
+          filters: { type: 'object', properties: { status: { type: 'string' } } },
+        },
+      }),
+    ).toEqual(['filters', 'filters.status']);
+    expect(
+      argumentNamesFromParameters(
+        z.object({ filters: z.object({ status: z.string() }).optional() }),
+      ),
+    ).toEqual(['filters', 'filters.status']);
+  });
 });
 
 describe('inferArgumentRole', () => {
@@ -197,6 +221,39 @@ describe('declareToolPolicy quickstart path', () => {
       bcc: 'attacker@evil.example',
     });
     expect(String(extra)).toContain('Undeclared or ambiguous arguments');
+    g.destroy();
+  });
+
+  it('allows a nested call that matches the tool definition and denies an undeclared sibling', async () => {
+    const schemas = schemasFromToolDefinitions([
+      {
+        toolName: 'searchRecords',
+        capability: 'read-private',
+        parameters: z.object({
+          filters: z.object({ status: z.string() }),
+          items: z.array(z.object({ id: z.string() })),
+        }),
+      },
+    ]);
+    const g = guard(
+      { searchRecords: () => Promise.resolve('ok') },
+      {
+        identity: hostAttestedIdentity('developer'),
+        trustOverrides: [{ toolName: 'searchRecords', trustLevel: 'trusted' }],
+        policy: { toolSchemas: schemas },
+      },
+      [],
+    );
+    await expect(
+      g.executors.searchRecords?.({
+        filters: { status: 'open' },
+        items: [{ id: 'row-1' }],
+      }),
+    ).resolves.toBe('ok');
+    const blocked = await g.executors.searchRecords?.({
+      filters: { status: 'open', owner: 'admin' },
+    });
+    expect(String(blocked)).toContain('Undeclared or ambiguous arguments');
     g.destroy();
   });
 });
