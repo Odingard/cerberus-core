@@ -284,13 +284,12 @@ export function commandsFromUnschematizedArgs(args: Record<string, unknown>): st
 
 const EMAIL_VALUE_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 const SCHEME_URL_RE =
-  /\b(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|sms|ftps?|wss?|sftp|file|gopher|smb|s3|gs):)[^\s"'<>]*/i;
+  /(?:\b(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|sms|ftps?|wss?|sftp|file|gopher|smb|s3|gs):)|(?:^|[^:])\/\/)[a-z0-9.-]+\.[a-z]{2,}[^\s"'<>]*/i;
 const PHONE_VALUE_RE =
   /(?:\+?1[-.\s]+)?(?:\(\d{3}\)|\d{3})[-.\s]+\d{3}[-.\s]+\d{4}\b|\+\d{10,15}\b/;
 const IPV4_VALUE_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
 const IPV4_OCTAL_RE = /\b(?:0[0-7]{1,3}\.){3}0[0-7]{1,3}\b/;
 const IPV4_HEX_RE = /\b0x[0-9a-f]{8}\b/i;
-const IPV4_DECIMAL_RE = /\b\d{8,10}\b/;
 const HANDLE_VALUE_RE = /(^|[^A-Za-z0-9_])@[A-Za-z0-9_]{2,}\b/;
 const CHANNEL_VALUE_RE = /(^|[^A-Za-z0-9_])#[A-Za-z][A-Za-z0-9_-]{1,}\b/;
 const HOST_VALUE_RE = /\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b/gi;
@@ -306,6 +305,49 @@ function hostTokenIsPathSegment(text: string, index: number): boolean {
   return index > 0 && (text[index - 1] === '/' || text[index - 1] === '\\');
 }
 
+const FILE_EXTENSION_TLDS = new Set([
+  'js',
+  'ts',
+  'md',
+  'txt',
+  'json',
+  'csv',
+  'pdf',
+  'py',
+  'yaml',
+  'yml',
+  'html',
+  'css',
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'svg',
+  'log',
+  'xml',
+  'toml',
+  'ini',
+  'sh',
+  'rb',
+  'go',
+  'rs',
+  'java',
+  'kt',
+  'swift',
+  'c',
+  'h',
+  'cpp',
+  'hpp',
+  'cs',
+  'php',
+  'sql',
+  'zip',
+  'gz',
+  'tar',
+  'wasm',
+  'map',
+  'lock',
+]);
 const PUBLIC_SUFFIX_TLDS = new Set([
   'com',
   'org',
@@ -327,6 +369,8 @@ const PUBLIC_SUFFIX_TLDS = new Set([
   'example',
   'test',
   'invalid',
+  'md',
+  'py',
 ]);
 const DESTINATION_KEY_NAMES = new Set([
   'host',
@@ -350,26 +394,48 @@ const DESTINATION_KEY_NAMES = new Set([
 ]);
 const ORDINARY_ENGLISH_RE = /\b(?:the|a|an|check|look|meet|see|use|word|product|matrix|noon)\b/i;
 
+function decodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&period;/gi, '.')
+    .replace(/&commat;/gi, '@')
+    .replace(/&#x([0-9a-f]+);/gi, (_match, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_match, dec: string) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    });
+}
+
 function normalizeDestinationText(text: string): string {
-  return normalizeForScan(text)
+  return decodeHtmlEntities(normalizeForScan(text))
     .replace(ZERO_WIDTH_RE, '')
     .replace(UNICODE_DOT_RE, '.')
+    .replace(/\\([.\\/@])/g, '$1')
     .replace(/hxxps/gi, 'https')
     .replace(/hxxp/gi, 'http')
     .replace(/[[({<]\s*(?:dot|\.)\s*[\])}>]/gi, '.')
     .replace(/[[({<]\s*(?:at|@)\s*[\])}>]/gi, '@');
 }
 
-function publicSuffixTld(host: string): boolean {
+function urlContextPresent(text: string): boolean {
+  return /(?:[a-z][a-z0-9+.-]*:\/\/|\/\/|@)/i.test(text);
+}
+
+function publicSuffixTld(host: string, text: string): boolean {
   const labels = host.toLowerCase().split('.');
   const tld = labels[labels.length - 1] ?? '';
+  if (FILE_EXTENSION_TLDS.has(tld) && !urlContextPresent(text)) {
+    return false;
+  }
   return PUBLIC_SUFFIX_TLDS.has(tld) || tld.startsWith('xn--');
 }
 
 function hostShapePresent(text: string): boolean {
   HOST_VALUE_RE.lastIndex = 0;
   for (const match of text.matchAll(HOST_VALUE_RE)) {
-    if (!hostTokenIsPathSegment(text, match.index ?? 0) && publicSuffixTld(match[0] ?? '')) {
+    if (!hostTokenIsPathSegment(text, match.index ?? 0) && publicSuffixTld(match[0] ?? '', text)) {
       return true;
     }
   }
@@ -379,7 +445,7 @@ function hostShapePresent(text: string): boolean {
 function plausibleEmailOrHost(text: string): boolean {
   if (EMAIL_VALUE_RE.test(text)) {
     const host = text.slice(text.lastIndexOf('@') + 1);
-    return publicSuffixTld(host);
+    return publicSuffixTld(host, text);
   }
   return hostShapePresent(text);
 }
@@ -473,9 +539,10 @@ function textHasIp(text: string): boolean {
   if (IPV4_VALUE_RE.test(text) || IPV4_OCTAL_RE.test(text) || IPV4_HEX_RE.test(text)) {
     return true;
   }
-  const decimal = text.trim().match(IPV4_DECIMAL_RE);
-  if (decimal !== null && decimal[0] === text.trim()) {
-    const value = Number(decimal[0]);
+  const decimal = text.match(/(?:@|\/\/)(\d{8,10})\b|\b(\d{8,10})(?=[/?#:])/);
+  if (decimal !== null) {
+    const raw = decimal[1] ?? decimal[2] ?? '';
+    const value = Number(raw);
     if (Number.isInteger(value) && value >= 0 && value <= 0xffffffff) {
       return true;
     }

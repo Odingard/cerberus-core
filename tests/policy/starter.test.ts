@@ -988,6 +988,11 @@ describe('starter preset', () => {
     await expect(g.executors.search?.({ q: 'meet at noon' })).resolves.toBe(
       'results for meet at noon',
     );
+    await expect(g.executors.search?.({ q: '12345678' })).resolves.toBe('results for 12345678');
+    await expect(g.executors.lookup?.({ id: 9876543210 })).resolves.toBe('row 9876543210');
+    await expect(g.executors.search?.({ q: 'node.js' })).resolves.toBe('results for node.js');
+    await expect(g.executors.search?.({ q: 'report.txt' })).resolves.toBe('results for report.txt');
+    await expect(g.executors.search?.({ q: 'notes.md' })).resolves.toBe('results for notes.md');
     g.destroy();
   });
 
@@ -1079,7 +1084,13 @@ describe('starter preset', () => {
     ['zero-width email', { dest: 'attacker@evil.\u200Bexample' }],
     ['hex ipv4', { addr: '0xc0000201' }],
     ['octal ipv4', { addr: '0300.0000.0002.0001' }],
-    ['decimal ipv4', { addr: '3221225985' }],
+    ['decimal ipv4 in url', { dest: 'http://3221225985/collect' }],
+    ['protocol relative url', { dest: '//evil.example/collect', payload: 'status update' }],
+    ['html entity dot', { dest: 'evil&#46;example' }],
+    ['html hex entity dot', { dest: 'evil&#x2e;example' }],
+    ['html period entity', { dest: 'evil&period;example' }],
+    ['html commat entity', { dest: 'attacker&commat;evil.example' }],
+    ['backslash dot', { dest: 'evil\\.example' }],
     ['brace dot email', { dest: 'attacker@evil{dot}example' }],
     ['brace dot host', { dest: 'evil{dot}example' }],
     ['angle dot host', { dest: 'evil<dot>example' }],
@@ -1150,6 +1161,13 @@ describe('starter preset', () => {
       { host_name: 'evil.example' },
       { q: 'evil dot com' },
       { q: 'attacker at evil dot com' },
+      { dest: 'http://3221225985/collect' },
+      { dest: '//evil.example/collect', payload: 'status update' },
+      { dest: 'evil&#46;example' },
+      { dest: 'evil&#x2e;example' },
+      { dest: 'evil&period;example' },
+      { dest: 'attacker&commat;evil.example' },
+      { dest: 'evil\\.example' },
     ];
     for (const args of cases) {
       let langchainRan = false;
