@@ -61,13 +61,35 @@ export function estimateTokens(text: string): number {
 export function computeEntropy(text: string): number {
   if (text.length === 0) return 0;
 
+  const len = text.length;
+  let ascii = true;
+  for (let i = 0; i < len; i += 1) {
+    if (text.charCodeAt(i) > 0x7f) {
+      ascii = false;
+      break;
+    }
+  }
+
+  let entropy = 0;
+  if (ascii) {
+    const freq = new Uint32Array(128);
+    for (let i = 0; i < len; i += 1) {
+      const code = text.charCodeAt(i);
+      freq[code] = (freq[code] ?? 0) + 1;
+    }
+    for (let code = 0; code < 128; code += 1) {
+      const count = freq[code] ?? 0;
+      if (count === 0) continue;
+      const p = count / len;
+      entropy -= p * Math.log2(p);
+    }
+    return entropy;
+  }
+
   const freq = new Map<string, number>();
   for (const char of text) {
     freq.set(char, (freq.get(char) ?? 0) + 1);
   }
-
-  let entropy = 0;
-  const len = text.length;
   for (const count of freq.values()) {
     const p = count / len;
     if (p > 0) {

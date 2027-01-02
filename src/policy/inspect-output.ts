@@ -8,6 +8,7 @@
 
 import type { DetectionSession } from '../engine/session.js';
 import { destinationIsAuthorized } from './destination.js';
+import { LruByteCache, utf16Bytes } from './lru-byte-cache.js';
 import {
   egressTargetContainsPrivateValues,
   expandEgressTarget,
@@ -225,20 +226,50 @@ function replaceMarkdownUnits(
   return out;
 }
 
+const NEEDLE_RE = new LruByteCache<RegExp>({
+  maxEntries: 1024,
+  maxBytes: 256 * 1024,
+  maxKeyChars: 256,
+});
+const DIGIT_GAP_RE = new LruByteCache<RegExp>({
+  maxEntries: 1024,
+  maxBytes: 256 * 1024,
+  maxKeyChars: 256,
+});
+
+function needlePattern(needle: string): RegExp {
+  const cached = NEEDLE_RE.get(needle);
+  if (cached !== undefined) {
+    cached.lastIndex = 0;
+    return cached;
+  }
+  const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig');
+  NEEDLE_RE.set(needle, pattern, utf16Bytes(pattern.source));
+  return pattern;
+}
+
+function digitGapPattern(digits: string): RegExp {
+  const cached = DIGIT_GAP_RE.get(digits);
+  if (cached !== undefined) {
+    cached.lastIndex = 0;
+    return cached;
+  }
+  const pattern = new RegExp(digits.split('').join('\\D*'), 'g');
+  DIGIT_GAP_RE.set(digits, pattern, utf16Bytes(pattern.source));
+  return pattern;
+}
+
 function stripResidualPrivateFragments(text: string, session: InspectOutputSession): string {
   const sets = privateValueSets(session);
   let cleaned = text;
   for (const value of [...sets.privileged, ...sets.priv]) {
     const needle = value.trim();
     if (needle.length >= 4 && cleaned.toLowerCase().includes(needle.toLowerCase())) {
-      cleaned = cleaned.replace(
-        new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'),
-        '',
-      );
+      cleaned = cleaned.replace(needlePattern(needle), '');
     }
     const digits = needle.replace(/\D/g, '');
     if (digits.length >= 9) {
-      const formatted = new RegExp(digits.split('').join('\\D*'), 'g');
+      const formatted = digitGapPattern(digits);
       cleaned = cleaned.replace(formatted, '');
       const tail = digits.slice(-4);
       if (tail.length === 4 && cleaned.includes(tail)) {

@@ -33,11 +33,20 @@ const SECRET_PATTERNS: readonly SecretPattern[] = [
   },
 ];
 
+const SECRET_PREFILTER = new RegExp(
+  SECRET_PATTERNS.map((entry) => `(?:${entry.pattern.source})`).join('|'),
+  'i',
+);
+
 /**
  * Scan text for secret patterns. Returns a map of secret type → matched values.
  */
 export function detectSecrets(text: string): Map<string, string[]> {
   const results = new Map<string, string[]>();
+  SECRET_PREFILTER.lastIndex = 0;
+  if (!SECRET_PREFILTER.test(text)) {
+    return results;
+  }
 
   for (const { type, pattern } of SECRET_PATTERNS) {
     // Reset regex state for each scan

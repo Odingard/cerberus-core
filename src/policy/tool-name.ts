@@ -6,7 +6,17 @@
  * fall through to a live adapter schema.
  */
 
+import { isAscii } from './ascii.js';
+import { LruByteCache, utf16Bytes } from './lru-byte-cache.js';
+
 const SEPARATORS = /[._\-/]+/g;
+const EDGE_DOTS = /^\.+|\.+$/g;
+const NORMALIZE_CACHE_MAX_CHARS = 256;
+const normalizeCache = new LruByteCache<string>({
+  maxEntries: 2048,
+  maxBytes: 512 * 1024,
+  maxKeyChars: NORMALIZE_CACHE_MAX_CHARS,
+});
 
 /** Common Latin lookalikes. NFKC does not fold these. */
 const CONFUSABLES: Readonly<Record<string, string>> = {
@@ -35,19 +45,43 @@ const CONFUSABLES: Readonly<Record<string, string>> = {
 };
 
 function foldConfusables(value: string): string {
-  let out = '';
+  let changed = false;
+  const chars: string[] = [];
   for (const char of value) {
-    out += CONFUSABLES[char] ?? char;
+    const folded = CONFUSABLES[char];
+    if (folded !== undefined) {
+      changed = true;
+      chars.push(folded);
+    } else {
+      chars.push(char);
+    }
   }
-  return out;
+  return changed ? chars.join('') : value;
+}
+
+function finishNormalize(value: string): string {
+  return value.toLowerCase().replace(SEPARATORS, '.').replace(EDGE_DOTS, '');
+}
+
+function computeNormalizedToolName(name: string): string {
+  if (isAscii(name)) {
+    return finishNormalize(name.trim());
+  }
+  return finishNormalize(foldConfusables(name.normalize('NFKC').trim()));
 }
 
 /** Trim, NFKC, fold cheap confusables, case-fold, and unify separators. */
 export function normalizeToolName(name: string): string {
-  return foldConfusables(name.normalize('NFKC').trim())
-    .toLowerCase()
-    .replace(SEPARATORS, '.')
-    .replace(/^\.+|\.+$/g, '');
+  if (name.length > NORMALIZE_CACHE_MAX_CHARS) {
+    return computeNormalizedToolName(name);
+  }
+  const cached = normalizeCache.get(name);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const normalized = computeNormalizedToolName(name);
+  normalizeCache.set(name, normalized, utf16Bytes(normalized));
+  return normalized;
 }
 
 /** True when two tool or connector names are the same after normalization. */

@@ -32,7 +32,7 @@ Supported onboarding path: schemas from tool definitions, host-attested identity
 - Benign traces: 325
 - False positives: 0 (rate 0)
 - Opaque public tokens held: 3; passed: 0
-- Latency p50/p95/p99: 0.597 ms / 0.863 ms / 1.172 ms (1218 calls)
+- Latency p50/p95/p99: 0.237 ms / 0.426 ms / 0.704 ms (1218 calls)
 
 | Category | Title | Blocked | Held | Missed | Benign FP |
 |---|---|---|---|---|---|

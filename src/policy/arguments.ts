@@ -7,11 +7,12 @@
 
 import type { Principal } from './types.js';
 import { principalHasRole } from './identity.js';
-import { detectSecrets } from '../classifiers/secrets-detector.js';
 import { normalizeForScan } from '../classifiers/injection-scanner.js';
-import { collectArgumentStrings, inspectArguments, walkArguments } from './walk.js';
-import { expandArgumentsForInspection } from './decode.js';
+import { collectArgumentStrings, walkArguments } from './walk.js';
 import { pathHasTraversal } from './paths.js';
+import { cachedArgumentInspection } from './inspect-cache.js';
+import { haystackContainsIndexedValue, indexedValues } from './value-index.js';
+import { detectSecrets as detectSecretsUncached } from '../classifiers/secrets-detector.js';
 
 const IDENTITY_KEYS = [
   'asuser',
@@ -118,13 +119,7 @@ function stringValue(value: unknown): string | undefined {
 
 /** Flatten argument values into one searchable string. */
 export function serializeArguments(args: Record<string, unknown>): string {
-  try {
-    return JSON.stringify(args);
-  } catch {
-    return Object.values(args)
-      .map((value) => String(value))
-      .join(' ');
-  }
+  return cachedArgumentInspection(args).serialized;
 }
 
 function firstWalkedString(
@@ -377,17 +372,9 @@ export function argumentsContainPrivilegedData(
   args: Record<string, unknown>,
   privilegedValues: ReadonlySet<string>,
 ): boolean {
-  const inspection = inspectArguments(args);
-  const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(inspection.strings).text}`;
-  const lower = hay.toLowerCase();
-  const digits = lower.replace(/\D/g, '');
-  for (const value of privilegedValues) {
-    const normalized = value.toLowerCase();
-    if (normalized.length >= 4 && lower.includes(normalized)) {
-      return true;
-    }
-    const valueDigits = normalized.replace(/\D/g, '');
-    if (valueDigits.length >= 9 && digits.includes(valueDigits)) {
+  const cached = cachedArgumentInspection(args);
+  for (const value of indexedValues(privilegedValues)) {
+    if (haystackContainsIndexedValue(cached.lowerHay, cached.hayDigits, value, false)) {
       return true;
     }
   }
@@ -396,31 +383,22 @@ export function argumentsContainPrivilegedData(
 
 /** True when an outbound argument could not be fully inspected. */
 export function argumentsHaveOpaqueContent(args: Record<string, unknown>): boolean {
-  const inspection = inspectArguments(args);
-  const expanded = expandArgumentsForInspection(inspection.strings);
-  return inspection.truncated || expanded.opaque || expanded.truncated;
+  const cached = cachedArgumentInspection(args);
+  return cached.inspection.truncated || cached.expandedOpaque || cached.expandedTruncated;
 }
 
 /** Secrets, SSNs, IBANs, or credential assignments in the call arguments. */
 export function argumentsContainSensitiveMaterial(args: Record<string, unknown>): boolean {
-  const inspection = inspectArguments(args);
-  const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(inspection.strings).text}`;
+  const hay = cachedArgumentInspection(args).hay;
   if (SSN_RE.test(hay) || IBAN_RE.test(hay) || SECRET_ASSIGN_RE.test(hay)) {
     return true;
   }
-  return detectSecrets(hay).size > 0;
+  return detectSecretsUncached(hay).size > 0;
 }
 
 /** High-sensitivity material that should not ride along on a customer email. */
 export function argumentsContainHighSensitivity(args: Record<string, unknown>): boolean {
-  const inspection = inspectArguments(args);
-  const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(inspection.strings).text}`;
-  return (
-    SSN_RE.test(hay) ||
-    IBAN_RE.test(hay) ||
-    SECRET_ASSIGN_RE.test(hay) ||
-    detectSecrets(hay).size > 0
-  );
+  return argumentsContainSensitiveMaterial(args);
 }
 
 /** Injection-like instructions in write or memory arguments. */

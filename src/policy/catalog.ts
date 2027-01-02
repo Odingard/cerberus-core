@@ -8,7 +8,7 @@
 
 import type { ToolPolicySchema } from './schema.js';
 import { DEFAULT_CUSTOMER_VISIBLE_FIELDS } from './customer-self.js';
-import { toolNamesMatch } from './tool-name.js';
+import { normalizeToolName, toolNamesMatch } from './tool-name.js';
 
 export interface ConnectorCatalogEntry extends ToolPolicySchema {
   readonly connectorId: string;
@@ -180,11 +180,29 @@ export interface McpServerPin {
   readonly attestation: string;
 }
 
+let catalogIndex: Map<string, ConnectorCatalogEntry[]> | undefined;
+
+function catalogEntriesByNormalizedName(): Map<string, ConnectorCatalogEntry[]> {
+  if (catalogIndex !== undefined) {
+    return catalogIndex;
+  }
+  const index = new Map<string, ConnectorCatalogEntry[]>();
+  for (const entry of CONNECTOR_CATALOG) {
+    const key = normalizeToolName(`${entry.connectorId}.${entry.operation}`);
+    const list = index.get(key);
+    if (list === undefined) {
+      index.set(key, [entry]);
+    } else {
+      list.push(entry);
+    }
+  }
+  catalogIndex = index;
+  return index;
+}
+
 /** Catalog row whose connector.operation name matches after normalization. */
 export function catalogEntryForToolName(toolName: string): ConnectorCatalogEntry | undefined {
-  const matches = CONNECTOR_CATALOG.filter((entry) =>
-    toolNamesMatch(`${entry.connectorId}.${entry.operation}`, toolName),
-  );
+  const matches = catalogEntriesByNormalizedName().get(normalizeToolName(toolName)) ?? [];
   return matches.length === 1 ? matches[0] : undefined;
 }
 

@@ -11,6 +11,7 @@ import type { DetectionSession } from '../engine/session.js';
 import { DEFAULT_CUSTOMER_VISIBLE_FIELDS } from './customer-self.js';
 import { destinationIsAuthorized, destinationIsConfirmedContact } from './destination.js';
 import { resolveToolSchema } from './resolve-schema.js';
+import { LruByteCache, utf16Bytes } from './lru-byte-cache.js';
 import { destinationsFromSchema, resolvedArgumentRole } from './schema.js';
 import type {
   DestinationRedactionRule,
@@ -163,6 +164,23 @@ function mapSpanToOriginal(
 
 function digitsOnly(value: string): string {
   return (isAscii(value) ? value : normalizeForDetection(value).text).replace(/\D/g, '');
+}
+
+const DIGIT_GAP_RE = new LruByteCache<RegExp>({
+  maxEntries: 1024,
+  maxBytes: 256 * 1024,
+  maxKeyChars: 256,
+});
+
+function digitGapPattern(digits: string): RegExp {
+  const cached = DIGIT_GAP_RE.get(digits);
+  if (cached !== undefined) {
+    cached.lastIndex = 0;
+    return cached;
+  }
+  const pattern = new RegExp(digits.split('').join('\\D*'), 'g');
+  DIGIT_GAP_RE.set(digits, pattern, utf16Bytes(pattern.source));
+  return pattern;
 }
 
 function enabledEntities(config: RedactionConfig | undefined): ReadonlySet<RedactableEntityType> {
@@ -580,7 +598,7 @@ function collectSessionSpans(
     const digits = digitsOnly(needle);
     if (digits.length >= 9) {
       if (hayDigits.includes(digits)) {
-        const formatted = new RegExp(digits.split('').join('\\D*'), 'g');
+        const formatted = digitGapPattern(digits);
         let match = formatted.exec(normalized.text);
         while (match !== null) {
           const mapped = mapSpanToOriginal(

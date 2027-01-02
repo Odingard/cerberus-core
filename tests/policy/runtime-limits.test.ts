@@ -280,6 +280,36 @@ describe('runtime limits', () => {
     expect(later.allowed).toBe(true);
   });
 
+  it('prunes expired limit events even when the store is not chronological', async () => {
+    const { applyLimitConsume, resolveRuntimeLimits } = await import('../../src/policy/limits.js');
+    const limits = resolveRuntimeLimits({
+      policy: { limits: { maxCalls: 10, windowMs: 30_000 } },
+    });
+    const result = applyLimitConsume(
+      {
+        events: [
+          {
+            at: 50_000,
+            calls: 1,
+            spend: 0,
+            financialTransactions: 0,
+            subAgents: 0,
+          },
+          {
+            at: 10_000,
+            calls: 9,
+            spend: 0,
+            financialTransactions: 0,
+            subAgents: 0,
+          },
+        ],
+      },
+      { scopeKey: 't', limits, now: 70_000, calls: 1 },
+    );
+    expect(result.allowed).toBe(true);
+    expect(result.reason).toBeUndefined();
+  });
+
   it('rejects invalid limit configuration', () => {
     expect(() =>
       guard(
