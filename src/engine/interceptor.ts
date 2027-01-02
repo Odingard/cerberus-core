@@ -64,6 +64,7 @@ import { applyPreExecutionGate } from './pre-execution.js';
 import type { IsolationLevel, PolicyDecision } from '../policy/types.js';
 import { resolveToolSchema } from '../policy/resolve-schema.js';
 import { toolNamesMatch } from '../policy/tool-name.js';
+import { recordObservedFetchHosts } from '../policy/url-egress.js';
 import { isLegacyPreset, resolvePreset } from '../policy/defaults.js';
 import type { TrustOverride } from '../types/config.js';
 
@@ -593,6 +594,7 @@ export function interceptToolCall(
 
       const rawResult = await executor(executionArgs);
       const result = await collectToolResult(rawResult, config);
+      recordObservedFetchHosts(session, executionArgs, resolveToolSchema(toolName, config.policy));
 
       const responseSignals = inspectResponse({ ...ctx, toolResult: result });
       if (releasedByApproval) {
@@ -787,6 +789,11 @@ export function interceptToolCall(
       session,
       outboundTools,
       config.authorizedDestinations,
+    );
+    recordObservedFetchHosts(
+      session,
+      policyGate.executionArgs,
+      resolveToolSchema(toolName, config.policy),
     );
     if (l3Signal) {
       signals.push(l3Signal);

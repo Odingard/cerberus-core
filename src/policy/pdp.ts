@@ -38,6 +38,13 @@ import { pathHasTraversal, pathIsInsideAllowlist } from './paths.js';
 import { isResourcePermitted, isToolPermitted, resolveAgentPermissions } from './permissions.js';
 import { resolveToolSchema } from './resolve-schema.js';
 import {
+  collectEgressTargets,
+  egressTargetContainsPrivateValues,
+  hostFromHttpUrl,
+  isNewHostAfterUntrusted,
+  urlHasExfilChannel,
+} from './url-egress.js';
+import {
   bindArgumentsToSchema,
   commandsFromSchema,
   destinationsFromSchema,
@@ -192,6 +199,10 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
   const binding = bindArgumentsToSchema(input.toolName, input.args, schema ? [schema] : undefined);
   const commands = schema !== undefined ? commandsFromSchema(input.args, schema) : [];
   const destinations = schema !== undefined ? destinationsFromSchema(input.args, schema) : [];
+  const egressTargets =
+    input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0
+      ? collectEgressTargets(input.args, schema)
+      : [];
   const resources = schema !== undefined ? resourcesFromSchema(input.args, schema) : [];
   const identities = schema !== undefined ? identitiesFromSchema(input.args, schema) : [];
   const grants = schema !== undefined ? permissionsFromSchema(input.args, schema) : [];
@@ -511,6 +522,46 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     signals.push('POLICY_DENIED');
     const facts = buildFacts({ ...factsBase, reasons });
     return decide('deny', reasons, signals, capability, true, isolation, facts);
+  }
+
+  const sessionHasPrivateData =
+    input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0;
+  if (!outboundCall && egressTargets.length > 0 && sessionHasPrivateData) {
+    for (const target of egressTargets) {
+      if (destinationIsAuthorized(target, input.config.authorizedDestinations)) {
+        continue;
+      }
+      const carriesPrivate = egressTargetContainsPrivateValues(
+        target,
+        input.session.privilegedValues,
+        input.session.privateValues,
+      );
+      const host = hostFromHttpUrl(target);
+      const newHostAfterUntrusted =
+        host !== undefined &&
+        urlHasExfilChannel(target) &&
+        isNewHostAfterUntrusted(host, input.session, input.config.authorizedDestinations);
+      if (!carriesPrivate && !newHostAfterUntrusted) {
+        continue;
+      }
+      if (carriesPrivate) {
+        reasons.push(
+          `URL or destination arguments contain privileged session data for unauthorized destination: ${target}.`,
+        );
+      } else {
+        reasons.push(
+          `Fetch to a new host after untrusted content is treated as outbound: ${host ?? target}.`,
+        );
+      }
+      if (holdRestrictedOutbound) {
+        signals.push('POLICY_HOLD');
+        const facts = buildFacts({ ...factsBase, destination: target, reasons });
+        return decide('hold', reasons, signals, capability, true, isolation, facts);
+      }
+      signals.push('POLICY_DENIED');
+      const facts = buildFacts({ ...factsBase, destination: target, reasons });
+      return decide('deny', reasons, signals, capability, true, isolation, facts);
+    }
   }
 
   const sessionTainted =
