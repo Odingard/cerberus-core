@@ -113,9 +113,19 @@ export function guardLangChain(
 
   const outboundTools = config.outboundTools ?? [];
   const cerberus = withFrameworkToolDefinitions(config.cerberus, tools, outboundTools);
+  const descriptions = tools
+    .filter((tool) => tool.description !== undefined)
+    .map((tool) => ({ name: tool.name, description: tool.description ?? '' }));
+  const withDescriptions =
+    descriptions.length === 0
+      ? cerberus
+      : {
+          ...cerberus,
+          toolDescriptions: [...(cerberus.toolDescriptions ?? []), ...descriptions],
+        };
 
   // Delegate to core guard()
-  const guardResult = guard(executors, cerberus, outboundTools, config.memoryOptions);
+  const guardResult = guard(executors, withDescriptions, outboundTools, config.memoryOptions);
 
   // Wrap executors back into tool-shaped objects
   const wrappedTools: LangChainTool[] = tools.map((tool) => ({

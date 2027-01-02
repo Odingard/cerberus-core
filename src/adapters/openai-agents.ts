@@ -18,6 +18,7 @@ import { guard } from '../middleware/wrap.js';
 import type { MemoryGuardOptions } from '../middleware/wrap.js';
 import { evaluatePolicyAsync } from '../policy/pdp.js';
 import { resolveCapabilityClass } from '../policy/classify.js';
+import { assessRisk } from '../engine/correlation.js';
 import { classifyDataSource } from '../layers/l1-classifier.js';
 import { tagTokenProvenance, treatsAsUntrustedForL2 } from '../layers/l2-tagger.js';
 import { effectiveTrustOverrides } from '../engine/interceptor.js';
@@ -111,7 +112,17 @@ export function createCerberusGuardrail(
       })),
     outboundTools,
   );
-  const starter = applyStarterOnboarding(Object.keys(config.tools), withDefinitions, outboundTools);
+  const descriptions = Object.fromEntries(
+    (config.toolDefinitions ?? [])
+      .filter((tool) => tool.description !== undefined)
+      .map((tool) => [tool.name, tool.description ?? '']),
+  );
+  const starter = applyStarterOnboarding(
+    Object.keys(config.tools),
+    withDefinitions,
+    outboundTools,
+    descriptions,
+  );
   const cerberus = starter.config;
   const effectiveOutbound = starter.outboundTools;
   const guardResult = guard(config.tools, cerberus, effectiveOutbound, config.memoryOptions);
@@ -140,12 +151,15 @@ export function createCerberusGuardrail(
         : {}),
       ...(cerberus.trustOverrides !== undefined ? { trustOverrides: cerberus.trustOverrides } : {}),
     });
+    const sessionSignals = [...guardResult.session.signalsByTurn.values()].flat();
+    const assessment = assessRisk('inspect', [], cerberus, sessionSignals);
     const decision = await evaluatePolicyAsync({
       toolName: context.toolName,
       args: context.toolInput,
       outboundTools: effectiveOutbound,
       session: guardResult.session,
       config: cerberus,
+      assessment,
     });
     // The SDK runs the original arguments after this check. A redact decision
     // cannot rewrite those arguments here, so the tripwire stays closed.

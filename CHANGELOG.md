@@ -30,7 +30,10 @@ follows [Semantic Versioning](https://semver.org/).
   userinfo, query values, env assignments, and other config strings are omitted.
 - Opt-in `starter` preset for zero-config onboarding: inferred tool roles,
   schemas from framework tool definitions, and `localDeveloperIdentity()`.
-  The default preset for `guard()` and `autoGuard()` remains `protect`.
+  Unknown-role tools fail safe and are denied after private data and
+  untrusted content are both present. The default preset for `guard()` and
+  `autoGuard()` remains `protect`. Split adapter sessions and paraphrased
+  outbound bodies remain a known limit in both presets.
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
   Destination rules can redact one sink and allow another. Audit records keep
@@ -57,9 +60,6 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Default `guard()` preset is `starter` instead of `protect`. Explicit
-  `preset: 'protect'` keeps the previous fail-closed schema and identity
-  checks.
 - Injection detection reads text as a model would (invisible, tag, and
   full-width characters) and covers more phrasings.
 

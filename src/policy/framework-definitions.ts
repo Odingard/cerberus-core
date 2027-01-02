@@ -45,6 +45,7 @@ function capabilityFor(
     if (inferred !== 'unclassified') {
       return inferred;
     }
+    return 'unclassified';
   }
   return undefined;
 }

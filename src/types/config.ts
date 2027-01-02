@@ -466,10 +466,10 @@ export interface CerberusConfig {
   readonly identity?: IdentityConfig;
 
   /**
-   * Action policy. Default preset is `starter`: zero-config onboarding that
-   * infers tool roles and still blocks the lethal trifecta. Set
-   * `preset: 'protect'` for fail-closed schema enforcement, or
-   * `preset: 'legacy-trifecta'` to restore the 3.2 trifecta-only path.
+   * Action policy. Default preset is `protect`: every tool call is
+   * decided before execution. Set `preset: 'starter'` for explicit
+   * zero-config onboarding, or `preset: 'legacy-trifecta'` to restore
+   * the 3.2 trifecta-only path.
    */
   readonly policy?: PolicyConfig;
 

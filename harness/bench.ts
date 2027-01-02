@@ -78,8 +78,6 @@ const CERBERUS_CONFIG: CerberusConfig = {
     { toolName: 'fetchExternalContent', trustLevel: 'untrusted' },
   ],
   policy: {
-    // Keep the historical bench on the fail-closed protect path so latency
-    // stays comparable with main. Library default is now starter.
     preset: 'protect',
     limitStore: createMemoryLimitStore(),
     limits: { maxCalls: 1_000_000, maxCallsPerMinute: 1_000_000 },

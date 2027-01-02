@@ -4,9 +4,9 @@
 
 import type { PolicyConfig, PolicyPreset } from './types.js';
 
-/** Resolve the active preset. Default: starter. */
+/** Resolve the active preset. Default: protect. */
 export function resolvePreset(policy: PolicyConfig | undefined): PolicyPreset {
-  return policy?.preset ?? 'starter';
+  return policy?.preset ?? 'protect';
 }
 
 /** True when the starter onboarding preset is active. */
@@ -22,7 +22,7 @@ export function shouldHoldHighImpact(
   if (policy?.holdHighImpact !== undefined) {
     return policy.holdHighImpact;
   }
-  return preset === 'protect' || preset === 'strict';
+  return preset === 'protect' || preset === 'strict' || preset === 'starter';
 }
 
 /** Whether unisolated code execution may proceed without a hold. */

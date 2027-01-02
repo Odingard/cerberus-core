@@ -107,7 +107,11 @@ export {
   schemaFromToolDefinition,
   schemasFromToolDefinitions,
 } from './policy/declare.js';
-export { applyStarterOnboarding, localDeveloperIdentity } from './policy/starter.js';
+export {
+  applyStarterOnboarding,
+  localDeveloperIdentity,
+  destinationsFromUnschematizedArgs,
+} from './policy/starter.js';
 export type { StarterOnboarding } from './policy/starter.js';
 export type {
   DeclareToolPolicyInput,
@@ -171,7 +175,7 @@ export type {
   SessionSnapshotErrorCode,
 } from './engine/session-snapshot.js';
 
-// Zero-config onboarding: auto-wrap + auto-classify + starter enforcement.
+// Zero-config onboarding: auto-wrap + auto-classify. Default preset is protect.
 export { autoGuard } from './middleware/auto-guard.js';
 export type { AutoGuardOptions, AutoGuardResult } from './middleware/auto-guard.js';
 export {

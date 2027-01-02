@@ -223,7 +223,14 @@ export function guard(
   outboundTools: readonly string[] = [],
   memoryOptions?: MemoryGuardOptions,
 ): GuardResult {
-  const starter = applyStarterOnboarding(Object.keys(executors), config, outboundTools);
+  const starter = applyStarterOnboarding(
+    Object.keys(executors),
+    config,
+    outboundTools,
+    Object.fromEntries(
+      (config.toolDescriptions ?? []).map((entry) => [entry.name, entry.description]),
+    ),
+  );
   config = starter.config;
   outboundTools = starter.outboundTools;
   validateCerberusConfig(config, {

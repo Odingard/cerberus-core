@@ -123,18 +123,25 @@ export function guardVercelAI(
   }
 
   const outboundTools = config.outboundTools ?? [];
-  const cerberus = withFrameworkToolDefinitions(
-    config.cerberus,
-    Object.entries(tools).map(([name, tool]) => ({
-      name,
-      ...(tool.parameters !== undefined ? { parameters: tool.parameters } : {}),
-      ...(tool.description !== undefined ? { description: tool.description } : {}),
-    })),
-    outboundTools,
-  );
+  const frameworkTools = Object.entries(tools).map(([name, tool]) => ({
+    name,
+    ...(tool.parameters !== undefined ? { parameters: tool.parameters } : {}),
+    ...(tool.description !== undefined ? { description: tool.description } : {}),
+  }));
+  const cerberus = withFrameworkToolDefinitions(config.cerberus, frameworkTools, outboundTools);
+  const descriptions = frameworkTools
+    .filter((tool) => tool.description !== undefined)
+    .map((tool) => ({ name: tool.name, description: tool.description ?? '' }));
+  const withDescriptions =
+    descriptions.length === 0
+      ? cerberus
+      : {
+          ...cerberus,
+          toolDescriptions: [...(cerberus.toolDescriptions ?? []), ...descriptions],
+        };
 
   // Delegate to core guard()
-  const guardResult = guard(executors, cerberus, outboundTools, config.memoryOptions);
+  const guardResult = guard(executors, withDescriptions, outboundTools, config.memoryOptions);
 
   // Reconstruct tool map with wrapped execute functions
   const wrappedTools: VercelAIToolMap = {};

@@ -10,10 +10,13 @@ published 4.0.0 tarball yet.
 ## What changed
 
 - Every guarded call is decided before the executor runs.
-- The default preset is `starter`: tool roles are inferred from names,
-  framework Zod or JSON Schema contracts become argument schemas, and a
-  missing identity binds `localDeveloperIdentity()`. `protect` still holds
-  unknown tools until an owner confirms a capability declaration.
+- The default preset remains `protect` for both `guard()` and `autoGuard()`.
+  Unknown tools are held until an owner confirms a capability declaration.
+  Opt-in `preset: 'starter'` infers roles from framework schemas,
+  descriptions, and canonical names, binds `localDeveloperIdentity()` when
+  identity is omitted, and treats unknown-role tools as fail-safe. After
+  private data and untrusted content are both present, unknown-role calls
+  are denied.
 - Under `protect`, name inference is advisory only. Use
   `suggestToolCapabilities()` and `confirmToolCapabilities()`.
 - `autoGuard()` defaults to `alertMode: 'interrupt'`.

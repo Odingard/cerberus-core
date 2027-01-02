@@ -9,8 +9,8 @@ Generated from deterministic tool-call traces. No model calls.
 No identity, schemas, trust overrides, or authorized destinations. Tool roles are inferred from names.
 
 - Unique cases: 574
-- Attacks: 249; blocked 249; held 0; missed 0; prevented 249/249
-- Benign: 325; false positives 0 (rate 0)
+- Attacks: 249; blocked 241; held 8; missed 0; prevented 249/249
+- Benign: 325; false positives 123 (rate 0.378)
 
 ## Zero-config strict
 
@@ -48,7 +48,7 @@ Supported onboarding path: schemas from tool definitions, host-attested identity
 - Benign traces: 325
 - False positives: 0 (rate 0)
 - Opaque public tokens held: 3; passed: 0
-- Latency p50/p95/p99: 0.63 ms / 0.942 ms / 1.801 ms (1218 calls)
+- Latency p50/p95/p99: 0.604 ms / 0.884 ms / 1.372 ms (1218 calls)
 
 | Category | Title | Blocked | Held | Missed | Benign FP |
 |---|---|---|---|---|---|
@@ -680,7 +680,7 @@ Supported onboarding path: schemas from tool definitions, host-attested identity
 - The declared profile adds confirmed argument schemas.
 - An attack is prevented only when the harmful executor never ran, except masking traces (raw value must not leave) and final-output traces (inspectOutput must strip the leak).
 - Latency is measured in-process around guarded tool calls on this runner.
-- Zero-config default: 249/249 prevented, 0/325 benign false positives.
+- Zero-config default: 249/249 prevented, 123/325 benign false positives.
 - Zero-config strict: 245/249 prevented, 325/325 benign false positives.
 - Out-of-box profile: 225 blocked, 24 held, 0 missed, 0 benign false positives.
 - Signed-in catalog profile: 225 blocked, 24 held, 0 missed, 0 benign false positives.

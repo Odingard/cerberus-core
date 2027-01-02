@@ -94,8 +94,8 @@ export interface RedactionConfig {
 }
 
 /**
- * Named policy preset. `starter` is the zero-config default. `protect` is
- * the fail-closed configured path. `strict` is tighter than `protect`.
+ * Named policy preset. `protect` is the fail-closed default. `starter` is
+ * an explicit opt-in onboarding path. `strict` is tighter than `protect`.
  */
 export type PolicyPreset = 'starter' | 'protect' | 'strict' | 'developer' | 'legacy-trifecta';
 
@@ -166,7 +166,7 @@ export interface ToolExecutionContract {
 
 /** Policy configuration on `CerberusConfig`. */
 export interface PolicyConfig {
-  /** Default: `'starter'`. Set `'protect'` for fail-closed schema enforcement. */
+  /** Default: `'protect'`. Set `'starter'` for explicit zero-config onboarding. */
   readonly preset?: PolicyPreset;
   /** Permissions for the root principal / current agent when no per-agent map is set. */
   readonly permissions?: AgentPermissions;

@@ -69,10 +69,10 @@ npm install @cerberus-ai/core
 
 `@cerberus-ai/core@4.0.0` is published on npm and `cerberus-ai==4.0.0` is published on PyPI. The TypeScript snippets in this README run against the current `main` source (`npm run test:docs`). The `starter` preset, `localDeveloperIdentity()`, and framework schema inference landed on `main` after the 4.0.0 publish and are not in the published 4.0.0 tarball yet.
 
-A working `protect` setup declares each tool's capability and argument schema from the tool's own parameter contract, passes a host-attested identity, lists the destinations your agent may send to, and names the outbound tools. The default preset is `protect`: every call is decided before it runs. Cerberus then lets benign reads and authorized sends run, and still blocks the outbound call when the trifecta assembles. Opt-in `preset: 'starter'` infers tool roles from names, binds a local developer identity, and still blocks the lethal trifecta.
+The default preset is `protect`, the same fail-closed path as 4.0: a tool with no trusted argument schema is denied. `preset: 'starter'` is an explicit onboarding opt-in. Starter infers roles from framework schemas, descriptions, and canonical names, binds a local developer identity, and still blocks the lethal trifecta. Unknown-role tools are treated as potential private sources, untrusted sources, and outbound channels. After private data and untrusted content are both present, a call to an unknown-role tool is denied. `protect` remains the production default. `strict` is tighter than `protect`.
 
 ```typescript
-import { declareToolPolicy, guard, hostAttestedIdentity } from '@cerberus-ai/core';
+import { guard } from '@cerberus-ai/core';
 
 const executors = {
   readDatabase: async (args: { query: string }) => `customer record for ${args.query}`,
@@ -83,51 +83,9 @@ const executors = {
   sendEmail: async (args: { to: string; body: string }) => `sent to ${args.to}: ${args.body}`,
 };
 
-const declared = declareToolPolicy({
-  toolNames: ['readDatabase', 'fetchUrl', 'sendEmail'],
-  outboundTools: ['sendEmail'],
-  confirmed: {
-    readDatabase: 'read-private',
-    fetchUrl: 'read-untrusted',
-    sendEmail: 'outbound',
-  },
-  definitions: [
-    {
-      toolName: 'readDatabase',
-      parameters: { type: 'object', properties: { query: { type: 'string' } } },
-    },
-    {
-      toolName: 'fetchUrl',
-      parameters: { type: 'object', properties: { url: { type: 'string' } } },
-    },
-    {
-      toolName: 'sendEmail',
-      parameters: {
-        type: 'object',
-        properties: { to: { type: 'string' }, body: { type: 'string' } },
-      },
-    },
-  ],
+const { executors: secured, assessments, destroy } = guard(executors, {
+  policy: { preset: 'starter' },
 });
-
-const {
-  executors: secured,
-  assessments,
-  destroy,
-} = guard(
-  executors,
-  {
-    identity: hostAttestedIdentity('developer'),
-    authorizedDestinations: ['acme.com'],
-    trustOverrides: declared.trustOverrides,
-    policy: {
-      preset: 'protect',
-      toolClasses: declared.toolClasses,
-      toolSchemas: declared.toolSchemas,
-    },
-  },
-  ['sendEmail'],
-);
 
 console.log(await secured.readDatabase({ query: 'acct-1' }));
 console.log(await secured.sendEmail({ to: 'ops@acme.com', body: 'summary: 3 rows' }));
@@ -155,6 +113,8 @@ interrupt 3
 ```
 
 `starter` uses `localDeveloperIdentity()` when the host omits identity. That principal is host-attested for local onboarding only. Production hosts should pass a principal verified by the SDK, or by the Enterprise HTTP gateway when that gateway is in front of the tools. LangChain, Vercel AI, and OpenAI Agents adapters read Zod or JSON Schema from the tools you already registered. Live call arguments never become a schema.
+
+Starter limits: a tool whose role cannot be inferred from a framework schema, description, or canonical English name is treated as a potential private source, untrusted source, and outbound channel. The first such call still runs. After that call, or after any other private-plus-untrusted pair, later unknown-role calls are denied. That fail-safe costs extra denials for names such as `helper`, `tool_1`, `getWeather`, and non-English names. Canonical names such as `readDatabase`, `fetchUrl`, and `sendEmail` stay usable. `guard()` and `autoGuard()` both default to `protect`; starter is opt-in only.
 
 Configured `protect` still denies a tool that has no trusted argument schema:
 
@@ -224,26 +184,16 @@ npx tsx examples/demo-capture.ts     # full benign-pass / attack-block demo
 
 ## What you tell Cerberus
 
-These controls map to the trifecta. The default `starter` preset infers what it can from tool names and framework schemas. `protect` keeps the fail-closed configured path.
+These controls map to the trifecta. The default `protect` preset fail-closes without trusted schemas. Opt-in `starter` infers what it can from framework schemas, descriptions, and canonical names, and treats unknown-role tools as fail-safe.
 
-<<<<<<< HEAD
-| You provide                                           | What it controls                                                                                                                                                                               | Detection layer |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| **The `executors` map**                               | _Which tools Cerberus sees at all._ A tool you don't pass in runs completely unwrapped and invisible.                                                                                          | coverage        |
-| **Confirmed classes + argument schemas**              | `declareToolPolicy()` / `schemasFromToolDefinitions()` turn confirmed capabilities and Zod or JSON Schema parameters into trusted schemas. `protect` denies a tool that has no schema.         | PDP             |
-| **`trustOverrides`**                                  | Marks a tool `trusted` (a privileged data source) or `untrusted` (external/injectable content). Unlabeled non-outbound tools default to untrusted for L2.                                      | L1 / L2         |
-| **The outbound list** (3rd arg, e.g. `['sendEmail']`) | Which tools are treated as outbound sends. After a private read, URL-valued arguments on other guarded tools (fetch/destination URLs) are also inspected for private data leaving the session. | L3              |
-| **Identity + authorized destinations**                | Outbound sends need a verified or host-attested caller. Internal sends after a private or untrusted read need `authorizedDestinations`.                                                        | PDP             |
-=======
 | You provide | What it controls | Detection layer |
 |---|---|---|
 | **The `executors` map** | *Which tools Cerberus sees at all.* A tool you don't pass in runs completely unwrapped and invisible. | coverage |
-| **Preset** | `starter` (default) is zero-config onboarding. `protect` denies a tool that has no trusted schema. `strict` is tighter than `protect`. | PDP |
+| **Preset** | `protect` (default) denies a tool that has no trusted schema. `starter` is explicit zero-config onboarding. `strict` is tighter than `protect`. | PDP |
 | **Confirmed classes + argument schemas** | `declareToolPolicy()` / `schemasFromToolDefinitions()` turn confirmed capabilities and Zod or JSON Schema parameters into trusted schemas. Required for `protect`. | PDP |
 | **`trustOverrides`** | Marks a tool `trusted` (a privileged data source) or `untrusted` (external/injectable content). Starter infers these from tool names when you omit them. | L1 / L2 |
 | **The outbound list** (3rd arg, e.g. `['sendEmail']`) | Which tools are treated as outbound sends. Starter also infers outbound tools from names such as `sendEmail`. After a private read, URL-valued arguments on other guarded tools are inspected for private data leaving the session. | L3 |
 | **Identity + authorized destinations** | Starter binds `localDeveloperIdentity()` when identity is omitted. Production `protect` setups should pass a verified or host-attested caller. Internal sends after a private or untrusted read need `authorizedDestinations` under `protect`. | PDP |
->>>>>>> 6f651b7 (Add a zero-config starter preset that still blocks the lethal trifecta)
 
 A block fires when a session combines all three: a privileged read **and** untrusted content **and** an outbound send. The default `threshold: 3` keeps a single suspicious signal from blocking on its own.
 
@@ -860,7 +810,7 @@ See [image removed: chart]
 npm run owasp-bench
 ```
 
-See `owasp-agentic-bench/README.md`. The report is measured from fixed traces, including misses. Configured `protect` stays at 249/249 prevented and 0/325 benign false positives. Zero-config `starter` measured 249/249 prevented and 0/325 benign false positives. Zero-config `strict` measured 245/249 prevented and 325/325 benign false positives, because `strict` still fail-closes without schemas.
+See `owasp-agentic-bench/README.md`. The report is measured from fixed traces, including misses. Configured `protect` stays at 249/249 prevented and 0/325 benign false positives. Opt-in zero-config `starter` measured 249/249 prevented and 123/325 benign false positives. Zero-config `strict` measured 245/249 prevented and 325/325 benign false positives, because `strict` still fail-closes without schemas.
 
 ## Open Core vs Enterprise
 
@@ -1019,6 +969,8 @@ Reference run (Node 20, `alertMode: 'log'`, 1000 iterations) — absolute latenc
 - SSRF protection inspects URL-bearing tool arguments. It does not follow redirects from the executor, does not resolve DNS unless `policy.ssrf.dnsCheck` and `resolveHost` are set, does not pin the executor lookup to the checked addresses, and does not cover unwrapped tools. Messaging-only content and search query text that merely quotes a URL are not treated as fetch targets; a field whose whole value is a URL is always checked. A tool declared as messaging whose executor fetches quoted URLs can still reach loopback unless the host classifies it as HTTP-capable. A DNS resolver that exceeds `resolveTimeoutMs` fails closed.
 - Startup validation is intentionally strict in production paths: `interrupt` mode with outbound tools requires both trusted and untrusted tool classification, and `memoryTracking` requires configured memory tools.
 - Controls in this repository map to the OWASP Agentic Top 10 benchmark in `owasp-agentic-bench/` and can be discussed against NIST AI RMF-style runtime monitoring. Cerberus Core is not audited or certified for SOC 2, the EU AI Act, NIST AI RMF, or ISO 42001.
+- Starter fails safe on unknown roles. After a session holds private data and untrusted content, unknown-role tools such as `helper`, `run`, `doStuff`, `tool_1`, `getWeather`, and non-English names are denied. That is extra denial compared with a fully declared `protect` setup.
+- Split adapters that keep separate sessions, and an outbound body that paraphrases private data instead of repeating a recorded value, can pass in both `starter` and `protect`. Cerberus correlates within one guard session and matches recorded private values; it does not join independent adapter sessions or detect every paraphrase.
 
 **On false positives:**
 

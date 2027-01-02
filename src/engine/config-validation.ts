@@ -249,7 +249,7 @@ export function validateCerberusConfig(
     }
   }
 
-  const preset = config.policy?.preset ?? 'starter';
+  const preset = config.policy?.preset ?? 'protect';
   if (alertMode === 'interrupt' && outboundTools.length > 0 && preset === 'legacy-trifecta') {
     const hasTrusted = trustOverrides.some((override) => override.trustLevel === 'trusted');
 

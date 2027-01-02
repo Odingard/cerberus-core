@@ -7,8 +7,8 @@
  *   1. COVERAGE is automatic — every executor you pass is wrapped.
  *   2. CLASSIFICATION is inferred — each tool is labeled data-source / external-
  *      content / outbound from its name (+ optional description).
- *   3. It defaults to interrupt mode and the starter preset. Unknown tools
- *      stay reviewable; `protect` still holds them until an owner confirms.
+ *   3. It defaults to interrupt mode and the protect preset, same as
+ *      `guard()`. Pass `policy.preset: 'starter'` to opt into starter.
  *
  * You then review the table, correct any rows with `overrides` / `outboundTools`,
  * and flip `config.alertMode` to `'interrupt'` when you trust the classification.
@@ -96,8 +96,8 @@ function mergeOverrides(
  *   fetchWebPage:   async (a) => http.get(a.url),
  *   sendEmail:      async (a) => smtp.send(a),
  * });
- * // Prints an inferred table and enforces the starter preset. Switch to
- * // preset: 'protect' and confirm schemas before production.
+ * // Prints an inferred table and enforces the protect preset. Confirm
+ * // capability declarations with confirmToolCapabilities() before production.
  * ```
  */
 export function autoGuard(
@@ -134,7 +134,7 @@ export function autoGuard(
     ...options.config,
     trustOverrides,
     policy: {
-      preset: options.config?.policy?.preset ?? 'starter',
+      preset: options.config?.policy?.preset ?? 'protect',
       ...options.config?.policy,
       ...(inferredDefinitions.length > 0
         ? {

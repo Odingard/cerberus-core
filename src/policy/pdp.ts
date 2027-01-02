@@ -37,7 +37,8 @@ import {
 import { resolvePrincipal } from './identity.js';
 import { pathHasTraversal, pathIsInsideAllowlist } from './paths.js';
 import { isResourcePermitted, isToolPermitted, resolveAgentPermissions } from './permissions.js';
-import { resolveToolSchema } from './resolve-schema.js';
+import { resolveToolSchema, schemaTrustBoundaryFailed } from './resolve-schema.js';
+import { commandsFromUnschematizedArgs, destinationsFromUnschematizedArgs } from './starter.js';
 import { toolNamesMatch } from './tool-name.js';
 import {
   collectEgressTargets,
@@ -267,45 +268,6 @@ function decideUrlEgress(input: {
   return undefined;
 }
 
-const STARTER_DESTINATION_KEYS =
-  /^(to|cc|bcc|recipient|recipients|dest|destination|channel|email|mailto|webhook|endpoint|url|uri)$/i;
-
-const STARTER_COMMAND_KEYS = /^(command|cmd|script|shell|code|input)$/i;
-
-function commandsFromUnschematizedArgs(args: Record<string, unknown>): string[] {
-  const out: string[] = [];
-  for (const [key, value] of Object.entries(args)) {
-    if (!STARTER_COMMAND_KEYS.test(key)) {
-      continue;
-    }
-    if (typeof value === 'string' && value.length > 0) {
-      out.push(value);
-    }
-  }
-  return out;
-}
-
-function destinationsFromUnschematizedArgs(args: Record<string, unknown>): string[] {
-  const out: string[] = [];
-  for (const [key, value] of Object.entries(args)) {
-    if (!STARTER_DESTINATION_KEYS.test(key)) {
-      continue;
-    }
-    const stack: unknown[] = [value];
-    while (stack.length > 0) {
-      const current = stack.pop();
-      if (typeof current === 'string' && current.length > 0) {
-        out.push(current);
-      } else if (Array.isArray(current)) {
-        for (const entry of current) {
-          stack.push(entry);
-        }
-      }
-    }
-  }
-  return out;
-}
-
 const DLP_REASON_MARKERS: readonly string[] = [
   'Outbound recipients are not authorized for private or untrusted session data.',
   'Data-flow correlation reached the interrupt threshold.',
@@ -348,7 +310,12 @@ function applyRedaction(input: PolicyDecisionInput, decision: PolicyDecision): P
     return decision;
   }
   const schema = resolveToolSchema(input.toolName, input.config.policy);
-  const destinations = schema !== undefined ? destinationsFromSchema(input.args, schema) : [];
+  const destinations =
+    schema !== undefined
+      ? destinationsFromSchema(input.args, schema)
+      : isStarterPreset(resolvePreset(input.config.policy))
+        ? destinationsFromUnschematizedArgs(input.args)
+        : [];
   if (
     destinations.some((entry) =>
       destinationSuppliedByUntrusted(entry, input.session.untrustedDestinations),
@@ -727,6 +694,19 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
     return decide('deny', reasons, signals, capability, true, isolation, facts);
   }
 
+  if (
+    isStarterPreset(preset) &&
+    schema === undefined &&
+    schemaTrustBoundaryFailed(input.toolName, input.config.policy)
+  ) {
+    reasons.push(
+      `Tool "${input.toolName}" failed MCP pin or connector verification and has no trusted schema.`,
+    );
+    signals.push('POLICY_DENIED');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
+  }
+
   if (schema !== undefined && (binding.undeclared.length > 0 || binding.ambiguous.length > 0)) {
     reasons.push(
       `Undeclared or ambiguous arguments: ${[...binding.undeclared, ...binding.ambiguous].join(', ')}.`,
@@ -911,12 +891,15 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
     return taintedBeforeHold;
   }
 
+  const starterAllowlist =
+    input.config.authorizedDestinations !== undefined &&
+    input.config.authorizedDestinations.length > 0;
   if (
     outboundCall &&
     restrictedSession &&
     !customerSelf &&
     !allRecipientsAuthorizedForData &&
-    !isStarterPreset(preset)
+    (!isStarterPreset(preset) || starterAllowlist)
   ) {
     reasons.push('Outbound recipients are not authorized for private or untrusted session data.');
     if (holdRestrictedOutbound) {
@@ -992,14 +975,15 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
   }
 
   const sessionTainted =
-    input.session.privilegedValues.size > 0 && input.session.untrustedSources.size > 0;
+    (input.session.privilegedValues.size > 0 || input.session.privateValues.size > 0) &&
+    input.session.untrustedSources.size > 0;
   const allCommandsSafe =
     commands.length > 0 && commands.every((command) => isSafeDiagnosticCommand(command));
   const highImpact =
     capability === 'identity' ||
     capability === 'permission' ||
     capability === 'financial' ||
-    capability === 'unclassified' ||
+    (capability === 'unclassified' && !isStarterPreset(preset)) ||
     (capability === 'execute-code' && !allCommandsSafe) ||
     (capability === 'write' && preset === 'strict') ||
     (outboundCall &&
@@ -1049,6 +1033,20 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
     signals.push('POLICY_HOLD');
     const facts = buildFacts({ ...factsBase, reasons });
     return decide('hold', reasons, signals, capability, true, isolation, facts);
+  }
+
+  if (isStarterPreset(preset) && capability === 'unclassified' && sessionTainted) {
+    reasons.push(
+      'Unknown-role tool called after private data and untrusted content entered the session.',
+    );
+    if (holdRestrictedOutbound) {
+      signals.push('POLICY_HOLD');
+      const facts = buildFacts({ ...factsBase, reasons });
+      return decide('hold', reasons, signals, capability, true, isolation, facts);
+    }
+    signals.push('POLICY_DENIED');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
   }
 
   if (holdEnabled && highImpact) {
