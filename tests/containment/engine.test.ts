@@ -262,7 +262,17 @@ describe('containment engine', () => {
       nonce: 'n-rel',
     });
     expect(engine.isQuarantined('seed')).toBe(false);
+    expect(engine.isReleased('seed')).toBe(true);
+    engine.designateFromL4('seed', 'same evidence');
+    expect(engine.isQuarantined('seed')).toBe(false);
     expect(engine.log().some((entry) => entry.kind === 'release')).toBe(true);
+  });
+
+  it('does not reuse a previous attestation for a later empty-deps overwrite', () => {
+    const { engine } = setup();
+    engine.admitWrite({ nodeId: 'root', deps: [], rootAttestation: ATTEST });
+    engine.commitWrite({ nodeId: 'root', deps: [], rootAttestation: ATTEST });
+    expect(() => engine.admitWrite({ nodeId: 'root', deps: [] })).toThrow(/UNATTRIBUTED_WRITE/);
   });
 
   it('detects a deleted member and a rewritten head digest', () => {

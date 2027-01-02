@@ -66,7 +66,7 @@ import {
   formatStaleAncestry,
   formatUnattributedWrite,
 } from '../containment/errors.js';
-import { resolveRootAttestation, resolveWriteCriticality } from '../containment/engine.js';
+import { resolveWriteCriticality } from '../containment/engine.js';
 import {
   approvalBindingStillValid,
   requestApprovalHold,
@@ -811,10 +811,7 @@ export function interceptToolCall(
             const criticality = resolveWriteCriticality(
               args['criticality'] ?? policyGate.executionArgs['criticality'],
             );
-            const rootAttestation =
-              resolveRootAttestation(args['rootAttestation']) ??
-              resolveRootAttestation(policyGate.executionArgs['rootAttestation']) ??
-              hostRootAttestation;
+            const rootAttestation = hostRootAttestation;
             containment.admitWrite({
               nodeId,
               deps,
@@ -1034,14 +1031,42 @@ export function interceptToolCall(
         session,
         config.memoryDependencyGate,
       );
+      if (containment && memoryTools) {
+        const writeConfig = memoryTools.find((tool) => tool.toolName === toolName);
+        if (writeConfig?.operation === 'write') {
+          const writeNodeId = extractNodeId(ctx.toolArguments, writeConfig);
+          if (writeNodeId !== undefined) {
+            const extractContent = writeConfig.extractContent ?? defaultExtractContent;
+            const writeContent = extractContent(ctx.toolArguments, result);
+            const writeDeps = previewMemoryWriteDeps(
+              writeNodeId,
+              writeContent,
+              session,
+              config.memoryDependencyGate,
+            );
+            const criticality = resolveWriteCriticality(ctx.toolArguments['criticality']);
+            containment.commitWrite({
+              nodeId: writeNodeId,
+              deps: writeDeps,
+              timestamp: ctx.timestamp,
+              ...(criticality !== undefined ? { criticality } : {}),
+              ...(hostRootAttestation !== undefined
+                ? { rootAttestation: hostRootAttestation }
+                : {}),
+            });
+          }
+        }
+      }
       if (l4Signal) {
         signals.push(l4Signal);
         if (containment) {
-          containment.designateFromL4(
-            l4Signal.nodeId,
-            `L4 ${l4Signal.contaminationSource}`,
-            l4Signal.timestamp,
-          );
+          if (!containment.isReleased(l4Signal.nodeId)) {
+            containment.designateFromL4(
+              l4Signal.nodeId,
+              `L4 ${l4Signal.contaminationSource}`,
+              l4Signal.timestamp,
+            );
+          }
         } else {
           recordSignal(session, l4Signal);
         }
@@ -1049,7 +1074,7 @@ export function interceptToolCall(
         const memoryConfig = memoryTools.find((tool) => tool.toolName === toolName);
         if (memoryConfig?.operation === 'read') {
           const nodeId = extractNodeId(ctx.toolArguments, memoryConfig);
-          if (nodeId !== undefined && graph.isTainted(nodeId)) {
+          if (nodeId !== undefined && graph.isTainted(nodeId) && !containment.isReleased(nodeId)) {
             containment.designateFromL4(nodeId, 'tainted memory read', ctx.timestamp);
           }
         }
@@ -1130,6 +1155,23 @@ export function interceptToolCall(
             return decision.continuity.marked;
           }
           if (!decision.allowed && decision.receipt) {
+            const withheld = finalizeAssessment(
+              {
+                ...assessment,
+                action: 'interrupt',
+              },
+              turnId,
+              startMs,
+              signals,
+              true,
+              'post-execution',
+              {
+                effect: 'deny',
+                held: false,
+                reason: formatQuarantineWithhold(decision.receipt),
+              },
+            );
+            void withheld;
             return formatQuarantineWithhold(decision.receipt);
           }
         }

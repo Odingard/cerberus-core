@@ -98,6 +98,7 @@ describe('containment scoped enforcement', () => {
     g.reset();
     const poison = String(await g.executors.readMemory?.({ key: 'notes/poison' }));
     expect(poison).toMatch(/quarantined|blocked/i);
+    expect(g.getLastOutcome()?.blocked).toBe(true);
     const prefs = String(await g.executors.readMemory?.({ key: 'prefs' }));
     expect(prefs).toBe('metric');
     expect(g.containment?.isQuarantined('notes/poison')).toBe(true);

@@ -40,6 +40,7 @@ const NONCE_PREFIX = 'nonce:';
 const MEMBER_PREFIX = 'member:';
 const DESIGNATION_PREFIX = 'designation:';
 const CONTINUITY_PREFIX = 'continuity:';
+const RELEASE_PREFIX = 'released:';
 const LOG_KEY = 'log';
 const HEAD_KEY = 'head';
 const SEQ_KEY = 'seq';
@@ -287,6 +288,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
       nonce: request.nonce,
       criticality: stored.criticality,
     };
+    store.delete(`${RELEASE_PREFIX}${request.targetId}`);
     store.put(`${DESIGNATION_PREFIX}${designation.designationId}`, JSON.stringify(designation));
     appendLog('designate', designation);
     admitMembers(blastRadius(request.targetId), designation.designationId, request.reason);
@@ -297,7 +299,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     const seeds = seedIdsFor(nodeId);
     let last: Designation | undefined;
     for (const seed of seeds) {
-      if (membership.has(seed) && membership.has(nodeId)) {
+      if (isReleased(seed) || (membership.has(seed) && membership.has(nodeId))) {
         continue;
       }
       last = designate({
@@ -315,8 +317,16 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     }
     const existing = designations().find((entry) => seeds.includes(entry.targetId));
     if (existing) {
-      admitMembers(blastRadius(existing.targetId), existing.designationId, reason);
+      if (!isReleased(existing.targetId)) {
+        admitMembers(blastRadius(existing.targetId), existing.designationId, reason);
+      }
       return existing;
+    }
+    if (seeds.every((seed) => isReleased(seed))) {
+      const released = designations().find((entry) => entry.targetId === nodeId);
+      if (released) {
+        return released;
+      }
     }
     return designate({
       targetId: nodeId,
@@ -341,6 +351,14 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     }
     membership.delete(request.targetId);
     persistMembership();
+    store.put(
+      `${RELEASE_PREFIX}${request.targetId}`,
+      JSON.stringify({
+        targetId: request.targetId,
+        timestamp: request.timestamp ?? now(),
+        contentTimestamp: graph.getNode(request.targetId)?.timestamp ?? 0,
+      }),
+    );
     appendLog('release', {
       targetId: request.targetId,
       releasedBy: request.releasedBy,
@@ -374,20 +392,36 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
       );
     }
     if (input.deps.length === 0 && input.rootAttestation === undefined) {
-      const existing = parseJson<StoredRecordMeta>(store.get(`${META_PREFIX}${input.nodeId}`));
-      if (existing?.rootAttestation === undefined) {
-        throw new ContainmentError(
+      throw new ContainmentError(
+        'UNATTRIBUTED_WRITE',
+        receipt(
+          input.nodeId,
+          'empty deps require a root attestation',
+          'none',
           'UNATTRIBUTED_WRITE',
-          receipt(
-            input.nodeId,
-            'empty deps require a root attestation',
-            'none',
-            'UNATTRIBUTED_WRITE',
-          ),
-        );
-      }
+        ),
+      );
     }
+  };
+
+  const commitWrite = (input: WriteAdmissionInput): void => {
+    admitWrite(input);
     noteWrite(input);
+    store.delete(`${RELEASE_PREFIX}${input.nodeId}`);
+  };
+
+  const isReleased = (nodeId: string): boolean => {
+    const released = parseJson<{ contentTimestamp?: number }>(
+      store.get(`${RELEASE_PREFIX}${nodeId}`),
+    );
+    if (!released) {
+      return false;
+    }
+    const node = graph.getNode(nodeId);
+    if (!node) {
+      return true;
+    }
+    return node.timestamp <= (released.contentTimestamp ?? 0);
   };
 
   const continuityOf = (key: string): ContinuityDeclaration | undefined => {
@@ -567,6 +601,8 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     enabled: true,
     noteWrite,
     admitWrite,
+    commitWrite,
+    isReleased,
     storedMeta,
     designate,
     designateFromL4,
@@ -584,6 +620,28 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     debugMembership: (): Set<string> => membership,
     debugSetHeadDigest: (digest: string): void => {
       store.put(HEAD_KEY, digest);
+    },
+    exportStore: (): Readonly<Record<string, string>> => {
+      const entries: Record<string, string> = {};
+      for (const key of store.keys()) {
+        const value = store.get(key);
+        if (value !== undefined) {
+          entries[key] = value;
+        }
+      }
+      return entries;
+    },
+    importStore: (entries: Readonly<Record<string, string>>): void => {
+      for (const key of store.keys()) {
+        store.delete(key);
+      }
+      membership.clear();
+      for (const [key, value] of Object.entries(entries)) {
+        store.put(key, value);
+        if (key.startsWith(MEMBER_PREFIX)) {
+          membership.add(key.slice(MEMBER_PREFIX.length));
+        }
+      }
     },
   };
 }

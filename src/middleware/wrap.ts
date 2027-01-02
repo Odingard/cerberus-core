@@ -431,6 +431,7 @@ export function guard(
       lastIncident,
       ...(graph !== undefined ? { graph } : {}),
       ...(ledger !== undefined ? { ledger } : {}),
+      ...(containment !== undefined ? { containmentStore: containment.exportStore() } : {}),
       snapshotSecret: requireSnapshotSecret(snapshotSecret),
     });
 
@@ -461,6 +462,13 @@ export function guard(
           : {}),
         ...(graph !== undefined ? { graph } : {}),
         ...(ledger !== undefined ? { ledger } : {}),
+        ...(containment !== undefined
+          ? {
+              restoreContainment: (entries: Readonly<Record<string, string>>): void => {
+                containment.importStore(entries);
+              },
+            }
+          : {}),
         snapshotSecret: requireSnapshotSecret(snapshotSecret),
       },
       snapshot,

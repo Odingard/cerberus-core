@@ -179,6 +179,10 @@ export interface ContainmentEngine {
   readonly enabled: true;
   readonly noteWrite: (input: WriteAdmissionInput) => void;
   readonly admitWrite: (input: WriteAdmissionInput) => void;
+  readonly commitWrite: (input: WriteAdmissionInput) => void;
+  readonly isReleased: (nodeId: string) => boolean;
+  readonly exportStore: () => Readonly<Record<string, string>>;
+  readonly importStore: (entries: Readonly<Record<string, string>>) => void;
   readonly storedMeta: (nodeId: string) => StoredRecordMeta;
   readonly designate: (request: DesignationRequest) => Designation;
   readonly designateFromL4: (nodeId: string, reason: string, timestamp?: number) => Designation;

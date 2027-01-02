@@ -119,6 +119,8 @@ export interface SessionSnapshot {
   readonly lastOutcome?: ToolExecutionOutcome;
   readonly lastIncident?: IntelligenceIncidentEnvelope;
   readonly memory?: SerializedMemoryState;
+  /** Containment store entries. Present when the exporting guard enabled quarantine. */
+  readonly containment?: Readonly<Record<string, string>>;
   /** HMAC-SHA256 of the canonical snapshot body. */
   readonly mac: string;
 }
@@ -131,6 +133,7 @@ export interface GuardSnapshotSource {
   readonly lastIncident: IntelligenceIncidentEnvelope | undefined;
   readonly graph?: ContaminationGraph;
   readonly ledger?: ProvenanceLedger;
+  readonly containmentStore?: Readonly<Record<string, string>>;
   readonly snapshotSecret: string;
 }
 
@@ -143,6 +146,7 @@ export interface GuardSnapshotTarget {
   readonly manifestVerifier?: Verifier;
   readonly graph?: ContaminationGraph;
   readonly ledger?: ProvenanceLedger;
+  readonly restoreContainment?: (entries: Readonly<Record<string, string>>) => void;
   readonly snapshotSecret: string;
 }
 
@@ -752,6 +756,7 @@ const SessionSnapshotSchema = z.strictObject({
   lastOutcome: ToolExecutionOutcomeSchema.optional(),
   lastIncident: IntelligenceIncidentEnvelopeSchema.optional(),
   memory: SerializedMemoryStateSchema.optional(),
+  containment: z.record(z.string(), z.string()).optional(),
   mac: z.string().min(1),
 });
 
@@ -1038,6 +1043,7 @@ export function exportSessionSnapshot(source: GuardSnapshotSource): SessionSnaps
           },
         }
       : {}),
+    ...(source.containmentStore !== undefined ? { containment: source.containmentStore } : {}),
   };
   return {
     ...body,
@@ -1208,6 +1214,15 @@ export function importSessionSnapshot(target: GuardSnapshotTarget, input: unknow
   if (snapshot.memory !== undefined && target.graph !== undefined && target.ledger !== undefined) {
     restoreContaminationGraph(target.graph, snapshot.memory.graph);
     restoreLedgerRecords(target.ledger, snapshot.memory.ledgerRecords);
+  }
+  if (snapshot.containment !== undefined) {
+    if (target.restoreContainment === undefined) {
+      throw new SessionSnapshotError(
+        'INVALID_SNAPSHOT',
+        'Session snapshot includes containment state, but the target guard has containment off',
+      );
+    }
+    target.restoreContainment(snapshot.containment);
   }
   target.assessments.length = 0;
   target.assessments.push(

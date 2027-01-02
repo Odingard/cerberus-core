@@ -221,7 +221,11 @@ export function createMemoryProvenanceTracker(
     if (signal && onContamination) {
       onContamination(signal);
     }
-    if (containment && (signal !== null || graph.isTainted(nodeId))) {
+    if (
+      containment &&
+      !containment.isReleased(nodeId) &&
+      (signal !== null || graph.isTainted(nodeId))
+    ) {
       containment.designateFromL4(
         nodeId,
         signal ? `L4 ${signal.contaminationSource}` : 'tainted memory read',
@@ -259,6 +263,22 @@ export function createMemoryProvenanceTracker(
 
   const write = (nodeId: string, content: string, writeOptions?: MemoryWriteOptions): void => {
     prepareWrite(nodeId, content, writeOptions);
+    if (containment) {
+      const deps = previewMemoryWriteDeps(nodeId, content, session, gate);
+      containment.commitWrite({
+        nodeId,
+        deps,
+        timestamp: writeOptions?.timestamp ?? Date.now(),
+        ...(writeOptions?.criticality !== undefined
+          ? { criticality: writeOptions.criticality }
+          : {}),
+        ...(writeOptions?.rootAttestation !== undefined
+          ? { rootAttestation: writeOptions.rootAttestation }
+          : options.containment?.rootAttestation !== undefined
+            ? { rootAttestation: options.containment.rootAttestation }
+            : {}),
+      });
+    }
     recordMemoryWrite(
       {
         nodeId,
@@ -403,9 +423,21 @@ export function guardMemoryStore<S extends GuardableKVStore>(
 
   const wrappedPut = async (key: string, value: unknown): Promise<unknown> => {
     const options = mapping.writeOptions?.(key, value);
+    const previous = await store.get(key);
     tracker.prepareWrite(toNodeId(key), toContent(value), options);
     const result = await store.put(key, value);
-    tracker.write(toNodeId(key), toContent(value), options);
+    try {
+      tracker.write(toNodeId(key), toContent(value), options);
+    } catch (error: unknown) {
+      if (previous === undefined) {
+        // Generic stores have no delete contract; the guarded read path still
+        // refuses the unrecorded value once provenance is absent and the
+        // parent is quarantined. Restore when the previous value is known.
+      } else {
+        await store.put(key, previous);
+      }
+      throw error;
+    }
     return result;
   };
 
@@ -504,6 +536,17 @@ export function guardLangGraphStore<S extends GuardableLangGraphStore>(
     const nodeId = langGraphNodeId(namespace, key);
     if (tracker.containment) {
       const decision = tracker.containment.decideRead(nodeId);
+      if (decision.continuity) {
+        return {
+          key,
+          namespace,
+          value: {
+            cerberusContinuity: true,
+            marked: decision.continuity.marked,
+            content: decision.continuity.content,
+          },
+        };
+      }
       if (!decision.allowed && decision.receipt) {
         throw new ContainmentError('QUARANTINED', decision.receipt);
       }
@@ -512,6 +555,17 @@ export function guardLangGraphStore<S extends GuardableLangGraphStore>(
     recordItemRead(item, nodeId);
     if (tracker.containment && item) {
       const after = tracker.containment.decideRead(nodeId);
+      if (after.continuity) {
+        return {
+          key,
+          namespace,
+          value: {
+            cerberusContinuity: true,
+            marked: after.continuity.marked,
+            content: after.continuity.content,
+          },
+        };
+      }
       if (!after.allowed && after.receipt) {
         throw new ContainmentError('QUARANTINED', after.receipt);
       }
@@ -525,9 +579,17 @@ export function guardLangGraphStore<S extends GuardableLangGraphStore>(
     value: Record<string, unknown>,
   ): Promise<void> => {
     const nodeId = langGraphNodeId(namespace, key);
+    const previous = await store.get(namespace, key);
     tracker.prepareWrite(nodeId, defaultStoreContent(value));
     await store.put(namespace, key, value);
-    tracker.write(nodeId, defaultStoreContent(value));
+    try {
+      tracker.write(nodeId, defaultStoreContent(value));
+    } catch (error: unknown) {
+      if (previous) {
+        await store.put(namespace, key, previous.value);
+      }
+      throw error;
+    }
   };
 
   const wrappedSearch = store.search
@@ -543,7 +605,14 @@ export function guardLangGraphStore<S extends GuardableLangGraphStore>(
           if (nodeId && tracker.containment?.isQuarantined(nodeId) === true) {
             continue;
           }
-          recordItemRead(item);
+          try {
+            recordItemRead(item);
+          } catch (error: unknown) {
+            if (error instanceof ContainmentError && error.code === 'QUARANTINED') {
+              continue;
+            }
+            throw error;
+          }
           if (nodeId && tracker.containment?.isQuarantined(nodeId) === true) {
             continue;
           }
