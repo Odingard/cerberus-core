@@ -451,6 +451,7 @@ export {
   bindAttestationDigest,
   ContainmentError,
   formatQuarantineWithhold,
+  MAX_WRITE_DECODE_MS,
 } from './containment/index.js';
 export type {
   ContainmentEngine,

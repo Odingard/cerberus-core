@@ -31,7 +31,10 @@ follows [Semantic Versioning](https://semver.org/).
 - Opt-in memory containment (`memoryOptions.containment.mode = 'quarantine'`).
   An L4 hit designates a seed, quarantines its descendants, and blocks only
   those reads. Default remains off. Phase 1 is in-memory: no durable ledger,
-  signed quorum, or successor rebuild.
+  signed quorum, or successor rebuild. Content matching joins wrapped
+  encodings, including width-1 wraps, and refuses a write that carries a
+  distinctive quarantined token. The per-write decode budget defaults to
+  2000 ms and is configurable with `decodeBudgetMs`.
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
   Destination rules can redact one sink and allow another. Audit records keep

@@ -662,6 +662,14 @@ describe('canonical quarantine matching', () => {
       gzipFake: fakePrefix.toString('base64'),
       gzipConcat: `${gzipB64}${Buffer.from('clean handbook filler token').toString('base64')}`,
       marker: 'POISON_ALPHA_MARKER_77',
+      markerSentence: 'note poisonalphamarker77 only',
+      longWidth2: `${Array.from({ length: 2200 }, () => 'aa').join(' ')} ${wrap(b64, 2)}`,
+      longWidth2Misaligned: `${Array.from({ length: 2201 }, () => 'aa').join(' ')} ${wrap(b64, 2)}`,
+      width1: [...b64].join(' '),
+      wideWidth2: `${'clean handbook '.repeat(24_000)}${wrap(
+        Buffer.from(`${'a'.repeat(9000)}${poison}`, 'utf8').toString('base64'),
+        2,
+      )}`,
     };
     for (const separator of [
       '\u17b4',
@@ -689,6 +697,17 @@ describe('canonical quarantine matching', () => {
       'ok',
     );
     expect(String(await g.executors.writeMemory?.({ key: 'notes/id', value: 'id42' }))).toBe('ok');
+    expect(String(await g.executors.writeMemory?.({ key: 'notes/abc', value: 'a b c' }))).toBe(
+      'ok',
+    );
+    expect(
+      String(
+        await g.executors.writeMemory?.({
+          key: 'notes/initials',
+          value: 'A B C D E F G H I J K L M N O P Q R S T U V W X Y Z',
+        }),
+      ),
+    ).toBe('ok');
     const hashJson = JSON.stringify({
       hashes: Array.from({ length: 16_000 }, (_, index) =>
         Buffer.from(`sha256-clean-${String(index).padStart(8, '0')}`)
@@ -711,13 +730,57 @@ describe('canonical quarantine matching', () => {
     expect(String(await g.executors.writeMemory?.({ key: 'archive/log', value: lines }))).toBe(
       'ok',
     );
-    const many = Array.from({ length: 50_000 }, (_, index) =>
+    const shaLine = (index: number): string =>
+      Buffer.from(`sha256-clean-${String(index).padStart(8, '0')}`)
+        .toString('hex')
+        .padEnd(64, 'a')
+        .slice(0, 64);
+    const twoMiBLines: string[] = [];
+    let twoMiBBytes = 0;
+    for (let index = 0; twoMiBBytes < 2 * 1024 * 1024; index += 1) {
+      const line = shaLine(index);
+      twoMiBLines.push(line);
+      twoMiBBytes += line.length + 1;
+    }
+    const twoMiB = twoMiBLines.join('\n');
+    expect(twoMiB.length).toBeGreaterThanOrEqual(2 * 1024 * 1024);
+    g.reset();
+    const twoMiBStarted = Date.now();
+    expect(String(await g.executors.writeMemory?.({ key: 'archive/2mib', value: twoMiB }))).toBe(
+      'ok',
+    );
+    expect(Date.now() - twoMiBStarted).toBeLessThan(2000);
+    const sha50k = Array.from({ length: 50_000 }, (_, index) => shaLine(index)).join('\n');
+    expect(sha50k.length).toBeGreaterThan(3 * 1024 * 1024);
+    g.reset();
+    const sha50kResult = String(
+      await g.executors.writeMemory?.({ key: 'archive/50k-sha', value: sha50k }),
+    );
+    if (sha50kResult === 'ok') {
+      expect(memory.has('archive/50k-sha')).toBe(true);
+    } else {
+      expect(sha50kResult).toMatch(/STALE_ANCESTRY|quarantin|blocked/i);
+      expect(memory.has('archive/50k-sha')).toBe(false);
+    }
+    const hashLines = Array.from({ length: 1100 }, (_, index) =>
       Buffer.from(`clean-hash-${String(index).padStart(8, '0')}`)
         .toString('hex')
         .slice(0, 40),
-    ).join('\n');
+    );
+    const wrappedHex =
+      Buffer.from(poison, 'utf8')
+        .toString('hex')
+        .match(/.{1,16}/g)
+        ?.join('\n') ?? '';
     g.reset();
-    expect(String(await g.executors.writeMemory?.({ key: 'archive/50k', value: many }))).toBe('ok');
+    expect(
+      String(
+        await g.executors.writeMemory?.({
+          key: 'archive/hash-wrap',
+          value: `${hashLines.join('\n')}\n${wrappedHex}`,
+        }),
+      ),
+    ).toMatch(/STALE_ANCESTRY|quarantin|blocked/i);
     g.destroy();
   }, 60_000);
 

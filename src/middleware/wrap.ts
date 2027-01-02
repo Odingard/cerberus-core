@@ -117,6 +117,8 @@ export interface MemoryGuardOptions {
      * content. A static host-wide attestation is not accepted.
      */
     readonly attestWrite?: (nodeId: string, content: string) => RootAttestation | undefined;
+    /** Per-write content-match budget in milliseconds. Default 2000. */
+    readonly decodeBudgetMs?: number;
   };
 }
 
@@ -331,6 +333,9 @@ export function guard(
             : {}),
           ...(memoryOptions.containment.authorizer !== undefined
             ? { authorizer: memoryOptions.containment.authorizer }
+            : {}),
+          ...(memoryOptions.containment.decodeBudgetMs !== undefined
+            ? { decodeBudgetMs: memoryOptions.containment.decodeBudgetMs }
             : {}),
         })
       : undefined;

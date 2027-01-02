@@ -104,6 +104,8 @@ export interface MemoryProvenanceTrackerOptions {
      * is not accepted.
      */
     readonly attestWrite?: (nodeId: string, content: string) => RootAttestation | undefined;
+    /** Per-write content-match budget in milliseconds. Default 2000. */
+    readonly decodeBudgetMs?: number;
   };
 }
 
@@ -192,6 +194,9 @@ export function createMemoryProvenanceTracker(
           ...(options.containment.store !== undefined ? { store: options.containment.store } : {}),
           ...(options.containment.authorizer !== undefined
             ? { authorizer: options.containment.authorizer }
+            : {}),
+          ...(options.containment.decodeBudgetMs !== undefined
+            ? { decodeBudgetMs: options.containment.decodeBudgetMs }
             : {}),
         })
       : undefined;

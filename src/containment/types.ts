@@ -165,6 +165,8 @@ export interface ContainmentOptions {
   readonly graph: ContaminationGraph;
   readonly ledger: ProvenanceLedger;
   readonly now?: () => number;
+  /** Per-write content-match budget in milliseconds. Default 2000. */
+  readonly decodeBudgetMs?: number;
 }
 
 export interface WriteAdmissionInput {

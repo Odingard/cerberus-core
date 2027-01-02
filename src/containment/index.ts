@@ -34,3 +34,4 @@ export {
   formatUnattributedWrite,
 } from './errors.js';
 export { bindAttestationDigest, GENESIS_DIGEST } from './hash.js';
+export { MAX_WRITE_DECODE_MS } from './canonicalize.js';

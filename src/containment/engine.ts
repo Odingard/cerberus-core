@@ -89,6 +89,10 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
   const store: ContainmentStore = options.store ?? createMemoryContainmentStore();
   const authorizer: DesignationAuthorizer = options.authorizer ?? defaultAuthorizer;
   const now = options.now ?? Date.now;
+  const decodeBudgetMs = options.decodeBudgetMs ?? MAX_WRITE_DECODE_MS;
+  if (!Number.isFinite(decodeBudgetMs) || decodeBudgetMs <= 0) {
+    throw new Error('containment decodeBudgetMs must be a positive finite number');
+  }
 
   const membership = new Set<string>();
   const quarantineCarry = new Set<string>();
@@ -563,8 +567,8 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
       return lastMatch;
     }
     const startedAt = Date.now();
-    const expanded = expandContentForms(content, startedAt);
-    if (expanded.bomb || Date.now() - startedAt > MAX_WRITE_DECODE_MS) {
+    const expanded = expandContentForms(content, startedAt, decodeBudgetMs);
+    if (expanded.bomb || Date.now() - startedAt > decodeBudgetMs) {
       return true;
     }
     for (const member of membership) {
@@ -574,11 +578,11 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
         lastMatch = true;
         return true;
       }
-      if (Date.now() - startedAt > MAX_WRITE_DECODE_MS) {
+      if (Date.now() - startedAt > decodeBudgetMs) {
         return true;
       }
     }
-    if (Date.now() - startedAt > MAX_WRITE_DECODE_MS) {
+    if (Date.now() - startedAt > decodeBudgetMs) {
       return true;
     }
     lastMatchedContent = content;
