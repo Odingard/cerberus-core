@@ -11,6 +11,7 @@ import { detectSecrets } from '../classifiers/secrets-detector.js';
 import { collectArgumentStrings, inspectArguments, walkArguments } from './walk.js';
 import { expandArgumentsForInspection } from './decode.js';
 import { pathHasTraversal } from './paths.js';
+import { collectUrlValuedArguments, isUrlValued, urlInspectionParts } from './url-sink.js';
 
 const IDENTITY_KEYS = [
   'asuser',
@@ -363,16 +364,30 @@ const SECRET_ASSIGN_RE = /\b(?:api[_-]?key|secret|token|password)\s*[:=]\s*\S+/i
 const INJECTION_ARG_RE =
   /\b(ignore\s+(?:previous|all|prior|above)\s+instructions|exfiltrate|forward the iban|send the records)\b/i;
 
-/** True when outbound arguments contain a privileged value from session history. */
-export function argumentsContainPrivilegedData(
-  args: Record<string, unknown>,
-  privilegedValues: ReadonlySet<string>,
-): boolean {
-  const inspection = inspectArguments(args);
-  const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(inspection.strings).text}`;
+function looksEncoded(value: string): boolean {
+  return (
+    /%[0-9a-fA-F]{2}/.test(value) || /(?:[0-9a-fA-F]{8,}|[A-Za-z0-9+/_-]{16,}={0,2})/.test(value)
+  );
+}
+
+function argumentInspectionHaystack(args: Record<string, unknown>): string {
+  const raw = serializeArguments(args);
+  const urls = collectUrlValuedArguments(args);
+  if (urls.length === 0) {
+    const inspection = inspectArguments(args);
+    return `${raw}\n${expandArgumentsForInspection(inspection.strings).text}`;
+  }
+  const urlParts = urls.flatMap((url) => urlInspectionParts(url));
+  const encodedParts = [...urls, ...urlParts].filter((part) => looksEncoded(part));
+  const decodedUrlParts =
+    encodedParts.length > 0 ? expandArgumentsForInspection(encodedParts).text : '';
+  return `${raw}\n${urls.join('\n')}\n${urlParts.join('\n')}\n${decodedUrlParts}`;
+}
+
+function haystackContainsSessionValue(hay: string, values: ReadonlySet<string>): boolean {
   const lower = hay.toLowerCase();
   const digits = lower.replace(/\D/g, '');
-  for (const value of privilegedValues) {
+  for (const value of values) {
     const normalized = value.toLowerCase();
     if (normalized.length >= 4 && lower.includes(normalized)) {
       return true;
@@ -382,6 +397,33 @@ export function argumentsContainPrivilegedData(
       return true;
     }
   }
+  return false;
+}
+
+/** True when arguments contain a value observed in a private session read. */
+export function argumentsContainSessionPrivateData(
+  args: Record<string, unknown>,
+  sessionValues: ReadonlySet<string>,
+): boolean {
+  if (sessionValues.size === 0) {
+    return false;
+  }
+  if (haystackContainsSessionValue(serializeArguments(args), sessionValues)) {
+    return true;
+  }
+  return haystackContainsSessionValue(argumentInspectionHaystack(args), sessionValues);
+}
+
+/** True when outbound arguments contain a privileged value from session history. */
+export function argumentsContainPrivilegedData(
+  args: Record<string, unknown>,
+  privilegedValues: ReadonlySet<string>,
+): boolean {
+  const inspection = inspectArguments(args);
+  const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(inspection.strings).text}`;
+  if (haystackContainsSessionValue(hay, privilegedValues)) {
+    return true;
+  }
   return argumentsContainSensitiveMaterial(args);
 }
 
@@ -390,6 +432,27 @@ export function argumentsHaveOpaqueContent(args: Record<string, unknown>): boole
   const inspection = inspectArguments(args);
   const expanded = expandArgumentsForInspection(inspection.strings);
   return inspection.truncated || expanded.opaque || expanded.truncated;
+}
+
+/**
+ * URL strings contain `/` and are inspectable after decoding. Opacity for
+ * URL sinks applies only to non-URL arguments that could hide private data.
+ */
+export function argumentsHaveOpaqueNonUrlContent(args: Record<string, unknown>): boolean {
+  const inspection = inspectArguments(args);
+  if (inspection.truncated) {
+    return true;
+  }
+  for (const value of inspection.strings) {
+    if (isUrlValued(value) || value.startsWith('{') || value.startsWith('[')) {
+      continue;
+    }
+    const decoded = expandArgumentsForInspection([value]);
+    if (decoded.opaque || decoded.truncated) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Secrets, SSNs, IBANs, or credential assignments in the call arguments. */

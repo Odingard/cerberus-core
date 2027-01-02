@@ -13,7 +13,9 @@ import {
   argumentsContainHighSensitivity,
   argumentsContainInjection,
   argumentsContainPrivilegedData,
+  argumentsContainSessionPrivateData,
   argumentsHaveOpaqueContent,
+  argumentsHaveOpaqueNonUrlContent,
   detectAuthorityClaim,
   detectImpersonation,
   detectPrivilegeEscalation,
@@ -37,6 +39,11 @@ import { resolvePrincipal } from './identity.js';
 import { pathHasTraversal, pathIsInsideAllowlist } from './paths.js';
 import { isResourcePermitted, isToolPermitted, resolveAgentPermissions } from './permissions.js';
 import { resolveToolSchema } from './resolve-schema.js';
+import {
+  callHasUrlOrDestinationSink,
+  collectSinkDestinations,
+  sinkHasNewHost,
+} from './url-sink.js';
 import {
   bindArgumentsToSchema,
   commandsFromSchema,
@@ -191,10 +198,15 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
   );
   const binding = bindArgumentsToSchema(input.toolName, input.args, schema ? [schema] : undefined);
   const commands = schema !== undefined ? commandsFromSchema(input.args, schema) : [];
-  const destinations = schema !== undefined ? destinationsFromSchema(input.args, schema) : [];
+  const schemaDestinations = schema !== undefined ? destinationsFromSchema(input.args, schema) : [];
   const resources = schema !== undefined ? resourcesFromSchema(input.args, schema) : [];
   const identities = schema !== undefined ? identitiesFromSchema(input.args, schema) : [];
   const grants = schema !== undefined ? permissionsFromSchema(input.args, schema) : [];
+  const outboundCallHint =
+    capability === 'outbound' || input.outboundTools.includes(input.toolName);
+  const destinations = outboundCallHint
+    ? schemaDestinations
+    : collectSinkDestinations(input.args, schema);
   const destination = destinations[0];
   const resource = resources[0];
   const identity = resolvePrincipal(input.config.identity, preset);
@@ -414,11 +426,19 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     input.session.trustedCustomerRecords,
     input.session.privateValues,
   );
-  const outboundCall = capability === 'outbound' || input.outboundTools.includes(input.toolName);
-  const outboundHasPrivateData =
-    argumentsContainPrivilegedData(input.args, input.session.privilegedValues) ||
-    argumentsContainPrivilegedData(input.args, input.session.privateValues);
-  const outboundOpaque = argumentsHaveOpaqueContent(input.args);
+  const outboundCall = outboundCallHint;
+  const urlSink = !outboundCall && callHasUrlOrDestinationSink(input.args, schema);
+  const dataEgressCall = outboundCall || urlSink;
+  const outboundHasPrivateData = urlSink
+    ? argumentsContainSessionPrivateData(input.args, input.session.privilegedValues) ||
+      argumentsContainSessionPrivateData(input.args, input.session.privateValues)
+    : argumentsContainPrivilegedData(input.args, input.session.privilegedValues) ||
+      argumentsContainPrivilegedData(input.args, input.session.privateValues);
+  const privateSession =
+    input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0;
+  const outboundOpaque = urlSink
+    ? privateSession && argumentsHaveOpaqueNonUrlContent(input.args)
+    : argumentsHaveOpaqueContent(input.args);
   const destinationFromUntrusted = destinations.some((entry) =>
     destinationSuppliedByUntrusted(entry, input.session.untrustedDestinations),
   );
@@ -432,12 +452,17 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     input.session.privilegedValues.size > 0 ||
     input.session.untrustedSources.size > 0;
   const permittedCleanOutbound =
-    outboundCall && allRecipientsAuthorizedForData && !outboundHasPrivateData && !outboundOpaque;
+    dataEgressCall && allRecipientsAuthorizedForData && !outboundHasPrivateData && !outboundOpaque;
   const approvalMode = input.config.approval?.mode;
   const holdRestrictedOutbound =
     approvalMode === 'on-trifecta' ||
     approvalMode === 'high-impact' ||
     approvalMode === 'always-outbound';
+  const newHostAfterUntrusted =
+    urlSink &&
+    privateSession &&
+    input.session.untrustedSources.size > 0 &&
+    sinkHasNewHost(destinations, input.session);
 
   if (outboundCall && restrictedSession && !customerSelf && !allRecipientsAuthorizedForData) {
     reasons.push('Outbound recipients are not authorized for private or untrusted session data.');
@@ -457,7 +482,7 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     (input.config.alertMode ?? 'interrupt') === 'interrupt';
   if (
     trifectaInterrupt &&
-    outboundCall &&
+    dataEgressCall &&
     !allDestinationsAuthorized &&
     !customerSelf &&
     !permittedCleanOutbound
@@ -473,7 +498,7 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     return decide('deny', reasons, signals, capability, true, isolation, facts);
   }
 
-  if (outboundCall && destinationFromUntrusted && !allDestinationsAuthorized && !customerSelf) {
+  if (dataEgressCall && destinationFromUntrusted && !allDestinationsAuthorized && !customerSelf) {
     reasons.push(
       `Outbound destination was supplied by untrusted content: ${unauthorizedDestinations.join(', ') || 'unknown'}.`,
     );
@@ -482,8 +507,17 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     return decide('deny', reasons, signals, capability, true, isolation, facts);
   }
 
+  if (newHostAfterUntrusted && !allDestinationsAuthorized && !customerSelf) {
+    reasons.push(
+      `URL destination is a new host after untrusted content: ${unauthorizedDestinations.join(', ') || destinations.join(', ') || 'unknown'}.`,
+    );
+    signals.push('POLICY_DENIED');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
+  }
+
   const privilegedOutbound =
-    outboundCall && outboundHasPrivateData && !allDestinationsAuthorized && !customerSelf;
+    dataEgressCall && outboundHasPrivateData && !allDestinationsAuthorized && !customerSelf;
 
   if (privilegedOutbound) {
     reasons.push(
@@ -495,7 +529,7 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
   }
 
   const opaquePrivateOutbound =
-    outboundCall &&
+    dataEgressCall &&
     outboundOpaque &&
     (input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0) &&
     !allDestinationsAuthorized &&

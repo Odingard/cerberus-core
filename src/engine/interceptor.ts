@@ -64,6 +64,7 @@ import { applyPreExecutionGate } from './pre-execution.js';
 import type { IsolationLevel, PolicyDecision } from '../policy/types.js';
 import { resolveToolSchema } from '../policy/resolve-schema.js';
 import { isLegacyPreset, resolvePreset } from '../policy/defaults.js';
+import { callHasUrlOrDestinationSink } from '../policy/url-sink.js';
 import type { TrustOverride } from '../types/config.js';
 
 export function effectiveTrustOverrides(
@@ -632,11 +633,57 @@ export function interceptToolCall(
       return result;
     }
 
+    const urlSink = !isOutboundTool && callHasUrlOrDestinationSink(args, undefined);
+    const urlSignals: DetectionSignal[] = [];
+    if (
+      urlSink &&
+      isLegacyPreset(resolvePreset(config.policy)) &&
+      (session.privilegedValues.size > 0 || session.sensitiveEntities.length > 0)
+    ) {
+      const urlCtx: ToolCallContext = {
+        turnId,
+        sessionId: session.sessionId,
+        toolName,
+        toolArguments: args,
+        toolResult: '',
+        timestamp: Date.now(),
+        origin,
+      };
+      const l3Tools = outboundTools.includes(toolName)
+        ? outboundTools
+        : [...outboundTools, toolName];
+      const l3Signal = classifyOutboundIntent(
+        urlCtx,
+        session,
+        l3Tools,
+        config.authorizedDestinations,
+      );
+      if (l3Signal) {
+        urlSignals.push(l3Signal);
+        recordSignal(session, l3Signal);
+      }
+    }
+
     const preflightAssessment = {
-      ...assessRisk(turnId, [], config, collectAllSessionSignals()),
+      ...assessRisk(turnId, urlSignals, config, collectAllSessionSignals()),
       origin,
       originChain: [...session.originsByTurn.values()],
     };
+    if (
+      urlSink &&
+      preflightAssessment.action === 'interrupt' &&
+      isLegacyPreset(resolvePreset(config.policy))
+    ) {
+      const blockedOutcome = finalizeAssessment(
+        preflightAssessment,
+        turnId,
+        startMs,
+        urlSignals,
+        false,
+        'preflight',
+      );
+      return formatBlockedToolMessage(blockedOutcome);
+    }
     const policyGate = await applyPreExecutionGate({
       toolName,
       args,

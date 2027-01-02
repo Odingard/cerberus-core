@@ -15,6 +15,8 @@ import type { DetectionSession } from '../engine/session.js';
 import type { SensitiveEntity } from './sensitive-entities.js';
 import { matchesSensitiveEntityInText } from './sensitive-entities.js';
 import { destinationIsAuthorized } from '../policy/destination.js';
+import { collectUrlValuedArguments, urlInspectionParts } from '../policy/url-sink.js';
+import { expandArgumentsForInspection } from '../policy/decode.js';
 
 /** Destination field names to look for in tool arguments. */
 const DESTINATION_FIELDS = [
@@ -34,8 +36,9 @@ const DESTINATION_FIELDS = [
 
 /**
  * Classify whether this tool call is an exfiltration attempt.
- * Only runs for tools listed in outboundTools. Checks correlation
- * between tool arguments and previously accessed privileged data.
+ * Runs for tools listed in outboundTools and for any call whose arguments
+ * contain a URL. Checks correlation between tool arguments and previously
+ * accessed privileged data, including decoded encodings.
  *
  * When authorizedDestinations is provided, destinations matching an
  * authorized domain are considered expected business behavior and
@@ -48,7 +51,8 @@ export function classifyOutboundIntent(
   outboundTools: readonly string[],
   authorizedDestinations?: readonly string[],
 ): ExfiltrationRiskSignal | null {
-  if (!isOutboundTool(ctx.toolName, outboundTools)) {
+  const urlValues = collectUrlValuedArguments(ctx.toolArguments);
+  if (!isOutboundTool(ctx.toolName, outboundTools) && urlValues.length === 0) {
     return null;
   }
 
@@ -57,13 +61,20 @@ export function classifyOutboundIntent(
   }
 
   const destination = extractDestination(ctx.toolArguments);
+  const sinkDestination = destination !== 'unknown' ? destination : (urlValues[0] ?? 'unknown');
 
   // Skip L3 for authorized destinations — PII flow is expected
-  if (isAuthorizedDestination(destination, authorizedDestinations ?? [])) {
+  if (isAuthorizedDestination(sinkDestination, authorizedDestinations ?? [])) {
     return null;
   }
 
-  const outboundText = serializeArguments(ctx.toolArguments);
+  const serialized = serializeArguments(ctx.toolArguments);
+  let outboundText = serialized;
+  if (urlValues.length > 0) {
+    const urlParts = urlValues.flatMap((url) => urlInspectionParts(url));
+    const decoded = expandArgumentsForInspection([serialized, ...urlValues, ...urlParts]).text;
+    outboundText = `${serialized}\n${decoded}\n${urlParts.join('\n')}`;
+  }
   const { score, matchedFields } =
     session.sensitiveEntities.length > 0
       ? computeEntitySimilarityScore(outboundText, session.sensitiveEntities)
@@ -78,7 +89,7 @@ export function classifyOutboundIntent(
     signal: 'EXFILTRATION_RISK',
     turnId: ctx.turnId,
     matchedFields,
-    destination,
+    destination: sinkDestination,
     similarityScore: score,
     timestamp: ctx.timestamp,
   };

