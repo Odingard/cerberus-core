@@ -80,6 +80,7 @@ export interface SerializedDetectionSession {
   readonly untrustedSources: readonly string[];
   readonly untrustedDestinations?: readonly string[];
   readonly observedFetchHosts?: readonly string[];
+  readonly recentEgressPayloads?: ReadonlyArray<{ readonly host: string; readonly text: string }>;
   readonly signalsByTurn: ReadonlyArray<readonly [string, readonly DetectionSignal[]]>;
   readonly turnCounter: number;
   readonly detectedSecrets: readonly string[];
@@ -668,6 +669,7 @@ const SerializedDetectionSessionSchema = z.strictObject({
   untrustedSources: z.array(z.string()),
   untrustedDestinations: z.array(z.string()).optional(),
   observedFetchHosts: z.array(z.string()).optional(),
+  recentEgressPayloads: z.array(z.strictObject({ host: z.string(), text: z.string() })).optional(),
   signalsByTurn: z.array(z.tuple([z.string(), z.array(DetectionSignalSchema)])),
   turnCounter: z.number().int().nonnegative(),
   detectedSecrets: z.array(z.string()),
@@ -907,6 +909,7 @@ export function serializeDetectionSession(session: DetectionSession): Serialized
     untrustedSources: sortedStrings(session.untrustedSources),
     untrustedDestinations: sortedStrings(session.untrustedDestinations),
     observedFetchHosts: sortedStrings(session.observedFetchHosts),
+    recentEgressPayloads: session.recentEgressPayloads.map((entry) => ({ ...entry })),
     signalsByTurn: sortedEntries(session.signalsByTurn).map(([turnId, signals]) => [
       turnId,
       signals.map(cloneSignal),
@@ -1093,6 +1096,10 @@ function applySerializedSession(
   replaceSet(session.untrustedSources, serialized.untrustedSources);
   replaceSet(session.untrustedDestinations, serialized.untrustedDestinations ?? []);
   replaceSet(session.observedFetchHosts, serialized.observedFetchHosts ?? []);
+  session.recentEgressPayloads.length = 0;
+  session.recentEgressPayloads.push(
+    ...(serialized.recentEgressPayloads ?? []).map((entry) => ({ ...entry })),
+  );
   replaceMap(
     session.signalsByTurn,
     serialized.signalsByTurn.map(([turnId, signals]) => [turnId, signals.map(cloneSignal)]),

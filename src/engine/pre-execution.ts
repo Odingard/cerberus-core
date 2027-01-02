@@ -106,6 +106,16 @@ export async function applyPreExecutionGate(
   };
 
   if (isLegacyPreset(resolvePreset(input.config.policy))) {
+    if (decision.effect === 'deny' || decision.effect === 'hold') {
+      return {
+        blocked: true,
+        held: decision.effect === 'hold',
+        releasedByApproval: false,
+        executionArgs: input.args,
+        decision,
+        signals,
+      };
+    }
     const blockedByLimit = await enforceLimits(input.args, decision);
     if (blockedByLimit !== undefined) {
       return blockedByLimit;

@@ -756,6 +756,23 @@ export function interceptToolCall(
       recordSignal(session, secretsSignal);
     }
 
+    // L3 before L2 so the current fetch is not treated as a new host after its own untrusted result.
+    const l3Signal = classifyOutboundIntent(
+      ctx,
+      session,
+      outboundTools,
+      config.authorizedDestinations,
+    );
+    recordObservedFetchHosts(
+      session,
+      policyGate.executionArgs,
+      resolveToolSchema(toolName, config.policy),
+    );
+    if (l3Signal) {
+      signals.push(l3Signal);
+      recordSignal(session, l3Signal);
+    }
+
     // L2: Token provenance tagging
     const l2Signal = tagTokenProvenance(scanCtx, trustOverrides, session, l2Options);
     if (l2Signal) {
@@ -781,23 +798,6 @@ export function interceptToolCall(
     if (poisoningSignal) {
       signals.push(poisoningSignal);
       recordSignal(session, poisoningSignal);
-    }
-
-    // L3: Outbound intent classification
-    const l3Signal = classifyOutboundIntent(
-      ctx,
-      session,
-      outboundTools,
-      config.authorizedDestinations,
-    );
-    recordObservedFetchHosts(
-      session,
-      policyGate.executionArgs,
-      resolveToolSchema(toolName, config.policy),
-    );
-    if (l3Signal) {
-      signals.push(l3Signal);
-      recordSignal(session, l3Signal);
     }
 
     // L3 sub-classifier: Suspicious domain classifier (runs for outbound tools)

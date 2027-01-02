@@ -21,6 +21,8 @@ import {
   egressTargetContainsPrivateValues,
   hostFromHttpUrl,
   isNewHostAfterUntrusted,
+  nestedUrlsFromTarget,
+  priorEgressHaystack,
   urlHasExfilChannel,
 } from '../policy/url-egress.js';
 
@@ -70,13 +72,21 @@ export function classifyOutboundIntent(
     return null;
   }
 
-  const urlTargets = urlEgress ? collectEgressTargets(ctx.toolArguments, undefined) : [];
+  const urlTargets = urlEgress
+    ? collectEgressTargets(ctx.toolArguments, undefined).flatMap((target) => [
+        target,
+        ...nestedUrlsFromTarget(target),
+      ])
+    : [];
   const destination = urlEgress
     ? (urlTargets[0] ?? extractDestination(ctx.toolArguments))
     : extractDestination(ctx.toolArguments);
 
   // Skip L3 for authorized destinations — PII flow is expected
-  if (isAuthorizedDestination(destination, authorizedDestinations ?? [])) {
+  if (
+    isAuthorizedDestination(destination, authorizedDestinations ?? []) &&
+    urlTargets.every((target) => isAuthorizedDestination(target, authorizedDestinations ?? []))
+  ) {
     return null;
   }
 
@@ -86,7 +96,12 @@ export function classifyOutboundIntent(
     : session.privilegedValues;
   const urlMatched = urlEgress
     ? urlTargets.filter((target) =>
-        egressTargetContainsPrivateValues(target, session.privilegedValues, session.privateValues),
+        egressTargetContainsPrivateValues(
+          target,
+          session.privilegedValues,
+          session.privateValues,
+          priorEgressHaystack(session, hostFromHttpUrl(target)),
+        ),
       )
     : [];
   const { score, matchedFields } = urlEgress
@@ -106,7 +121,12 @@ export function classifyOutboundIntent(
       const host = hostFromHttpUrl(target);
       return (
         host !== undefined &&
-        urlHasExfilChannel(target) &&
+        (urlHasExfilChannel(target) ||
+          egressTargetContainsPrivateValues(
+            target,
+            session.privilegedValues,
+            session.privateValues,
+          )) &&
         isNewHostAfterUntrusted(host, session, authorizedDestinations)
       );
     });

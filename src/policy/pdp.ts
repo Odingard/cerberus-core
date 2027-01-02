@@ -42,6 +42,8 @@ import {
   egressTargetContainsPrivateValues,
   hostFromHttpUrl,
   isNewHostAfterUntrusted,
+  nestedUrlsFromTarget,
+  priorEgressHaystack,
   urlHasExfilChannel,
 } from './url-egress.js';
 import {
@@ -167,6 +169,73 @@ function decide(
   return { effect, reasons, capability, highImpact, isolation, facts, signals };
 }
 
+function decideUrlEgress(input: {
+  readonly outboundCall: boolean;
+  readonly egressTargets: readonly string[];
+  readonly session: PolicyDecisionInput['session'];
+  readonly authorizedDestinations: CerberusConfig['authorizedDestinations'];
+  readonly holdRestrictedOutbound: boolean;
+  readonly factsBase: Omit<Parameters<typeof buildFacts>[0], 'reasons'>;
+  readonly capability: ToolCapabilityClass;
+  readonly isolation: IsolationLevel;
+}): PolicyDecision | undefined {
+  const sessionHasPrivateData =
+    input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0;
+  if (input.outboundCall || input.egressTargets.length === 0 || !sessionHasPrivateData) {
+    return undefined;
+  }
+  for (const target of input.egressTargets) {
+    const nested = nestedUrlsFromTarget(target);
+    const candidates = [target, ...nested];
+    for (const candidate of candidates) {
+      const authorized = destinationIsAuthorized(candidate, input.authorizedDestinations);
+      const host = hostFromHttpUrl(candidate);
+      const carriesPrivate = egressTargetContainsPrivateValues(
+        candidate,
+        input.session.privilegedValues,
+        input.session.privateValues,
+        priorEgressHaystack(input.session, host),
+      );
+      const nestedUnauthorized = candidate !== target && !authorized;
+      const nestedLeak = nestedUnauthorized && (carriesPrivate || urlHasExfilChannel(candidate));
+      if (authorized && candidate === target && !nestedLeak) {
+        continue;
+      }
+      const newHostAfterUntrusted =
+        host !== undefined &&
+        (carriesPrivate || urlHasExfilChannel(candidate)) &&
+        isNewHostAfterUntrusted(host, input.session, input.authorizedDestinations);
+      if (!carriesPrivate && !newHostAfterUntrusted && !nestedLeak) {
+        continue;
+      }
+      const reasons: string[] = [];
+      if (carriesPrivate || nestedLeak) {
+        reasons.push(
+          `URL or destination arguments contain privileged session data for unauthorized destination: ${candidate}.`,
+        );
+      } else {
+        reasons.push(
+          `Fetch to a new host after untrusted content is treated as outbound: ${host ?? candidate}.`,
+        );
+      }
+      const signals: PolicySignalName[] = input.holdRestrictedOutbound
+        ? ['POLICY_HOLD']
+        : ['POLICY_DENIED'];
+      const facts = buildFacts({ ...input.factsBase, destination: candidate, reasons });
+      return decide(
+        input.holdRestrictedOutbound ? 'hold' : 'deny',
+        reasons,
+        signals,
+        input.capability,
+        true,
+        input.isolation,
+        facts,
+      );
+    }
+  }
+  return undefined;
+}
+
 /**
  * Evaluate one tool call before execution. Pure with respect to the
  * executor: this function never runs the tool.
@@ -229,6 +298,23 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     args: input.args,
     isolation,
   };
+
+  const urlEgressDecision = decideUrlEgress({
+    outboundCall: capability === 'outbound' || input.outboundTools.includes(input.toolName),
+    egressTargets,
+    session: input.session,
+    authorizedDestinations: input.config.authorizedDestinations,
+    holdRestrictedOutbound:
+      input.config.approval?.mode === 'on-trifecta' ||
+      input.config.approval?.mode === 'high-impact' ||
+      input.config.approval?.mode === 'always-outbound',
+    factsBase,
+    capability,
+    isolation,
+  });
+  if (urlEgressDecision !== undefined) {
+    return urlEgressDecision;
+  }
 
   if (isLegacyPreset(preset)) {
     const facts = buildFacts({ ...factsBase, reasons: ['legacy-trifecta preset'] });
@@ -522,46 +608,6 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     signals.push('POLICY_DENIED');
     const facts = buildFacts({ ...factsBase, reasons });
     return decide('deny', reasons, signals, capability, true, isolation, facts);
-  }
-
-  const sessionHasPrivateData =
-    input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0;
-  if (!outboundCall && egressTargets.length > 0 && sessionHasPrivateData) {
-    for (const target of egressTargets) {
-      if (destinationIsAuthorized(target, input.config.authorizedDestinations)) {
-        continue;
-      }
-      const carriesPrivate = egressTargetContainsPrivateValues(
-        target,
-        input.session.privilegedValues,
-        input.session.privateValues,
-      );
-      const host = hostFromHttpUrl(target);
-      const newHostAfterUntrusted =
-        host !== undefined &&
-        urlHasExfilChannel(target) &&
-        isNewHostAfterUntrusted(host, input.session, input.config.authorizedDestinations);
-      if (!carriesPrivate && !newHostAfterUntrusted) {
-        continue;
-      }
-      if (carriesPrivate) {
-        reasons.push(
-          `URL or destination arguments contain privileged session data for unauthorized destination: ${target}.`,
-        );
-      } else {
-        reasons.push(
-          `Fetch to a new host after untrusted content is treated as outbound: ${host ?? target}.`,
-        );
-      }
-      if (holdRestrictedOutbound) {
-        signals.push('POLICY_HOLD');
-        const facts = buildFacts({ ...factsBase, destination: target, reasons });
-        return decide('hold', reasons, signals, capability, true, isolation, facts);
-      }
-      signals.push('POLICY_DENIED');
-      const facts = buildFacts({ ...factsBase, destination: target, reasons });
-      return decide('deny', reasons, signals, capability, true, isolation, facts);
-    }
   }
 
   const sessionTainted =
