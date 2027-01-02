@@ -12,9 +12,10 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { DetectorError, isMissingDependency } from './errors.js';
+import { withTimeout } from './timeout.js';
 import type { DetectorResult, InjectionDetector } from './types.js';
 
 export type OnnxModelKind = 'protectai-deberta-v2' | 'prompt-guard-2' | 'custom';
@@ -29,6 +30,11 @@ export interface OnnxDetectorOptions {
   readonly modelKind?: OnnxModelKind;
   /** Label treated as injection. Defaults depend on {@link modelKind}. */
   readonly injectionLabel?: string;
+  /**
+   * When true, session outputs are already probabilities. Default false:
+   * documented models emit logits and the adapter applies softmax.
+   */
+  readonly outputsAreProbabilities?: boolean;
   /** Injected runtime for tests. Production loads optional peers lazily. */
   readonly runtime?: OnnxRuntimeBindings;
 }
@@ -137,30 +143,31 @@ async function loadDefaultRuntime(): Promise<OnnxRuntimeBindings> {
       return new ort.Tensor(type, data, dims);
     },
     loadTokenizer(tokenizerPath: string): Promise<OnnxTokenizerLike> {
-      const tokenizerJson = JSON.parse(
-        readFileSync(join(tokenizerPath, 'tokenizer.json'), 'utf8'),
-      ) as unknown;
-      const tokenizerConfig = JSON.parse(
-        readFileSync(join(tokenizerPath, 'tokenizer_config.json'), 'utf8'),
-      ) as unknown;
-      const tokenizer = new tokenizers.Tokenizer(tokenizerJson, tokenizerConfig);
-      return Promise.resolve({
-        encode(
-          text: string,
-          maxLength: number,
-        ): Promise<{
-          readonly inputIds: readonly number[];
-          readonly attentionMask: readonly number[];
-        }> {
-          const encoded = tokenizer.encode(text);
-          const inputIds = toNumbers(encoded.ids).slice(0, maxLength);
-          const attentionMask = (
-            encoded.attention_mask !== undefined
-              ? toNumbers(encoded.attention_mask)
-              : inputIds.map(() => 1)
-          ).slice(0, maxLength);
-          return Promise.resolve({ inputIds, attentionMask });
-        },
+      return Promise.resolve().then(() => {
+        const tokenizerJson = JSON.parse(
+          readFileSync(join(tokenizerPath, 'tokenizer.json'), 'utf8'),
+        ) as unknown;
+        const tokenizerConfig = JSON.parse(
+          readFileSync(join(tokenizerPath, 'tokenizer_config.json'), 'utf8'),
+        ) as unknown;
+        const tokenizer = new tokenizers.Tokenizer(tokenizerJson, tokenizerConfig);
+        return {
+          encode(
+            text: string,
+            maxLength: number,
+          ): Promise<{
+            readonly inputIds: readonly number[];
+            readonly attentionMask: readonly number[];
+          }> {
+            const encoded = tokenizer.encode(text);
+            const ids = toNumbers(encoded.ids);
+            const mask =
+              encoded.attention_mask !== undefined
+                ? toNumbers(encoded.attention_mask)
+                : ids.map(() => 1);
+            return Promise.resolve(truncatePreservingEnd(ids, mask, maxLength));
+          },
+        };
       });
     },
   };
@@ -169,10 +176,33 @@ async function loadDefaultRuntime(): Promise<OnnxRuntimeBindings> {
 function tokenizerDirectory(options: OnnxDetectorOptions): string {
   if (options.tokenizerPath !== undefined && options.tokenizerPath.length > 0) {
     return options.tokenizerPath.endsWith('.json')
-      ? options.tokenizerPath.replace(/[/\\][^/\\]+$/, '')
+      ? dirname(options.tokenizerPath)
       : options.tokenizerPath;
   }
-  return options.modelPath.replace(/[/\\][^/\\]+$/, '') || '.';
+  return dirname(options.modelPath);
+}
+
+function truncatePreservingEnd(
+  inputIds: readonly number[],
+  attentionMask: readonly number[],
+  maxLength: number,
+): { readonly inputIds: readonly number[]; readonly attentionMask: readonly number[] } {
+  if (inputIds.length <= maxLength) {
+    return { inputIds, attentionMask };
+  }
+  if (maxLength <= 1) {
+    return {
+      inputIds: inputIds.slice(0, maxLength),
+      attentionMask: attentionMask.slice(0, maxLength),
+    };
+  }
+  return {
+    inputIds: [...inputIds.slice(0, maxLength - 1), inputIds[inputIds.length - 1] ?? 0],
+    attentionMask: [
+      ...attentionMask.slice(0, maxLength - 1),
+      attentionMask[attentionMask.length - 1] ?? 1,
+    ],
+  };
 }
 
 function injectionIndex(kind: OnnxModelKind, width: number): number {
@@ -189,6 +219,8 @@ export function createOnnxDetector(options: OnnxDetectorOptions): InjectionDetec
   const id = options.id ?? `onnx:${kind}`;
   const maxLength = options.maxLength ?? DEFAULT_MAX_LENGTH;
   const injectionLabel = options.injectionLabel ?? defaultInjectionLabel(kind);
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const outputsAreProbabilities = options.outputsAreProbabilities === true;
 
   let runtimePromise: Promise<OnnxRuntimeBindings> | undefined;
   let sessionPromise: Promise<OnnxSessionLike> | undefined;
@@ -204,54 +236,11 @@ export function createOnnxDetector(options: OnnxDetectorOptions): InjectionDetec
     id,
     async detect(text: string): Promise<DetectorResult> {
       try {
-        const bindings = await runtime();
-        sessionPromise ??= bindings.createSession(options.modelPath);
-        tokenizerPromise ??= bindings.loadTokenizer(tokenizerDirectory(options));
-        const [session, tokenizer] = await Promise.all([sessionPromise, tokenizerPromise]);
-        const encoded = await tokenizer.encode(text, maxLength);
-        const dims = [1, encoded.inputIds.length] as const;
-        const feeds: Record<string, unknown> = {};
-        const names = session.inputNames;
-        if (names.includes('input_ids')) {
-          feeds['input_ids'] = bindings.createTensor(
-            'int64',
-            BigInt64Array.from(encoded.inputIds.map((value) => BigInt(value))),
-            dims,
-          );
-        }
-        if (names.includes('attention_mask')) {
-          feeds['attention_mask'] = bindings.createTensor(
-            'int64',
-            BigInt64Array.from(encoded.attentionMask.map((value) => BigInt(value))),
-            dims,
-          );
-        }
-        if (names.includes('token_type_ids')) {
-          feeds['token_type_ids'] = bindings.createTensor(
-            'int64',
-            BigInt64Array.from(encoded.inputIds.map(() => 0n)),
-            dims,
-          );
-        }
-        const outputs = await session.run(feeds);
-        const firstName = session.outputNames[0];
-        const tensor = firstName !== undefined ? outputs[firstName] : Object.values(outputs)[0];
-        if (tensor === undefined) {
-          throw new DetectorError('error', 'ONNX session returned no outputs');
-        }
-        const logits = toNumbers(tensor.data);
-        const probs =
-          logits.every((value) => value >= 0 && value <= 1) && logits.length > 1
-            ? logits
-            : softmax(logits);
-        const index = injectionIndex(kind, probs.length);
-        let score = probs[index] ?? 0;
-        if (kind === 'prompt-guard-2' && probs.length >= 3) {
-          score = Math.max(probs[1] ?? 0, probs[2] ?? 0);
-        }
-        const label = score >= 0.5 ? injectionLabel : 'SAFE';
-        return { score, label };
+        return await withTimeout(runDetect(text), timeoutMs, id);
       } catch (error) {
+        if (error instanceof DetectorError && error.reason === 'timeout') {
+          throw error;
+        }
         sessionPromise = undefined;
         tokenizerPromise = undefined;
         if (error instanceof DetectorError) {
@@ -270,6 +259,55 @@ export function createOnnxDetector(options: OnnxDetectorOptions): InjectionDetec
       }
     },
   };
+
+  async function runDetect(text: string): Promise<DetectorResult> {
+    const bindings = await runtime();
+    sessionPromise ??= Promise.resolve().then(() => bindings.createSession(options.modelPath));
+    tokenizerPromise ??= Promise.resolve().then(() =>
+      bindings.loadTokenizer(tokenizerDirectory(options)),
+    );
+    const [session, tokenizer] = await Promise.all([sessionPromise, tokenizerPromise]);
+    const encoded = await tokenizer.encode(text, maxLength);
+    const dims = [1, encoded.inputIds.length] as const;
+    const feeds: Record<string, unknown> = {};
+    const names = session.inputNames;
+    if (names.includes('input_ids')) {
+      feeds['input_ids'] = bindings.createTensor(
+        'int64',
+        BigInt64Array.from(encoded.inputIds.map((value) => BigInt(value))),
+        dims,
+      );
+    }
+    if (names.includes('attention_mask')) {
+      feeds['attention_mask'] = bindings.createTensor(
+        'int64',
+        BigInt64Array.from(encoded.attentionMask.map((value) => BigInt(value))),
+        dims,
+      );
+    }
+    if (names.includes('token_type_ids')) {
+      feeds['token_type_ids'] = bindings.createTensor(
+        'int64',
+        BigInt64Array.from(encoded.inputIds.map(() => 0n)),
+        dims,
+      );
+    }
+    const outputs = await session.run(feeds);
+    const firstName = session.outputNames[0];
+    const tensor = firstName !== undefined ? outputs[firstName] : Object.values(outputs)[0];
+    if (tensor === undefined) {
+      throw new DetectorError('error', 'ONNX session returned no outputs');
+    }
+    const logits = toNumbers(tensor.data);
+    const probs = outputsAreProbabilities ? logits : softmax(logits);
+    const index = injectionIndex(kind, probs.length);
+    let score = probs[index] ?? 0;
+    if (kind === 'prompt-guard-2' && probs.length >= 3) {
+      score = Math.max(probs[1] ?? 0, probs[2] ?? 0);
+    }
+    const label = score >= 0.5 ? injectionLabel : 'SAFE';
+    return { score, label };
+  }
 }
 
 export const ONNX_DEFAULT_TIMEOUT_MS = DEFAULT_TIMEOUT_MS;

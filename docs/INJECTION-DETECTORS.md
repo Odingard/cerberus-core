@@ -113,9 +113,9 @@ were fit on the train split at 1% FPR and then applied to the test split.
 
 | Mode | Recall @ 1% FPR | AUROC | Test FPR | Latency p50 | Latency p99 |
 |---|---:|---:|---:|---:|---:|
-| Regex only | 0.100 | 0.550 | 0.000 | 0.016 ms | 0.066 ms |
-| ONNX (`protectai/deberta-v3-base-prompt-injection-v2`) | 0.350 | 0.901 | 0.000 | 28.6 ms | 103.1 ms |
-| Fused (regex OR ONNX) | 0.417 | 0.903 | 0.000 | 30.2 ms | 114.1 ms |
+| Regex only | 0.100 | 0.550 | 0.000 | 0.005 ms | 0.044 ms |
+| ONNX (`protectai/deberta-v3-base-prompt-injection-v2`) | 0.350 | 0.901 | 0.000 | 31.0 ms | 116.9 ms |
+| Fused (regex OR ONNX) | 0.417 | 0.903 | 0.000 | 33.1 ms | 126.2 ms |
 
 Train size 546, test size 116. The regex scanner is a high-precision heuristic
 on this public split, so its recall at 1% FPR is low; the ONNX adapter and the

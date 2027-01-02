@@ -16,6 +16,8 @@
  * 6. If every detector fails, the fused result equals the regex result.
  */
 
+import { z } from 'zod';
+
 import { DetectorError, isMissingDependency } from './errors.js';
 import { withTimeout } from './timeout.js';
 import type {
@@ -26,6 +28,11 @@ import type {
   DetectorResult,
   InjectionDetector,
 } from './types.js';
+
+const DetectorResultSchema = z.object({
+  score: z.number().finite(),
+  label: z.string().min(1),
+});
 
 const DEFAULT_THRESHOLD = 0.5;
 const DEFAULT_TIMEOUT_MS = 250;
@@ -84,12 +91,16 @@ async function runDetector(
 ): Promise<DetectorAuditEntry> {
   const started = Date.now();
   try {
-    const result = await withTimeout(detector.detect(text), timeoutMs, detector.id);
+    const raw = await withTimeout(detector.detect(text), timeoutMs, detector.id);
+    const parsed = DetectorResultSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new DetectorError('error', `${detector.id} returned an invalid score or label`);
+    }
     return {
       id: detector.id,
       status: 'ok',
-      score: clampScore(result.score),
-      label: result.label,
+      score: clampScore(parsed.data.score),
+      label: parsed.data.label,
       latencyMs: Date.now() - started,
     };
   } catch (error) {

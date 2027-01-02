@@ -20,6 +20,11 @@ export interface HttpDetectorOptions {
   /** Sent as `Authorization: Bearer …` when set. Never logged. */
   readonly apiKey?: string;
   readonly fetchImpl?: typeof fetch;
+  /**
+   * When the Lakera response has no breakdown, treat aggregate `flagged` as
+   * injection only if the project is injection-only. Default: false.
+   */
+  readonly lakeraInjectionOnly?: boolean;
 }
 
 interface GenericDetectorResponse {
@@ -56,28 +61,67 @@ function parseGeneric(payload: unknown): DetectorResult {
   if (body === undefined) {
     throw new DetectorError('error', 'generic detector returned a non-object body');
   }
-  const flagged = body.flagged === true || body.injection === true;
-  const score = readScore(body.score) ?? (flagged ? 1 : 0);
-  const label =
-    typeof body.label === 'string' ? body.label : flagged || score >= 0.5 ? 'injection' : 'benign';
-  return { score, label };
+  const score = readScore(body.score);
+  const label = typeof body.label === 'string' && body.label.length > 0 ? body.label : undefined;
+  const flagged =
+    typeof body.flagged === 'boolean'
+      ? body.flagged
+      : typeof body.injection === 'boolean'
+        ? body.injection
+        : undefined;
+  if (score === undefined && label === undefined && flagged === undefined) {
+    throw new DetectorError('error', 'generic detector returned no score, label, or flagged field');
+  }
+  const resolvedScore = score ?? (flagged === true ? 1 : 0);
+  const resolvedLabel =
+    label ?? (flagged === true || resolvedScore >= 0.5 ? 'injection' : 'benign');
+  return { score: resolvedScore, label: resolvedLabel };
 }
 
-function parseLakera(payload: unknown): DetectorResult {
+function isLakeraInjectionDetector(row: LakeraBreakdownEntry): boolean {
+  const type = typeof row.detector_type === 'string' ? row.detector_type.toLowerCase() : '';
+  const label = typeof row.result === 'string' ? row.result.toLowerCase() : '';
+  return /prompt.?attack|prompt.?injection|jailbreak|inject/.test(`${type} ${label}`);
+}
+
+function parseLakera(payload: unknown, injectionOnly: boolean): DetectorResult {
   const body = asRecord(payload) as LakeraGuardResponse | undefined;
   if (body === undefined) {
     throw new DetectorError('error', 'Lakera Guard returned a non-object body');
   }
-  const breakdown = Array.isArray(body.breakdown) ? body.breakdown : [];
-  let detected = body.flagged === true;
-  for (const entry of breakdown) {
-    const row = asRecord(entry) as LakeraBreakdownEntry | undefined;
-    if (row?.detected === true) {
-      detected = true;
-      break;
+  const hasFlagged = typeof body.flagged === 'boolean';
+  const breakdown = Array.isArray(body.breakdown) ? body.breakdown : undefined;
+  if (!hasFlagged && breakdown === undefined) {
+    throw new DetectorError('error', 'Lakera Guard returned no flagged verdict or breakdown');
+  }
+  let detected = false;
+  if (breakdown !== undefined) {
+    for (const entry of breakdown) {
+      const row = asRecord(entry) as LakeraBreakdownEntry | undefined;
+      if (row?.detected === true && isLakeraInjectionDetector(row)) {
+        detected = true;
+        break;
+      }
     }
+  } else if (injectionOnly && body.flagged === true) {
+    detected = true;
   }
   return { score: detected ? 1 : 0, label: detected ? 'injection' : 'benign' };
+}
+
+function assertSafeDetectorUrl(url: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new DetectorError('error', 'detector URL is invalid');
+  }
+  const local =
+    parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '::1';
+  if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && local)) {
+    return;
+  }
+  throw new DetectorError('error', 'hosted detectors require HTTPS except on localhost');
 }
 
 function requestBody(shape: HttpDetectorShape, text: string): string {
@@ -100,6 +144,7 @@ export function createHttpDetector(options: HttpDetectorOptions): InjectionDetec
   return {
     id,
     async detect(text: string): Promise<DetectorResult> {
+      assertSafeDetectorUrl(options.url);
       const headers: Record<string, string> = {
         'content-type': 'application/json',
         ...(options.headers ?? {}),
@@ -124,7 +169,9 @@ export function createHttpDetector(options: HttpDetectorOptions): InjectionDetec
           throw new DetectorError('error', `detector HTTP ${String(response.status)}`);
         }
         const payload: unknown = await response.json();
-        return shape === 'lakera' ? parseLakera(payload) : parseGeneric(payload);
+        return shape === 'lakera'
+          ? parseLakera(payload, options.lakeraInjectionOnly === true)
+          : parseGeneric(payload);
       } catch (error) {
         if (error instanceof DetectorError) {
           throw error;
