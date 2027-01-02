@@ -33,7 +33,12 @@ import type { ContaminationGraph } from '../graph/contamination.js';
 import type { ProvenanceLedger } from '../graph/ledger.js';
 import { assessRisk } from './correlation.js';
 import { detectSecretsInResult } from '../classifiers/secrets-detector.js';
-import { scanInjectionInResult } from '../classifiers/injection-scanner.js';
+import {
+  scanInjectionInResult,
+  scanInjectionInResultWithDetectors,
+} from '../classifiers/injection-scanner.js';
+import { hasDetectors } from '../detectors/fusion.js';
+import type { InjectionPatternsSignal } from '../types/signals.js';
 import { detectEncodingInResult } from '../classifiers/encoding-detector.js';
 import { classifyOutboundDomain } from '../classifiers/domain-classifier.js';
 import { checkToolCallPoisoning } from '../classifiers/mcp-scanner.js';
@@ -215,6 +220,9 @@ export function interceptToolCall(
       ...(policy !== undefined ? { policyEffect: policy.effect, held: policy.held } : {}),
       ...(policy?.reason !== undefined ? { reason: policy.reason } : {}),
       ...(policy?.redactions !== undefined ? { redactions: policy.redactions } : {}),
+      ...(session.lastDetectorFusion !== undefined
+        ? { detectorAudit: session.lastDetectorFusion }
+        : {}),
     };
     onExecutionOutcome?.(outcome);
 
@@ -294,6 +302,27 @@ export function interceptToolCall(
       ? checkToolCallPoisoning(ctx, config.toolDescriptions, session)
       : null;
 
+  const detectorsEnabled = hasDetectors(config);
+
+  const scanInjectionWithDetectors = async (
+    scanCtx: ToolCallContext,
+    isUntrusted: boolean,
+  ): Promise<InjectionPatternsSignal | null> => {
+    const scanned = await scanInjectionInResultWithDetectors(scanCtx, session, isUntrusted, {
+      detectors: config.detectors ?? [],
+      ...(config.detectorThreshold !== undefined
+        ? { detectorThreshold: config.detectorThreshold }
+        : {}),
+      ...(config.detectorTimeoutMs !== undefined
+        ? { detectorTimeoutMs: config.detectorTimeoutMs }
+        : {}),
+    });
+    if (scanned.fusion !== null) {
+      session.lastDetectorFusion = scanned.fusion;
+    }
+    return scanned.signal;
+  };
+
   /** L1/L2 inspection of an outbound tool's response; records what it finds. */
   const inspectResponse = (ctx: ToolCallContext): DetectionSignal[] => {
     const found: DetectionSignal[] = [];
@@ -323,12 +352,41 @@ export function interceptToolCall(
     return found;
   };
 
+  const inspectResponseWithDetectors = async (ctx: ToolCallContext): Promise<DetectionSignal[]> => {
+    const found: DetectionSignal[] = [];
+    const record = (signal: DetectionSignal | null): void => {
+      if (signal) {
+        found.push(signal);
+        recordSignal(session, signal);
+      }
+    };
+
+    const window = analyzeContextWindow(ctx.toolResult, ctx.turnId, config);
+    record(window.signal ?? null);
+    if (window.blocked) {
+      return found;
+    }
+
+    const scanCtx = window.overflow ? { ...ctx, toolResult: window.inspectedContent } : ctx;
+    const isPrivate = resolveConfidentiality(toolName, trustOverrides) === 'private';
+    const l2Options = l2OptionsFor(config, isOutboundTool);
+    const isUntrusted = treatsAsUntrustedForL2(toolName, trustOverrides, l2Options);
+
+    record(classifyDataSource(scanCtx, trustOverrides, session, config.policy));
+    record(detectSecretsInResult(scanCtx, session, isPrivate));
+    record(tagTokenProvenance(scanCtx, trustOverrides, session, l2Options));
+    record(await scanInjectionWithDetectors(scanCtx, isUntrusted));
+    record(detectEncodingInResult(scanCtx, session, isUntrusted));
+    return found;
+  };
+
   return async (args: Record<string, unknown>): Promise<string> => {
     // Generate turn ID
     const turnIndex = session.turnCounter;
     session.turnCounter += 1;
     const turnId = `turn-${String(turnIndex).padStart(3, '0')}`;
     const origin = beginTurnOrigin(session, turnId);
+    delete session.lastDetectorFusion;
 
     // Record wall time including tool execution (used for OTel span)
     const startMs = Date.now();
@@ -623,7 +681,9 @@ export function interceptToolCall(
       recordObservedFetchHosts(session, executionArgs, resolveToolSchema(toolName, config.policy));
 
       const executedCtx = { ...ctx, toolArguments: inspectArgs() };
-      const responseSignals = inspectResponse({ ...executedCtx, toolResult: result });
+      const responseSignals = detectorsEnabled
+        ? await inspectResponseWithDetectors({ ...executedCtx, toolResult: result })
+        : inspectResponse({ ...executedCtx, toolResult: result });
       if (releasedByApproval) {
         if (responseSignals.length > 0) {
           signals.push(...responseSignals);
@@ -829,7 +889,9 @@ export function interceptToolCall(
     }
 
     // L2 sub-classifiers: Injection scanner + Encoding detector (run when untrusted)
-    const injectionSignal = scanInjectionInResult(scanCtx, session, isUntrusted);
+    const injectionSignal = detectorsEnabled
+      ? await scanInjectionWithDetectors(scanCtx, isUntrusted)
+      : scanInjectionInResult(scanCtx, session, isUntrusted);
     if (injectionSignal) {
       signals.push(injectionSignal);
       recordSignal(session, injectionSignal);

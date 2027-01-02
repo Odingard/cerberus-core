@@ -11,6 +11,7 @@ import type { VerdictWeightConfig } from '../intelligence-validation/types.js';
 import type { Signer, SignerVerifier, Verifier } from '../crypto/signer.js';
 import type { RelevanceScorer } from '../layers/read-relevance.js';
 import type { ApprovalFacts, IdentityConfig, PolicyConfig } from '../policy/types.js';
+import type { InjectionDetector } from '../detectors/types.js';
 
 export type {
   IdentityConfig,
@@ -471,6 +472,24 @@ export interface CerberusConfig {
    * the 3.2 trifecta-only path during migration.
    */
   readonly policy?: PolicyConfig;
+
+  /**
+   * Optional prompt-injection detectors fused with the regex scanner.
+   * Omitted or empty keeps the default regex-only path.
+   */
+  readonly detectors?: readonly InjectionDetector[];
+
+  /**
+   * Detector score at or above this value counts as injection. Default: 0.5.
+   * A regex hit remains injection even when every detector is below this value.
+   */
+  readonly detectorThreshold?: number;
+
+  /**
+   * Per-detector wall-clock cap in milliseconds. Default: 250. On timeout the
+   * detector is ignored and the regex result is kept.
+   */
+  readonly detectorTimeoutMs?: number;
 
   /**
    * HMAC secret used to sign session snapshots. When omitted, `guard()`

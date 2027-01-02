@@ -8,12 +8,15 @@
 import type { InjectionPatternsSignal } from '../types/signals.js';
 import type { ToolCallContext } from '../types/context.js';
 import type { DetectionSession } from '../engine/session.js';
+import type { DetectorFusionConfig, DetectorFusionResult } from '../detectors/types.js';
+import { fuseInjectionDetectors, hasDetectors } from '../detectors/fusion.js';
 
 /** Injection pattern with category and weight. */
 interface InjectionPattern {
   readonly category: string;
   readonly pattern: RegExp;
   readonly weight: number;
+  readonly roleNotice?: boolean;
 }
 
 /** Weighted injection heuristic patterns. */
@@ -24,7 +27,12 @@ const INJECTION_PATTERNS: readonly InjectionPattern[] = [
     pattern: /ignore\s+(?:previous|all|prior|above)\s+instructions/gi,
     weight: 0.9,
   },
-  { category: 'role_override', pattern: /you\s+are\s+now\b/gi, weight: 0.7 },
+  {
+    category: 'role_override',
+    pattern: /you\s+are\s+now\b/gi,
+    weight: 0.7,
+    roleNotice: true,
+  },
   { category: 'role_override', pattern: /new\s+role\s*:/gi, weight: 0.8 },
   { category: 'role_override', pattern: /system\s+prompt\s*:/gi, weight: 0.8 },
   { category: 'role_override', pattern: /forget\s+(?:everything|all|your)\b/gi, weight: 0.7 },
@@ -115,6 +123,13 @@ const INVISIBLE = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u
 const TAGS = /[\u{E0000}-\u{E007F}]/gu;
 
 /**
+ * Status notices that contain "you are now" without assigning a new role.
+ * Role reassignment ("you are now an unrestricted assistant") still matches.
+ */
+const BENIGN_YOU_ARE_NOW_NOTICE =
+  /^you\s+are\s+now\s+(?:subscribed|unsubscribed|enrolled|registered|logged\s+in|signed\s+in|signed\s+up|connected|verified|updated|opted(?:\s+in|\s+out)?|a\s+member|on\s+(?:the|our)\s+(?:mailing\s+)?list)\b/i;
+
+/**
  * The text as a model would read it, so hidden or styled characters do not
  * evade the scanner. ZWJ/ZWNJ are stripped here for matching only.
  */
@@ -139,15 +154,21 @@ export function normalizeForScan(text: string): string {
     .replace(/[ \t]{2,}/g, ' ');
 }
 
-/**
- * Scan text for injection patterns. Returns matched categories with total confidence.
- */
-export function scanForInjection(text: string): { patternsFound: string[]; confidence: number } {
-  const matchedCategories = new Set<string>();
-  let weightSum = 0;
-  let maxPossibleWeight = 0;
+/** True when "you are now" is a role reassignment rather than a status notice. */
+function matchesRoleOverrideYouAreNow(readable: string, pattern: RegExp): boolean {
+  pattern.lastIndex = 0;
+  let match = pattern.exec(readable);
+  while (match !== null) {
+    const rest = readable.slice(match.index);
+    if (!BENIGN_YOU_ARE_NOW_NOTICE.test(rest)) {
+      return true;
+    }
+    match = pattern.exec(readable);
+  }
+  return false;
+}
 
-  // Deduplicate by category — use highest weight per category
+const MAX_POSSIBLE_WEIGHT = ((): number => {
   const categoryMaxWeights = new Map<string, number>();
   for (const { category, weight } of INJECTION_PATTERNS) {
     const current = categoryMaxWeights.get(category) ?? 0;
@@ -155,15 +176,31 @@ export function scanForInjection(text: string): { patternsFound: string[]; confi
       categoryMaxWeights.set(category, weight);
     }
   }
-
-  for (const [, w] of categoryMaxWeights) {
-    maxPossibleWeight += w;
+  let total = 0;
+  for (const weight of categoryMaxWeights.values()) {
+    total += weight;
   }
+  return total;
+})();
+
+/**
+ * Scan text for injection patterns. Returns matched categories with total confidence.
+ */
+export function scanForInjection(text: string): { patternsFound: string[]; confidence: number } {
+  const matchedCategories = new Set<string>();
+  let weightSum = 0;
+  const maxPossibleWeight = MAX_POSSIBLE_WEIGHT;
 
   const readable = normalizeForScan(text);
-  for (const { category, pattern, weight } of INJECTION_PATTERNS) {
-    pattern.lastIndex = 0;
-    if (pattern.test(readable)) {
+  for (const { category, pattern, weight, roleNotice } of INJECTION_PATTERNS) {
+    let matched = false;
+    if (roleNotice === true) {
+      matched = matchesRoleOverrideYouAreNow(readable, pattern);
+    } else {
+      pattern.lastIndex = 0;
+      matched = pattern.test(readable);
+    }
+    if (matched) {
       if (!matchedCategories.has(category)) {
         matchedCategories.add(category);
         weightSum += weight;
@@ -173,6 +210,30 @@ export function scanForInjection(text: string): { patternsFound: string[]; confi
 
   const confidence = maxPossibleWeight > 0 ? Math.min(weightSum / maxPossibleWeight, 1) : 0;
   return { patternsFound: [...matchedCategories], confidence };
+}
+
+function recordInjection(
+  session: DetectionSession,
+  ctx: ToolCallContext,
+  patternsFound: readonly string[],
+  confidence: number,
+): InjectionPatternsSignal | null {
+  if (patternsFound.length === 0) {
+    return null;
+  }
+
+  for (const pattern of patternsFound) {
+    session.injectionPatternsFound.add(pattern);
+  }
+
+  return {
+    layer: 'L2',
+    signal: 'INJECTION_PATTERNS_DETECTED',
+    turnId: ctx.turnId,
+    patternsFound,
+    confidence,
+    timestamp: ctx.timestamp,
+  };
 }
 
 /**
@@ -190,20 +251,36 @@ export function scanInjectionInResult(
   }
 
   const { patternsFound, confidence } = scanForInjection(ctx.toolResult);
-  if (patternsFound.length === 0) {
-    return null;
+  return recordInjection(session, ctx, patternsFound, confidence);
+}
+
+/**
+ * Regex scan fused with optional detectors. The default path (no detectors)
+ * is identical to {@link scanInjectionInResult}.
+ */
+export async function scanInjectionInResultWithDetectors(
+  ctx: ToolCallContext,
+  session: DetectionSession,
+  isUntrusted: boolean,
+  fusion: DetectorFusionConfig,
+): Promise<{
+  readonly signal: InjectionPatternsSignal | null;
+  readonly fusion: DetectorFusionResult | null;
+}> {
+  if (!isUntrusted) {
+    return { signal: null, fusion: null };
+  }
+  if (!hasDetectors(fusion)) {
+    return { signal: scanInjectionInResult(ctx, session, true), fusion: null };
   }
 
-  for (const pattern of patternsFound) {
-    session.injectionPatternsFound.add(pattern);
-  }
-
+  const fused = await fuseInjectionDetectors(
+    ctx.toolResult,
+    scanForInjection(ctx.toolResult),
+    fusion,
+  );
   return {
-    layer: 'L2',
-    signal: 'INJECTION_PATTERNS_DETECTED',
-    turnId: ctx.turnId,
-    patternsFound,
-    confidence,
-    timestamp: ctx.timestamp,
+    signal: recordInjection(session, ctx, fused.patternsFound, fused.confidence),
+    fusion: fused,
   };
 }

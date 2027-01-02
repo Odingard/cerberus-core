@@ -571,6 +571,25 @@ const ToolExecutionOutcomeSchema = z.strictObject({
       }),
     )
     .optional(),
+  detectorAudit: z
+    .strictObject({
+      patternsFound: z.array(z.string()),
+      confidence: z.number(),
+      regexConfidence: z.number(),
+      fusedScore: z.number(),
+      fusedLabel: z.enum(['injection', 'benign']),
+      detectors: z.array(
+        z.strictObject({
+          id: z.string(),
+          status: z.enum(['ok', 'timeout', 'load_failure', 'missing_dependency', 'error']),
+          score: z.number().optional(),
+          label: z.string().optional(),
+          reason: z.string().optional(),
+          latencyMs: z.number(),
+        }),
+      ),
+    })
+    .optional(),
 });
 
 const IntelligenceIncidentEnvelopeSchema = z.strictObject({

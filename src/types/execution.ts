@@ -27,6 +27,12 @@ export interface ToolExecutionOutcome {
   readonly reason?: string;
   /** Masked entity type and path. Present when {@link policyEffect} is `redact`. */
   readonly redactions?: readonly import('../policy/types.js').RedactionRecord[];
+  /**
+   * Detector fusion audit for this turn. Present only when `config.detectors`
+   * is non-empty. Fail-safe rows record timeout, load failure, or a missing
+   * optional dependency.
+   */
+  readonly detectorAudit?: import('../detectors/types.js').DetectorFusionResult;
 }
 
 /** Format a stable blocked-tool message for string-based integrations. */
