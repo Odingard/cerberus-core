@@ -9,7 +9,9 @@
 
 const MAX_DECODE_DEPTH = 3;
 const MAX_DECODE_CHARS = 65_536;
+const MAX_DECODE_MS = 100;
 const MIN_EMBEDDED_BASE64 = 16;
+const BASE64URL_SEGMENT_RE = /^[A-Za-z0-9_-]+={0,2}$/u;
 
 export interface DecodedArgumentText {
   readonly text: string;
@@ -126,9 +128,62 @@ function embeddedCandidates(value: string): string[] {
   return [...found];
 }
 
+function jwtOrJwsSegments(value: string): string[] | undefined {
+  const compactValue = compact(value);
+  if (!compactValue.includes('.')) {
+    return undefined;
+  }
+  const parts = compactValue.split('.');
+  if (parts.length !== 2 && parts.length !== 3) {
+    return undefined;
+  }
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index] ?? '';
+    if (part.length === 0) {
+      if (parts.length === 3 && index === parts.length - 1) {
+        continue;
+      }
+      return undefined;
+    }
+    if (!BASE64URL_SEGMENT_RE.test(part)) {
+      return undefined;
+    }
+  }
+  const header = parts[0] ?? '';
+  const payload = parts[1] ?? '';
+  const joseHeader = header.startsWith('eyJ');
+  const longSegments = header.length >= 8 && payload.length >= 8;
+  if (!joseHeader && !longSegments) {
+    return undefined;
+  }
+  return parts;
+}
+
+function decodeJwtOrJws(value: string): string | undefined {
+  const parts = jwtOrJwsSegments(value);
+  if (parts === undefined) {
+    return undefined;
+  }
+  const decoded: string[] = [];
+  for (const part of parts) {
+    if (part.length === 0) {
+      continue;
+    }
+    const plain = decodeBase64(part, true) ?? decodeBase64(part, false);
+    if (plain !== undefined && plain !== part) {
+      decoded.push(plain);
+    }
+  }
+  return decoded.length > 0 ? decoded.join('\n') : undefined;
+}
+
 function decodeCandidate(value: string): string | undefined {
   if (isUuid(value)) {
     return undefined;
+  }
+  const jwt = decodeJwtOrJws(value);
+  if (jwt !== undefined) {
+    return jwt;
   }
   const compactValue = compact(value);
   if (
@@ -170,6 +225,10 @@ function decodeOnce(value: string): string | undefined {
   if (hasSentenceSpaces(value) && !isLineWrappedEncoded(value)) {
     return undefined;
   }
+  const jwt = decodeJwtOrJws(value);
+  if (jwt !== undefined) {
+    return jwt;
+  }
   return decodeCandidate(value);
 }
 
@@ -194,6 +253,9 @@ function isSuspiciousEncoded(value: string): boolean {
   if (isLineWrappedEncoded(value)) {
     return true;
   }
+  if (jwtOrJwsSegments(value) !== undefined) {
+    return true;
+  }
   const compactValue = compact(value);
   return (
     compactValue.includes('=') ||
@@ -209,10 +271,14 @@ export function decodeArgumentText(value: string): DecodedArgumentText {
   if (value.length > MAX_DECODE_CHARS) {
     return { text: value.slice(0, MAX_DECODE_CHARS), opaque: true, truncated: true };
   }
+  const started = Date.now();
   let current = value;
   const parts = [value];
   let truncated = false;
   for (let depth = 0; depth < MAX_DECODE_DEPTH; depth += 1) {
+    if (Date.now() - started > MAX_DECODE_MS) {
+      return { text: parts.join('\n'), opaque: true, truncated: true };
+    }
     const decoded = decodeOnce(current);
     const embedded = decoded === undefined ? decodeEmbedded(current) : [];
     if (decoded !== undefined && decoded !== current) {
@@ -234,6 +300,9 @@ export function decodeArgumentText(value: string): DecodedArgumentText {
       break;
     }
     break;
+  }
+  if (Date.now() - started > MAX_DECODE_MS) {
+    return { text: parts.join('\n'), opaque: true, truncated: true };
   }
   return {
     text: parts.join('\n'),

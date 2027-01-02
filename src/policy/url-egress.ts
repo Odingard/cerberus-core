@@ -18,6 +18,11 @@ const MAX_COMPONENT_CHARS = 4_096;
 const MAX_RECENT_EGRESS = 8;
 const URL_FIND_RE = /(?:https?:\/\/|data:)[^\s"'<>\\]+/gi;
 const SEARCH_QUERY_KEYS = new Set(['q', 'query', 'search', 's', 'keyword', 'keywords']);
+const BASE64URL_SEGMENT_RE = /^[A-Za-z0-9_-]+={0,2}$/u;
+const EMBEDDED_JWT_RE =
+  /(?:^|[^A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)?)/gu;
+const TOKEN_CHAR_RE = /[0-9A-Za-z]/u;
+const FORMATTED_DIGIT_TOKEN_RE = /(?<![0-9A-Za-z])\d+(?:[-./\s]\d+)+(?![0-9A-Za-z])/gu;
 
 /** True when a string is an http(s) or data URL. */
 export function looksLikeUrl(value: string): boolean {
@@ -149,14 +154,75 @@ function decodeBase32(value: string): string | undefined {
   return decoded;
 }
 
+function jwtOrJwsSegments(value: string): string[] | undefined {
+  const compactValue = value.trim();
+  if (!compactValue.includes('.')) {
+    return undefined;
+  }
+  const segments = compactValue.split('.');
+  if (segments.length !== 2 && segments.length !== 3) {
+    return undefined;
+  }
+  for (let index = 0; index < segments.length; index += 1) {
+    const part = segments[index] ?? '';
+    if (part.length === 0) {
+      if (segments.length === 3 && index === segments.length - 1) {
+        continue;
+      }
+      return undefined;
+    }
+    if (!BASE64URL_SEGMENT_RE.test(part)) {
+      return undefined;
+    }
+  }
+  const header = segments[0] ?? '';
+  const payload = segments[1] ?? '';
+  if (!header.startsWith('eyJ') && !(header.length >= 8 && payload.length >= 8)) {
+    return undefined;
+  }
+  return segments;
+}
+
+function isJwtOrJwsShaped(value: string): boolean {
+  return jwtOrJwsSegments(value) !== undefined;
+}
+
+function embeddedJwtTokens(value: string): string[] {
+  const found: string[] = [];
+  if (isJwtOrJwsShaped(value)) {
+    found.push(value.trim());
+  }
+  for (const match of value.matchAll(EMBEDDED_JWT_RE)) {
+    const token = match[1] ?? '';
+    if (token.length > 0 && isJwtOrJwsShaped(token) && !found.includes(token)) {
+      found.push(token);
+    }
+  }
+  return found;
+}
+
+function decodeExceededLimits(value: string): boolean {
+  return value.length > MAX_COMPONENT_CHARS;
+}
+
 function addDecodedComponent(parts: string[], value: string): void {
-  if (value.length === 0 || value.length > MAX_COMPONENT_CHARS) {
+  if (value.length === 0) {
+    return;
+  }
+  if (value.length > MAX_COMPONENT_CHARS) {
+    parts.push(value.slice(0, MAX_COMPONENT_CHARS));
     return;
   }
   parts.push(value);
   const decoded = decodeArgumentText(value);
   if (decoded.text !== value) {
     parts.push(decoded.text);
+  }
+  for (const token of embeddedJwtTokens(value)) {
+    const jwtDecoded = decodeArgumentText(token);
+    if (jwtDecoded.text !== token) {
+      parts.push(jwtDecoded.text);
+    }
   }
   const base32 = decodeBase32(value);
   if (base32 !== undefined && base32 !== value) {
@@ -250,24 +316,80 @@ export function expandEgressTarget(value: string, depth = 0): string {
   return parts.join('\n');
 }
 
-function valueMatchesHaystack(lowerHay: string, hayDigits: string, value: string): boolean {
+function isTokenChar(char: string | undefined): boolean {
+  return char !== undefined && TOKEN_CHAR_RE.test(char);
+}
+
+function appearsAsOwnToken(haystack: string, needle: string): boolean {
+  if (needle.length === 0) {
+    return false;
+  }
+  let from = 0;
+  while (from <= haystack.length - needle.length) {
+    const index = haystack.indexOf(needle, from);
+    if (index < 0) {
+      return false;
+    }
+    const before = index > 0 ? haystack[index - 1] : undefined;
+    const afterIndex = index + needle.length;
+    const after = afterIndex < haystack.length ? haystack[afterIndex] : undefined;
+    if (!isTokenChar(before) && !isTokenChar(after)) {
+      return true;
+    }
+    from = index + 1;
+  }
+  return false;
+}
+
+function digitsOnly(value: string): string {
+  return value.replace(/\D/g, '');
+}
+
+function hasFormatAwareDigitToken(haystack: string, digits: string, reversed: string): boolean {
+  for (const match of haystack.matchAll(FORMATTED_DIGIT_TOKEN_RE)) {
+    const tokenDigits = digitsOnly(match[0] ?? '');
+    if (tokenDigits === digits || tokenDigits === reversed) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function valueMatchesHaystack(lowerHay: string, value: string): boolean {
   const normalized = value.toLowerCase();
-  if (normalized.length >= 4 && lowerHay.includes(normalized)) {
+  if (normalized.length >= 4 && appearsAsOwnToken(lowerHay, normalized)) {
     return true;
   }
-  const valueDigits = normalized.replace(/\D/g, '');
+  const valueDigits = digitsOnly(normalized);
   if (valueDigits.length < 9) {
     return false;
   }
   const reversed = [...valueDigits].reverse().join('');
-  return hayDigits.includes(valueDigits) || hayDigits.includes(reversed);
+  if (appearsAsOwnToken(lowerHay, valueDigits) || appearsAsOwnToken(lowerHay, reversed)) {
+    return true;
+  }
+  return hasFormatAwareDigitToken(lowerHay, valueDigits, reversed);
 }
 
 function targetContainsValues(haystack: string, values: ReadonlySet<string>): boolean {
   const lowerHay = haystack.toLowerCase();
-  const hayDigits = lowerHay.replace(/\D/g, '');
   for (const value of values) {
-    if (valueMatchesHaystack(lowerHay, hayDigits, value)) {
+    if (valueMatchesHaystack(lowerHay, value)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function targetContainsSplitDigits(haystack: string, values: ReadonlySet<string>): boolean {
+  const hayDigits = haystack.toLowerCase().replace(/\D/g, '');
+  for (const value of values) {
+    const valueDigits = digitsOnly(value.toLowerCase());
+    if (valueDigits.length < 9) {
+      continue;
+    }
+    const reversed = [...valueDigits].reverse().join('');
+    if (hayDigits.includes(valueDigits) || hayDigits.includes(reversed)) {
       return true;
     }
   }
@@ -275,7 +397,13 @@ function targetContainsValues(haystack: string, values: ReadonlySet<string>): bo
 }
 
 function componentMayHideEncodedValues(value: string): boolean {
-  if (/[0-9a-f]{16,}/i.test(value) || /^[A-Za-z0-9+/_-]{12,}={0,2}$/.test(value)) {
+  if (
+    /[0-9a-f]{16,}/i.test(value) ||
+    /^[A-Za-z0-9+/_-]{12,}={0,2}$/.test(value) ||
+    isJwtOrJwsShaped(value) ||
+    embeddedJwtTokens(value).length > 0 ||
+    decodeExceededLimits(value)
+  ) {
     return true;
   }
   const decoded = decodeBase32(value);
@@ -317,9 +445,18 @@ function targetMayHideEncodedValues(target: string): boolean {
 }
 
 function haystackForTarget(target: string): string {
-  return targetMayHideEncodedValues(target) || urlHasOpaqueComponent(target)
+  return targetMayHideEncodedValues(target) ||
+    urlHasOpaqueComponent(target) ||
+    urlDecodeExceededLimits(target)
     ? expandEgressTarget(target)
     : target;
+}
+
+function urlDecodeExceededLimits(target: string): boolean {
+  if (target.length > MAX_COMPONENT_CHARS * 4) {
+    return true;
+  }
+  return urlComponents(target).some((component) => decodeExceededLimits(component.value));
 }
 
 /** True when a destination or URL carries a value recorded from a private read. */
@@ -332,10 +469,22 @@ export function egressTargetContainsPrivateValues(
   if (privilegedValues.size === 0 && privateValues.size === 0) {
     return false;
   }
-  const haystack = `${extraHaystack}\n${haystackForTarget(target)}`;
+  const currentHaystack = haystackForTarget(target);
+  if (
+    targetContainsValues(currentHaystack, privilegedValues) ||
+    targetContainsValues(currentHaystack, privateValues)
+  ) {
+    return true;
+  }
+  if (extraHaystack.length === 0) {
+    return false;
+  }
+  const combined = `${extraHaystack}\n${currentHaystack}`;
   return (
-    targetContainsValues(haystack, privilegedValues) ||
-    targetContainsValues(haystack, privateValues)
+    targetContainsValues(combined, privilegedValues) ||
+    targetContainsValues(combined, privateValues) ||
+    targetContainsSplitDigits(combined, privilegedValues) ||
+    targetContainsSplitDigits(combined, privateValues)
   );
 }
 
@@ -574,6 +723,18 @@ export function isOpaqueToken(value: string, key = ''): boolean {
   if (isBenignToken(key, decoded) || isNaturalLanguage(decoded)) {
     return false;
   }
+  if (isJwtOrJwsShaped(decoded) || embeddedJwtTokens(decoded).length > 0) {
+    return true;
+  }
+  if (decodeExceededLimits(decoded) || decodeExceededLimits(value)) {
+    return true;
+  }
+  if (
+    (decoded.length >= 64 || value.length >= 64) &&
+    (decodeArgumentText(decoded).truncated || decodeArgumentText(value).truncated)
+  ) {
+    return true;
+  }
   if (decoded.replace(/\D/g, '').length >= 8) {
     return true;
   }
@@ -621,7 +782,10 @@ export function urlHasOpaqueComponent(target: string): boolean {
   if (target.trim().toLowerCase().startsWith('data:')) {
     return true;
   }
-  if (!/[0-9A-Za-z+/=_-]{8}/.test(target) && !/\d{8}/.test(target)) {
+  if (urlDecodeExceededLimits(target)) {
+    return true;
+  }
+  if (!/[0-9A-Za-z+/=_.-]{8}/.test(target) && !/\d{8}/.test(target)) {
     return false;
   }
   return urlComponents(target).some((component) => isOpaqueToken(component.value, component.key));
