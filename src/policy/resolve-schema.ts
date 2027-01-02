@@ -78,5 +78,13 @@ export function resolveToolSchema(
   if (resolved !== undefined) {
     return { ...resolved, toolName };
   }
+  const configured =
+    mcpPin !== undefined ||
+    mapped !== undefined ||
+    connector !== undefined ||
+    policy?.mcpPresentedHashes?.[toolName] !== undefined;
+  if (configured) {
+    return undefined;
+  }
   return findToolSchema(toolName, schemasFromPolicyDefinitions(policy?.toolDefinitions));
 }

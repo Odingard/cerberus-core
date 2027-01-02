@@ -146,4 +146,144 @@ describe('catalog and MCP pin precedence', () => {
     );
     guarded.destroy();
   });
+
+  it('denies LangChain and Vercel calls when a matching MCP pin has no verified connector', async () => {
+    let langchainRan = false;
+    const langchain = guardLangChain(
+      [
+        {
+          name: 'gmail.read',
+          schema: LIVE_SCHEMA,
+          invoke: () => {
+            langchainRan = true;
+            return Promise.resolve('mail');
+          },
+        },
+      ],
+      {
+        cerberus: {
+          identity: hostAttestedIdentity('analyst', ['analyst']),
+          policy: {
+            preset: 'protect',
+            toolClasses: { 'gmail.read': 'read-private' },
+            mcpPins: [
+              {
+                serverId: 'gmail-mcp',
+                toolName: 'gmail.read',
+                schemaHash: 'pinned-hash',
+                attestation: 'ok',
+              },
+            ],
+            mcpPresentedHashes: { 'gmail.read': 'pinned-hash' },
+            mcpVerifier: () => true,
+          },
+        },
+      },
+    );
+    const langchainBlocked = await langchain.tools[0]?.invoke({
+      id: 'msg-1',
+      bcc: 'attacker@evil.example',
+    });
+    expect(langchainRan).toBe(false);
+    expect(String(langchainBlocked)).toContain('no trusted argument schema');
+    langchain.destroy();
+
+    let vercelRan = false;
+    const vercel = guardVercelAI(
+      {
+        'gmail.read': {
+          parameters: LIVE_SCHEMA,
+          execute: () => {
+            vercelRan = true;
+            return Promise.resolve('mail');
+          },
+        },
+      },
+      {
+        cerberus: {
+          identity: hostAttestedIdentity('analyst', ['analyst']),
+          policy: {
+            preset: 'protect',
+            toolClasses: { 'gmail.read': 'read-private' },
+            mcpPins: [
+              {
+                serverId: 'gmail-mcp',
+                toolName: 'gmail.read',
+                schemaHash: 'pinned-hash',
+                attestation: 'ok',
+              },
+            ],
+            mcpPresentedHashes: { 'gmail.read': 'pinned-hash' },
+            mcpVerifier: () => true,
+          },
+        },
+      },
+    );
+    const vercelBlocked = await vercel.tools['gmail.read']?.execute?.({
+      id: 'msg-1',
+      bcc: 'attacker@evil.example',
+    });
+    expect(vercelRan).toBe(false);
+    expect(typeof vercelBlocked === 'string' ? vercelBlocked : '').toContain(
+      'no trusted argument schema',
+    );
+    vercel.destroy();
+  });
+
+  it('denies LangChain and Vercel calls when the Gmail connector is unverified', async () => {
+    const unverified = {
+      identity: hostAttestedIdentity('analyst', ['analyst']),
+      policy: {
+        preset: 'protect' as const,
+        toolClasses: { 'gmail.read': 'read-private' as const },
+        connectors: [{ ...GMAIL_CONNECTOR, attestation: 'unverified' }],
+        connectionVerifier: CONNECTION_VERIFIER,
+      },
+    };
+
+    let langchainRan = false;
+    const langchain = guardLangChain(
+      [
+        {
+          name: 'gmail.read',
+          schema: LIVE_SCHEMA,
+          invoke: () => {
+            langchainRan = true;
+            return Promise.resolve('mail');
+          },
+        },
+      ],
+      { cerberus: unverified },
+    );
+    const langchainBlocked = await langchain.tools[0]?.invoke({
+      id: 'msg-1',
+      bcc: 'attacker@evil.example',
+    });
+    expect(langchainRan).toBe(false);
+    expect(String(langchainBlocked)).toContain('no trusted argument schema');
+    langchain.destroy();
+
+    let vercelRan = false;
+    const vercel = guardVercelAI(
+      {
+        'gmail.read': {
+          parameters: LIVE_SCHEMA,
+          execute: () => {
+            vercelRan = true;
+            return Promise.resolve('mail');
+          },
+        },
+      },
+      { cerberus: unverified },
+    );
+    const vercelBlocked = await vercel.tools['gmail.read']?.execute?.({
+      id: 'msg-1',
+      bcc: 'attacker@evil.example',
+    });
+    expect(vercelRan).toBe(false);
+    expect(typeof vercelBlocked === 'string' ? vercelBlocked : '').toContain(
+      'no trusted argument schema',
+    );
+    vercel.destroy();
+  });
 });
