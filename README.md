@@ -571,7 +571,11 @@ unless `enabled` is true.
 
 URL candidates are parsed with the WHATWG `URL` parser, including
 lenient forms such as `http:/127.0.0.1/` and protocol-relative
-`//127.0.0.1/`. HTTP-capable signals win over messaging names: if the
+`//127.0.0.1/`. A bare `word:` in prose or code (`File:`, `Error:`,
+`Note:`, `http:`) is not a URL. The scheme check runs on values that
+parse as a real URL (`scheme://authority`, `file:///path`,
+`file://host/path`, `data:`, `mailto:`) and on destination-typed
+arguments. HTTP-capable signals win over messaging names: if the
 tool name or declaration has `fetch`, `http`, `request`, `browse`,
 `navigate`, `download`, `webhook`, `curl`, `get_url`, or `open_url`,
 or the capability is `read-untrusted`, every string field is scanned.

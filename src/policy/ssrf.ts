@@ -18,6 +18,12 @@ const URL_ARG_KEY_RE =
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 const NETWORK_SCHEME_RE =
   /^(?:https?|wss?|ftps?|file|gopher|dict|data|javascript|vbscript|mailto):/i;
+const SCHEME_AUTHORITY_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+const FILE_URL_RE = /^file:(?:\/\/|\/|\\)/i;
+const LENIENT_NETWORK_URL_RE = /^(?:https?|wss?|ftps?):(?:[\\/]{1,2}|[^\s\\/])/i;
+const DATA_URL_RE = /^data:[^\s]/i;
+const MAILTO_URL_RE = /^mailto:[^\s@]+@[^\s@]+/i;
+const MEMORY_TOOL_RE = /(?:^|[\s._-])(?:read|write)?memory(?:$|[\s._-])/i;
 const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'data:']);
 const FETCH_TOOL_RE =
   /(?:http|fetch|request|webhook|curl|browse|navigate|url|download|proxy|get[_-]?url|open[_-]?url)/i;
@@ -31,7 +37,8 @@ const LOCALHOST_NAMES = new Set([
   'ip6-localhost',
   'ip6-loopback',
 ]);
-const EMBEDDED_URL_RE = /(?:(?:https?|wss?|ftps?|file|gopher|dict):[^\s"'<>]*|\/\/[^\s"'<>]+)/gi;
+const EMBEDDED_URL_RE =
+  /(?:(?:https?|wss?|ftps?):(?:[\\/]{1,2}[^\s"'<>]*|[^\s/"'\\:<>][^\s"'<>]*)|file:(?:\/\/|\/|\\)[^\s"'<>]*|(?:gopher|dict):\/\/[^\s"'<>]*|\/\/[^\s"'<>]+)/gi;
 const MAX_DECODE_ROUNDS = 3;
 
 export interface SsrfInspection {
@@ -46,7 +53,7 @@ interface ParsedTarget {
   readonly host?: string;
 }
 
-type ToolScanMode = 'all' | 'messaging' | 'search';
+type ToolScanMode = 'all' | 'messaging' | 'search' | 'memory';
 
 function ssrfConfig(config: CerberusConfig): SsrfConfig | undefined {
   return config.policy?.ssrf;
@@ -376,8 +383,33 @@ export function hostIsPrivateOrReserved(host: string): boolean {
   return ipv6 !== undefined && ipv6IsPrivateOrReserved(ipv6);
 }
 
+/**
+ * True when a value is a real URL: scheme://authority, a protocol-relative
+ * host, a WHATWG-lenient http(s)/ws/ftp form with a host, a file URL with a
+ * slash, or a data:/mailto: URL. A bare "word:" in prose or code is not a URL.
+ */
+function looksLikeRealUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return false;
+  }
+  if (trimmed.startsWith('//') && trimmed.length > 2) {
+    return true;
+  }
+  return (
+    SCHEME_AUTHORITY_RE.test(trimmed) ||
+    FILE_URL_RE.test(trimmed) ||
+    LENIENT_NETWORK_URL_RE.test(trimmed) ||
+    DATA_URL_RE.test(trimmed) ||
+    MAILTO_URL_RE.test(trimmed)
+  );
+}
+
 function schemeOf(value: string): string | undefined {
   const trimmed = value.trim();
+  if (!looksLikeRealUrl(trimmed)) {
+    return undefined;
+  }
   if (trimmed.startsWith('//')) {
     return 'http:';
   }
@@ -470,12 +502,12 @@ function parseTarget(value: string): ParsedTarget {
     }
   }
   const urlLike =
+    looksLikeRealUrl(trimmed) ||
+    looksLikeRealUrl(decoded) ||
     schemeOf(trimmed) !== undefined ||
     schemeOf(decoded) !== undefined ||
     looksLikeUrl(trimmed) ||
-    looksLikeUrl(decoded) ||
-    trimmed.startsWith('//') ||
-    decoded.startsWith('//');
+    looksLikeUrl(decoded);
   if (urlLike) {
     const manual = extractManualUrl(decoded) ?? extractManualUrl(trimmed);
     if (manual !== undefined) {
@@ -519,7 +551,8 @@ function looksLikeUrlBearing(value: string): boolean {
   }
   if (hasUrlLikeMarker(trimmed) || trimmed.startsWith('//')) {
     if (
-      trimmed.startsWith('//') ||
+      looksLikeRealUrl(trimmed) ||
+      looksLikeRealUrl(decodeRepeated(trimmed)) ||
       looksLikeUrl(trimmed) ||
       schemeOf(trimmed) !== undefined ||
       schemeOf(decodeRepeated(trimmed)) !== undefined
@@ -593,6 +626,8 @@ function toolScanMode(
     mode = 'messaging';
   } else if (SEARCH_TOOL_RE.test(toolIdentity(toolName, schema))) {
     mode = 'search';
+  } else if (capability === 'memory' || MEMORY_TOOL_RE.test(toolIdentity(toolName, schema))) {
+    mode = 'memory';
   } else {
     mode = 'all';
   }
@@ -641,6 +676,7 @@ export function collectSsrfTargets(
   const scanMode = toolScanMode(toolName, schema, capability);
   const scanAll = scanMode === 'all';
   const messaging = scanMode === 'messaging';
+  const memory = scanMode === 'memory';
   if (schema !== undefined) {
     for (const destination of destinationsFromSchema(args, schema)) {
       if (looksLikeNetworkDestination(destination)) {
@@ -666,6 +702,23 @@ export function collectSsrfTargets(
       !urlLooking &&
       (role === 'content' || role === 'amount' || role === 'identity' || role === 'permission')
     ) {
+      continue;
+    }
+    // Memory writes store arbitrary text. Inspect a field only when the whole
+    // value is a real URL or the argument is destination-typed.
+    if (memory && !scanAll) {
+      if (
+        role === 'destination' ||
+        URL_ARG_KEY_RE.test(key) ||
+        looksLikeRealUrl(entry.value) ||
+        looksLikeHostLiteral(entry.value.trim()) ||
+        looksLikeEmail(entry.value)
+      ) {
+        pushUnique(found, entry.value);
+        if (looksLikeRealUrl(entry.value)) {
+          extractEmbeddedUrls(entry.value, found);
+        }
+      }
       continue;
     }
     if (scanAll) {
@@ -699,7 +752,11 @@ function inspectLiteralTarget(
   allowlist: readonly string[] | undefined,
 ): SsrfInspection {
   const parsed = parseTarget(target);
-  if (parsed.scheme !== undefined && !ALLOWED_SCHEMES.has(parsed.scheme)) {
+  if (
+    parsed.scheme !== undefined &&
+    looksLikeRealUrl(target) &&
+    !ALLOWED_SCHEMES.has(parsed.scheme)
+  ) {
     return {
       blocked: true,
       target,
@@ -711,7 +768,7 @@ function inspectLiteralTarget(
   }
   const host = parsed.host;
   if (host === undefined || host.length === 0) {
-    if (parsed.scheme === 'file:') {
+    if (parsed.scheme === 'file:' && looksLikeRealUrl(target)) {
       return {
         blocked: true,
         target,
