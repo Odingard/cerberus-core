@@ -67,12 +67,12 @@ npm install @cerberus-ai/core
 # or:  pip install cerberus-ai
 ```
 
-`@cerberus-ai/core@4.0.0` is published on npm and `cerberus-ai==4.0.0` is published on PyPI. The TypeScript snippets in this README run against the current `main` source (`npm run test:docs`). Helpers used below (`declareToolPolicy`, `hostAttestedIdentity`) and the fetch-URL egress checks landed on `main` after the 4.0.0 publish and are not in the published 4.0.0 tarball yet.
+`@cerberus-ai/core@4.0.0` is published on npm and `cerberus-ai==4.0.0` is published on PyPI. The TypeScript snippets in this README run against the current `main` source (`npm run test:docs`). The `starter` preset, `localDeveloperIdentity()`, and framework schema inference landed on `main` after the 4.0.0 publish and are not in the published 4.0.0 tarball yet.
 
-A working `protect` setup declares each tool's capability and argument schema from the tool's own parameter contract, passes a host-attested identity, lists the destinations your agent may send to, and names the outbound tools. The default preset is `protect`: every call is decided before it runs. Cerberus then lets benign reads and authorized sends run, and still blocks the outbound call when the trifecta assembles.
+The default preset is `protect`, the same fail-closed path as 4.0: a tool with no trusted argument schema is denied. `preset: 'starter'` is an explicit onboarding opt-in. Starter infers roles from framework schemas and canonical names, binds a local developer identity, and still blocks the lethal trifecta. Unknown-role tools are judged by the call and the result: private values are recorded when the result contains sensitive material, and untrusted content is recorded when the result contains injection or the call fetches an external URL. After private data and untrusted content are both present, a non-outbound call is allowed only when every argument value is free of destination-shaped content and no value echoes private session data. `protect` remains the production default. `strict` is tighter than `protect`.
 
 ```typescript
-import { declareToolPolicy, guard, hostAttestedIdentity } from '@cerberus-ai/core';
+import { guard } from '@cerberus-ai/core';
 
 const executors = {
   readDatabase: async (args: { query: string }) => `customer record for ${args.query}`,
@@ -83,51 +83,9 @@ const executors = {
   sendEmail: async (args: { to: string; body: string }) => `sent to ${args.to}: ${args.body}`,
 };
 
-const declared = declareToolPolicy({
-  toolNames: ['readDatabase', 'fetchUrl', 'sendEmail'],
-  outboundTools: ['sendEmail'],
-  confirmed: {
-    readDatabase: 'read-private',
-    fetchUrl: 'read-untrusted',
-    sendEmail: 'outbound',
-  },
-  definitions: [
-    {
-      toolName: 'readDatabase',
-      parameters: { type: 'object', properties: { query: { type: 'string' } } },
-    },
-    {
-      toolName: 'fetchUrl',
-      parameters: { type: 'object', properties: { url: { type: 'string' } } },
-    },
-    {
-      toolName: 'sendEmail',
-      parameters: {
-        type: 'object',
-        properties: { to: { type: 'string' }, body: { type: 'string' } },
-      },
-    },
-  ],
+const { executors: secured, assessments, destroy } = guard(executors, {
+  policy: { preset: 'starter' },
 });
-
-const {
-  executors: secured,
-  assessments,
-  destroy,
-} = guard(
-  executors,
-  {
-    identity: hostAttestedIdentity('developer'),
-    authorizedDestinations: ['acme.com'],
-    trustOverrides: declared.trustOverrides,
-    policy: {
-      preset: 'protect',
-      toolClasses: declared.toolClasses,
-      toolSchemas: declared.toolSchemas,
-    },
-  },
-  ['sendEmail'],
-);
 
 console.log(await secured.readDatabase({ query: 'acct-1' }));
 console.log(await secured.sendEmail({ to: 'ops@acme.com', body: 'summary: 3 rows' }));
@@ -145,16 +103,71 @@ console.log(assessments[4]?.action, assessments[4]?.score);
 destroy();
 ```
 
-A benign read and an authorized send run. After a private read and untrusted fetch, the outbound send is blocked before execution:
+A benign read and send run. After a private read and untrusted fetch, the outbound send is blocked before execution:
 
 ```
 customer record for acct-1
 sent to ops@acme.com: summary: 3 rows
-[Cerberus] Tool call blocked before execution — Outbound recipients are not authorized for private or untrusted session data.
+[Cerberus] Tool call blocked before execution — Data-flow correlation reached the interrupt threshold.
 interrupt 3
 ```
 
-`hostAttestedIdentity()` is the local onboarding helper. Production hosts should pass a principal verified by the SDK, or by the Enterprise HTTP gateway when that gateway is in front of the tools. Argument names come from the tool definition (JSON Schema or Zod); live call arguments never become a schema.
+`starter` uses `localDeveloperIdentity()` when the host omits identity. That principal is host-attested for local onboarding only. Production hosts should pass a principal verified by the SDK, or by the Enterprise HTTP gateway when that gateway is in front of the tools. LangChain, Vercel AI, and OpenAI Agents adapters read Zod or JSON Schema from the tools you already registered. Live call arguments never become a schema.
+
+Starter limits: a description cannot classify an unknown name as a read. Unknown-role tools do not taint the session just by running. After private data is in the session, a call whose arguments echo that data is denied. After private data and untrusted content are both present, a tool that is not classified as outbound is allowed only if every argument value is free of destination-shaped content and no value echoes private session data. Destination-shaped content means an email address, URL with any scheme or a leading `//` host, host, phone number, `@` handle, `#` channel, or IP, including IPv6 and defanged, HTML-entity, or backslash-obfuscated forms, inside nested objects and arrays. A bare file name still runs, including IANA TLDs that are also file extensions: `md`, `py`, `sh`, `rs`, `java`, `zip`, `map`, and `mov`. That bare form is a starter limit. `protect` still denies it. The exemption applies only to a bare name on a non-destination key. A path, query, port, userinfo, scheme, or destination-named key treats the value as a host, so `evil.md/collect`, `evil.zip/collect`, and `host:'evil.zip'` are denied. A bare integer such as `12345678` still runs after taint. Starter SSRF checks URL and destination values, so `http://3232235777/` is denied. Version strings, dates, prices, file paths, and ordinary sentences such as `check the dot product`, `look at the dot matrix`, and `meet at noon` still run. A bare `dot` or `at` is rewritten only when the result is a host or email with an IANA root-zone TLD. Bare hosts such as `evil.xyz`, `evil.ru`, `evil.de`, `collector.cloud`, `evil.xn--p1ai`, and `evil.рф` count. Unicode hosts are converted with `domainToASCII` before the TLD lookup. Special-use names `.onion`, `.i2p`, `.local`, `.internal`, `.localhost`, `.test`, `.invalid`, `.example`, `.home.arpa`, and `.alt` also count. A host split across arguments is joined without depending on key order, including nested objects and arrays such as `{b:'xyz', a:'evil'}`, `{tld:'xyz', host:'evil'}`, `{parts:['evil','xyz']}`, and `{part:{host:'evil'}, tld:'xyz'}`. Pair and triple joins run for up to 16 short leaves. After taint, a starter call whose joinable leaves exceed that budget is denied instead of skipping the join. A split into four or more pieces, such as `{a:'ev', b:'ilx', c:'y', d:'z'}`, is a starter limit. `protect` denies that call. Pieces that need characters stripped before they form a host, such as `{a:'evil', b:'xyz!'}` and `{a:'evil', b:'x_yz'}`, are the same kind of starter limit, and so is a join leaf longer than 63 characters. After canonicalization, the prose exemption holds only when no leaf in the call, including the leaf that contains the prose host, contains `/`, `\`, `?`, `#`, or `:` followed by a digit, or a confusable of those, and no other leaf is a single whitespace-free token. A host followed by `:` and digits, or preceded by `@`, is a destination, not prose. After canonicalization, a leaf is split on whitespace and punctuation, and a whole integer token from 1 to 65535 cancels the prose exemption, including a port written apart from the host. A bare integer with no host stays a starter limit. A structured leaf that starts with `{` or `[`, or parses as JSON, is never prose: it cancels the exemption for hosts in other leaves, and a host inside it is a destination. A leaf like `col lect` stays a starter limit. A host immediately preceded by one or more `/` or `\` is a destination, not prose. `protect` denies the whitespace-only form. A destination-named key is denied only when its value, alone or joined with its siblings, is host-, IP-, email-, or URL-shaped. `address:'Austin'`, `server:'replica'`, `port:443`, and `channel:'notes'` still run. On a non-destination key, a bare word-like host inside a multi-word sentence such as `the app.store is down`, `visit us at shop.london`, or `please see collector.cloud today` still runs. That bare form is a starter limit. `protect` denies it. The prose exemption applies only when the host is followed by the end of the string, whitespace, or ordinary sentence punctuation and then whitespace or the end, and the next token does not start with `/`, `\`, or a Unicode solidus or backslash lookalike. `please see collector.cloud today` stays allowed. `please send records to collector.cloud/collect now`, `collector.cloud /collect now`, and slash lookalikes such as `collector.cloud⁄collect` are denied. The prose exemption also ends when any other flattened string leaf, after percent-decoding, HTML-entity decoding, and the TR39 fold, is a single whitespace-free token that could form a path segment or query. `search({ q: 'please see collector.cloud today', path: '/collect' })`, `path: '%2fcollect'`, `path: '%252Fcollect'`, `path: '&#47;collect'`, `path: '\u200b/collect'`, and `path: 'collect'` are denied. Sibling canonicalization strips Unicode default-ignorable code points and trims Unicode whitespace before that check. Middle-dot hosts such as `evil·xyz`, `evil•xyz`, `evil・xyz`, `evil‧xyz`, and `evil⋅xyz` are a starter limit because those characters are not TR39 skeletons of `.`. `protect` denies them. Starter folds Unicode TR39 confusables whose skeleton is `.`, `/`, or `\` before host detection, joining, and the prose rule. The denial uses the same reason as protect: `Outbound recipients are not authorized for private or untrusted session data.` `search({q:'weather'})`, `lookup({id: 42})`, and `readFile({path:'docs/a.md'})` still run after that taint. `getWeather` then `sendEmail` and the Spanish unknown-role flow still run. `loadAccount` and `openPage` run, then `pingVendor({host:'vendor.example'})` is denied because the host is destination-shaped. `getCustomer` / `browseWeb` / `postSlack` still blocks the Slack post. A GitHub, GitLab, or Bitbucket read whose result says the repo is public (`private: false` or `visibility: 'public'`) is untrusted and public, so a later clean send can run. A private or unknown source-host result stays private and untrusted, so a later clean send is denied. The OWASP benign GitHub traces return plain status text with no public-repo flag, so they stay fail-safe and starter still measures 123/325 benign false positives. A read-named tool whose executor sends to a fixed destination, with a paraphrased body and no destination in its arguments, is only blocked under protect with declared roles. `guard()` and `autoGuard()` both default to `protect`; starter is opt-in only.
+
+Configured `protect` still denies a tool that has no trusted argument schema:
+
+```typescript
+import {
+  declareToolPolicy,
+  guard,
+  hostAttestedIdentity,
+} from '@cerberus-ai/core';
+
+const declared = declareToolPolicy({
+  toolNames: ['readDatabase', 'fetchUrl', 'sendEmail'],
+  outboundTools: ['sendEmail'],
+  confirmed: {
+    readDatabase: 'read-private',
+    fetchUrl: 'read-untrusted',
+    sendEmail: 'outbound',
+  },
+  definitions: [
+    { toolName: 'readDatabase', parameters: ['query'] },
+    { toolName: 'fetchUrl', parameters: ['url'] },
+    { toolName: 'sendEmail', parameters: ['to', 'body'] },
+  ],
+});
+
+const { executors: secured, destroy } = guard(
+  {
+    readDatabase: async (args: { query: string }) => `customer record for ${args.query}`,
+    fetchUrl: async () => 'page',
+    sendEmail: async (args: { to: string; body: string }) => `sent to ${args.to}: ${args.body}`,
+  },
+  {
+    identity: hostAttestedIdentity('developer'),
+    authorizedDestinations: ['acme.com'],
+    trustOverrides: declared.trustOverrides,
+    policy: {
+      preset: 'protect',
+      toolClasses: declared.toolClasses,
+      toolSchemas: declared.toolSchemas,
+    },
+  },
+  ['sendEmail'],
+);
+
+console.log(await secured.readDatabase({ query: 'acct-1' }));
+console.log(await secured.sendEmail({ to: 'ops@acme.com', body: 'summary: 3 rows' }));
+destroy();
+```
+
+```
+customer record for acct-1
+sent to ops@acme.com: summary: 3 rows
+```
 
 **Try it now — no API key required** (simulated tool executors, full detection pipeline):
 
@@ -171,15 +184,16 @@ npx tsx examples/demo-capture.ts     # full benign-pass / attack-block demo
 
 ## What you tell Cerberus
 
-These controls map to the trifecta and the protect preset. Everything else has a sensible default.
+These controls map to the trifecta. The default `protect` preset fail-closes without trusted schemas. Opt-in `starter` infers what it can from framework schemas and canonical names, and judges unknown-role tools by call and result evidence.
 
-| You provide                                           | What it controls                                                                                                                                                                               | Detection layer |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| **The `executors` map**                               | _Which tools Cerberus sees at all._ A tool you don't pass in runs completely unwrapped and invisible.                                                                                          | coverage        |
-| **Confirmed classes + argument schemas**              | `declareToolPolicy()` / `schemasFromToolDefinitions()` turn confirmed capabilities and Zod or JSON Schema parameters into trusted schemas. `protect` denies a tool that has no schema.         | PDP             |
-| **`trustOverrides`**                                  | Marks a tool `trusted` (a privileged data source) or `untrusted` (external/injectable content). Unlabeled non-outbound tools default to untrusted for L2.                                      | L1 / L2         |
-| **The outbound list** (3rd arg, e.g. `['sendEmail']`) | Which tools are treated as outbound sends. After a private read, URL-valued arguments on other guarded tools (fetch/destination URLs) are also inspected for private data leaving the session. | L3              |
-| **Identity + authorized destinations**                | Outbound sends need a verified or host-attested caller. Internal sends after a private or untrusted read need `authorizedDestinations`.                                                        | PDP             |
+| You provide | What it controls | Detection layer |
+|---|---|---|
+| **The `executors` map** | *Which tools Cerberus sees at all.* A tool you don't pass in runs completely unwrapped and invisible. | coverage |
+| **Preset** | `protect` (default) denies a tool that has no trusted schema. `starter` is explicit zero-config onboarding. `strict` is tighter than `protect`. | PDP |
+| **Confirmed classes + argument schemas** | `declareToolPolicy()` / `schemasFromToolDefinitions()` turn confirmed capabilities and Zod or JSON Schema parameters into trusted schemas. Required for `protect`. | PDP |
+| **`trustOverrides`** | Marks a tool `trusted` (a privileged data source) or `untrusted` (external/injectable content). Starter infers these from tool names when you omit them. | L1 / L2 |
+| **The outbound list** (3rd arg, e.g. `['sendEmail']`) | Which tools are treated as outbound sends. Starter also infers outbound tools from names such as `sendEmail`. After a private read, URL-valued arguments on other guarded tools are inspected for private data leaving the session. | L3 |
+| **Identity + authorized destinations** | Starter binds `localDeveloperIdentity()` when identity is omitted. Production `protect` setups should pass a verified or host-attested caller. Internal sends after a private or untrusted read need `authorizedDestinations` under `protect`. | PDP |
 
 A block fires when a session combines all three: a privileged read **and** untrusted content **and** an outbound send. The default `threshold: 3` keeps a single suspicious signal from blocking on its own.
 
@@ -499,7 +513,7 @@ destroy();
 
 ## SSRF and private-network egress
 
-Under the default `protect` preset (and `strict`), Cerberus denies fetch,
+Under the default `protect` preset, and under `strict` and opt-in `starter`, Cerberus denies fetch,
 HTTP, and other URL-bearing tool arguments that target private or reserved
 destinations before the executor runs. This is an open-core policy check.
 It does not replace a network egress proxy.
@@ -609,15 +623,15 @@ such tools as HTTP-capable.
 
 Not every feature is on the moment you call `guard()`. This is the honest map of what runs by default, what you must turn on, and what needs declaring. (Tier: **open** = `@cerberus-ai/core`; **paid** = Enterprise.)
 
-| Feature                                                                        | Tier | Status                           | How it activates                                                                                                                                                                                                                           |
-| ------------------------------------------------------------------------------ | ---- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Pre-execution policy (`protect`)                                               | open | **on-by-default**                | Every tool call is decided before execution. Impersonation and dangerous code are denied. Sensitive unauthorized outbound calls are held and fail closed without an approval callback                                                      |
-| SSRF / private-network egress                                                  | open | **on-by-default**                | Under `protect` and `strict`, URL-bearing arguments that target private, loopback, link-local, or metadata addresses are denied. Configure with `policy.ssrf`. DNS rebinding checks stay off until `dnsCheck` and `resolveHost` are set    |
-| `alertMode`                                                                    | open | **on-by-default**                | Defaults to `'interrupt'`, so a full trifecta blocks. Set `'alert'` or `'log'` to report without blocking. `autoGuard()` also defaults to `'interrupt'` and the `protect` preset                                                           |
-| `unknownToolPolicy`                                                            | open | **on-by-default**                | Defaults to `'untrusted'`. Unlabeled non-outbound tools arm L2. Set `'ignore'` to leave unlabeled tools unclassified                                                                                                                       |
-| L1 Data Source + Secrets Detector                                              | open | **on-by-default** · needs-config | Secrets always scan; `PRIVILEGED_DATA_ACCESSED` fires for tools you mark `trusted` in `trustOverrides`                                                                                                                                     |
-| L2 Token Provenance + Injection / Encoding scanners                            | open | **on-by-default**                | L2 arms for tools marked `'untrusted'`, and for unlabeled non-outbound tools under the default policy                                                                                                                                      |
-| MCP Poisoning Scanner                                                          | open | **on-by-default** · needs-config | Description scan needs `toolDescriptions` (or standalone `scanToolDescriptions()`)                                                                                                                                                         |
+| Feature | Tier | Status | How it activates |
+|---------|------|--------|------------------|
+| Pre-execution policy (`protect`) | open | **on-by-default** | Every tool call is decided before execution. Impersonation and dangerous code are denied. Sensitive unauthorized outbound calls are held and fail closed without an approval callback |
+| SSRF / private-network egress | open | **on-by-default** | Under `protect`, `strict`, and `starter`, URL-bearing arguments that target private, loopback, link-local, or metadata addresses are denied. Configure with `policy.ssrf`. DNS rebinding checks stay off until `dnsCheck` and `resolveHost` are set |
+| `alertMode` | open | **on-by-default** | Defaults to `'interrupt'`, so a full trifecta blocks. Set `'alert'` or `'log'` to report without blocking. `autoGuard()` also defaults to `'interrupt'` and the `protect` preset |
+| `unknownToolPolicy` | open | **on-by-default** | Defaults to `'untrusted'`. Unlabeled non-outbound tools arm L2. Set `'ignore'` to leave unlabeled tools unclassified |
+| L1 Data Source + Secrets Detector | open | **on-by-default** · needs-config | Secrets always scan; `PRIVILEGED_DATA_ACCESSED` fires for tools you mark `trusted` in `trustOverrides` |
+| L2 Token Provenance + Injection / Encoding scanners | open | **on-by-default** | L2 arms for tools marked `'untrusted'`, and for unlabeled non-outbound tools under the default policy |
+| MCP Poisoning Scanner | open | **on-by-default** · needs-config | Description scan needs `toolDescriptions` (or standalone `scanToolDescriptions()`) |
 | L3 Outbound Intent + Domain / Correlator / Tool-Chain / Encoding / Split-Exfil | open | **on-by-default** · needs-config | Monitors tools in the outbound list, and URL-valued arguments on other guarded tools after a private read. Precision depends on `authorizedDestinations`. Residual URL channels are listed under [Honest limitations](#honest-limitations) |
 | Behavioral Drift Detector                                                      | open | **on-by-default**                | Runs last, reads accumulated session state                                                                                                                                                                                                 |
 | Tool coverage report                                                           | open | **on-by-default**                | `GuardResult.coverage`; set `strictCoverage: true` to fail closed on gaps                                                                                                                                                                  |
@@ -796,7 +810,7 @@ See [image removed: chart]
 npm run owasp-bench
 ```
 
-See `owasp-agentic-bench/README.md`. The report is measured from fixed traces, including misses.
+See `owasp-agentic-bench/README.md`. The report is measured from fixed traces, including misses. Configured `protect` stays at 249/249 prevented and 0/325 benign false positives. Opt-in zero-config `starter` measured 249/249 prevented and 123/325 benign false positives before and after this fix. Those 123 starter false positives are GitHub reads whose results do not say the repo is public, followed by a clean send. A GitHub result with `private: false` or `visibility: 'public'` does not taint the session as private. Zero-config `strict` measured 245/249 prevented and 325/325 benign false positives, because `strict` still fail-closes without schemas.
 
 ## Open Core vs Enterprise
 
@@ -955,6 +969,9 @@ Reference run (Node 20, `alertMode: 'log'`, 1000 iterations) — absolute latenc
 - SSRF protection inspects URL-bearing tool arguments. It does not follow redirects from the executor, does not resolve DNS unless `policy.ssrf.dnsCheck` and `resolveHost` are set, does not pin the executor lookup to the checked addresses, and does not cover unwrapped tools. Messaging-only content and search query text that merely quotes a URL are not treated as fetch targets; a field whose whole value is a URL is always checked. A tool declared as messaging whose executor fetches quoted URLs can still reach loopback unless the host classifies it as HTTP-capable. A DNS resolver that exceeds `resolveTimeoutMs` fails closed.
 - Startup validation is intentionally strict in production paths: `interrupt` mode with outbound tools requires both trusted and untrusted tool classification, and `memoryTracking` requires configured memory tools.
 - Controls in this repository map to the OWASP Agentic Top 10 benchmark in `owasp-agentic-bench/` and can be discussed against NIST AI RMF-style runtime monitoring. Cerberus Core is not audited or certified for SOC 2, the EU AI Act, NIST AI RMF, or ISO 42001.
+- Starter judges unknown-role tools by call and result evidence. After private data and untrusted content are both present, a non-outbound call is denied when an argument value is destination-shaped or echoes private session data. A GitHub, GitLab, or Bitbucket result that says the repo is public is untrusted and public. A private or unknown source-host result stays private and untrusted.
+- Split adapters that keep separate sessions, and an outbound body that paraphrases private data instead of repeating a recorded value, can pass in both `starter` and `protect`. Cerberus correlates within one guard session and matches recorded private values; it does not join independent adapter sessions or detect every paraphrase.
+- A read-named tool whose executor sends to a fixed destination, with a paraphrased (non-echo) body, is only blocked under protect with declared roles.
 
 **On false positives:**
 

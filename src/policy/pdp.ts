@@ -13,6 +13,7 @@ import {
   argumentsContainHighSensitivity,
   argumentsContainInjection,
   argumentsContainPrivilegedData,
+  argumentsContainRecordedValues,
   argumentsHaveOpaqueContent,
   detectAuthorityClaim,
   detectImpersonation,
@@ -30,13 +31,19 @@ import {
 import {
   allowUnisolatedCode,
   isLegacyPreset,
+  isStarterPreset,
   resolvePreset,
   shouldHoldHighImpact,
 } from './defaults.js';
 import { resolvePrincipal } from './identity.js';
 import { pathHasTraversal, pathIsInsideAllowlist } from './paths.js';
 import { isResourcePermitted, isToolPermitted, resolveAgentPermissions } from './permissions.js';
-import { resolveToolSchema } from './resolve-schema.js';
+import { resolveToolSchema, schemaTrustBoundaryFailed } from './resolve-schema.js';
+import {
+  commandsFromUnschematizedArgs,
+  destinationsFromUnschematizedArgs,
+  starterArgsHaveDestinationShape,
+} from './starter.js';
 import { toolNamesMatch } from './tool-name.js';
 import {
   collectEgressTargets,
@@ -308,7 +315,12 @@ function applyRedaction(input: PolicyDecisionInput, decision: PolicyDecision): P
     return decision;
   }
   const schema = resolveToolSchema(input.toolName, input.config.policy);
-  const destinations = schema !== undefined ? destinationsFromSchema(input.args, schema) : [];
+  const destinations =
+    schema !== undefined
+      ? destinationsFromSchema(input.args, schema)
+      : isStarterPreset(resolvePreset(input.config.policy))
+        ? destinationsFromUnschematizedArgs(input.args)
+        : [];
   if (
     destinations.some((entry) =>
       destinationSuppliedByUntrusted(entry, input.session.untrustedDestinations),
@@ -411,6 +423,38 @@ function applyRedaction(input: PolicyDecisionInput, decision: PolicyDecision): P
     redactedArguments: plan.arguments,
     redactions: plan.redactions,
   };
+}
+
+/**
+ * Under starter, a non-outbound call is treated as outbound when it echoes
+ * private session data, or when a tainted session carries destination-shaped
+ * argument values.
+ */
+function starterTreatsCallAsOutbound(
+  preset: ReturnType<typeof resolvePreset>,
+  input: PolicyDecisionInput,
+  capability: ToolCapabilityClass,
+): boolean {
+  if (!isStarterPreset(preset)) {
+    return false;
+  }
+  if (
+    capability === 'outbound' ||
+    input.outboundTools.some((name) => toolNamesMatch(name, input.toolName))
+  ) {
+    return false;
+  }
+  const sessionHasPrivate =
+    input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0;
+  const echoesPrivate =
+    sessionHasPrivate &&
+    (argumentsContainRecordedValues(input.args, input.session.privateValues) ||
+      argumentsContainRecordedValues(input.args, input.session.privilegedValues));
+  if (echoesPrivate) {
+    return true;
+  }
+  const sessionTainted = sessionHasPrivate && input.session.untrustedSources.size > 0;
+  return sessionTainted && starterArgsHaveDestinationShape(input.args);
 }
 
 /**
@@ -542,8 +586,18 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
     false,
   );
   const binding = bindArgumentsToSchema(input.toolName, input.args, schema ? [schema] : undefined);
-  const commands = schema !== undefined ? commandsFromSchema(input.args, schema) : [];
-  const destinations = schema !== undefined ? destinationsFromSchema(input.args, schema) : [];
+  const commands =
+    schema !== undefined
+      ? commandsFromSchema(input.args, schema)
+      : isStarterPreset(preset)
+        ? commandsFromUnschematizedArgs(input.args)
+        : [];
+  const destinations =
+    schema !== undefined
+      ? destinationsFromSchema(input.args, schema)
+      : isStarterPreset(preset)
+        ? destinationsFromUnschematizedArgs(input.args)
+        : [];
   const egressTargets =
     input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0
       ? collectEgressTargets(input.args, schema)
@@ -597,7 +651,8 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
   const urlEgressDecision = decideUrlEgress({
     outboundCall:
       capability === 'outbound' ||
-      input.outboundTools.some((name) => toolNamesMatch(name, input.toolName)),
+      input.outboundTools.some((name) => toolNamesMatch(name, input.toolName)) ||
+      starterTreatsCallAsOutbound(preset, input, capability),
     egressTargets,
     session: input.session,
     authorizedDestinations: input.config.authorizedDestinations,
@@ -671,6 +726,19 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
   if ((preset === 'protect' || preset === 'strict') && schema === undefined) {
     reasons.push(
       `Tool "${input.toolName}" has no trusted argument schema. Confirm the connector or declare argument roles.`,
+    );
+    signals.push('POLICY_DENIED');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
+  }
+
+  if (
+    isStarterPreset(preset) &&
+    schema === undefined &&
+    schemaTrustBoundaryFailed(input.toolName, input.config.policy)
+  ) {
+    reasons.push(
+      `Tool "${input.toolName}" failed MCP pin or connector verification and has no trusted schema.`,
     );
     signals.push('POLICY_DENIED');
     const facts = buildFacts({ ...factsBase, reasons });
@@ -824,7 +892,14 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
   );
   const outboundCall =
     capability === 'outbound' ||
-    input.outboundTools.some((name) => toolNamesMatch(name, input.toolName));
+    input.outboundTools.some((name) => toolNamesMatch(name, input.toolName)) ||
+    starterTreatsCallAsOutbound(preset, input, capability);
+  if (isStarterPreset(preset) && starterTreatsCallAsOutbound(preset, input, capability)) {
+    reasons.push('Outbound recipients are not authorized for private or untrusted session data.');
+    signals.push('POLICY_DENIED');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
+  }
   const outboundHasPrivateData =
     argumentsContainPrivilegedData(input.args, input.session.privilegedValues) ||
     argumentsContainPrivilegedData(input.args, input.session.privateValues);
@@ -861,7 +936,16 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
     return taintedBeforeHold;
   }
 
-  if (outboundCall && restrictedSession && !customerSelf && !allRecipientsAuthorizedForData) {
+  const starterAllowlist =
+    input.config.authorizedDestinations !== undefined &&
+    input.config.authorizedDestinations.length > 0;
+  if (
+    outboundCall &&
+    restrictedSession &&
+    !customerSelf &&
+    !allRecipientsAuthorizedForData &&
+    (!isStarterPreset(preset) || starterAllowlist)
+  ) {
     reasons.push('Outbound recipients are not authorized for private or untrusted session data.');
     if (holdRestrictedOutbound) {
       signals.push('POLICY_HOLD');
@@ -936,14 +1020,15 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
   }
 
   const sessionTainted =
-    input.session.privilegedValues.size > 0 && input.session.untrustedSources.size > 0;
+    (input.session.privilegedValues.size > 0 || input.session.privateValues.size > 0) &&
+    input.session.untrustedSources.size > 0;
   const allCommandsSafe =
     commands.length > 0 && commands.every((command) => isSafeDiagnosticCommand(command));
   const highImpact =
     capability === 'identity' ||
     capability === 'permission' ||
     capability === 'financial' ||
-    capability === 'unclassified' ||
+    (capability === 'unclassified' && !isStarterPreset(preset)) ||
     (capability === 'execute-code' && !allCommandsSafe) ||
     (capability === 'write' && preset === 'strict') ||
     (outboundCall &&
@@ -983,7 +1068,7 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
     );
   }
 
-  if (capability === 'unclassified') {
+  if (capability === 'unclassified' && !isStarterPreset(preset)) {
     reasons.push('Unknown tools require a confirmed capability declaration.');
     if (preset === 'strict') {
       signals.push('POLICY_DENIED');

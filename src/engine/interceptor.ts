@@ -67,6 +67,10 @@ import { redactCallArguments } from '../policy/redact.js';
 import { toolNamesMatch } from '../policy/tool-name.js';
 import { recordObservedFetchHosts } from '../policy/url-egress.js';
 import { isLegacyPreset, resolvePreset } from '../policy/defaults.js';
+import {
+  recordStarterUnknownRoleEvidence,
+  starterSourceHostTrustOverrides,
+} from '../policy/starter.js';
 import type { TrustOverride } from '../types/config.js';
 
 export function effectiveTrustOverrides(
@@ -311,15 +315,22 @@ export function interceptToolCall(
     }
 
     const scanCtx = window.overflow ? { ...ctx, toolResult: window.inspectedContent } : ctx;
-    const isPrivate = resolveConfidentiality(toolName, trustOverrides) === 'private';
+    const callTrust = starterSourceHostTrustOverrides(
+      toolName,
+      scanCtx.toolResult,
+      config,
+      trustOverrides,
+    );
+    const isPrivate = resolveConfidentiality(toolName, callTrust) === 'private';
     const l2Options = l2OptionsFor(config, isOutboundTool);
-    const isUntrusted = treatsAsUntrustedForL2(toolName, trustOverrides, l2Options);
+    const isUntrusted = treatsAsUntrustedForL2(toolName, callTrust, l2Options);
 
-    record(classifyDataSource(scanCtx, trustOverrides, session, config.policy));
+    record(classifyDataSource(scanCtx, callTrust, session, config.policy));
     record(detectSecretsInResult(scanCtx, session, isPrivate));
-    record(tagTokenProvenance(scanCtx, trustOverrides, session, l2Options));
+    record(tagTokenProvenance(scanCtx, callTrust, session, l2Options));
     record(scanInjectionInResult(scanCtx, session, isUntrusted));
     record(detectEncodingInResult(scanCtx, session, isUntrusted));
+    recordStarterUnknownRoleEvidence(scanCtx, session, config);
     return found;
   };
 
@@ -786,12 +797,18 @@ export function interceptToolCall(
       recordSignal(session, contextResult.signal);
     }
 
-    const isPrivate = resolveConfidentiality(toolName, trustOverrides) === 'private';
+    const callTrust = starterSourceHostTrustOverrides(
+      toolName,
+      scanCtx.toolResult,
+      config,
+      trustOverrides,
+    );
+    const isPrivate = resolveConfidentiality(toolName, callTrust) === 'private';
     const l2Options = l2OptionsFor(config, isOutboundTool);
-    const isUntrusted = treatsAsUntrustedForL2(toolName, trustOverrides, l2Options);
+    const isUntrusted = treatsAsUntrustedForL2(toolName, callTrust, l2Options);
 
     // L1: Data source classification (uses scanCtx for content-aware scanning)
-    const l1Signal = classifyDataSource(scanCtx, trustOverrides, session, config.policy);
+    const l1Signal = classifyDataSource(scanCtx, callTrust, session, config.policy);
     if (l1Signal) {
       signals.push(l1Signal);
       recordSignal(session, l1Signal);
@@ -822,7 +839,7 @@ export function interceptToolCall(
     }
 
     // L2: Token provenance tagging
-    const l2Signal = tagTokenProvenance(scanCtx, trustOverrides, session, l2Options);
+    const l2Signal = tagTokenProvenance(scanCtx, callTrust, session, l2Options);
     if (l2Signal) {
       signals.push(l2Signal);
       recordSignal(session, l2Signal);
@@ -834,6 +851,7 @@ export function interceptToolCall(
       signals.push(injectionSignal);
       recordSignal(session, injectionSignal);
     }
+    recordStarterUnknownRoleEvidence(scanCtx, session, config);
 
     const encodingSignal = detectEncodingInResult(scanCtx, session, isUntrusted);
     if (encodingSignal) {

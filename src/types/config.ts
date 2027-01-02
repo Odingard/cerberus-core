@@ -467,8 +467,9 @@ export interface CerberusConfig {
 
   /**
    * Action policy. Default preset is `protect`: every tool call is
-   * decided before execution. Set `preset: 'legacy-trifecta'` to restore
-   * the 3.2 trifecta-only path during migration.
+   * decided before execution. Set `preset: 'starter'` for explicit
+   * zero-config onboarding, or `preset: 'legacy-trifecta'` to restore
+   * the 3.2 trifecta-only path.
    */
   readonly policy?: PolicyConfig;
 

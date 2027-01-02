@@ -60,7 +60,7 @@ export function ssrfProtectionEnabled(
   if (policy?.ssrf?.enabled !== undefined) {
     return policy.ssrf.enabled;
   }
-  return preset === 'protect' || preset === 'strict';
+  return preset === 'protect' || preset === 'strict' || preset === 'starter';
 }
 
 function dnsCheckEnabled(config: CerberusConfig): boolean {
@@ -631,11 +631,22 @@ function extractEmbeddedUrls(text: string, out: string[]): void {
 }
 
 /** Collect URL, host, and destination values that the SSRF check inspects. */
+function starterBareInteger(value: string): boolean {
+  return /^\d+$/.test(value.trim());
+}
+
+function starterDestinationKey(key: string): boolean {
+  return /^(?:url|uri|href|endpoint|host|hostname|dest|destination|target|link|callback|webhook|proxy|fetch|to|recipient|email|address|ip)$/i.test(
+    key,
+  );
+}
+
 export function collectSsrfTargets(
   args: Record<string, unknown>,
   schema: ToolPolicySchema | undefined,
   capability: string | undefined,
   toolName?: string,
+  preset?: PolicyPreset,
 ): string[] {
   const found: string[] = [];
   const scanMode = toolScanMode(toolName, schema, capability);
@@ -665,6 +676,14 @@ export function collectSsrfTargets(
       !scanAll &&
       !urlLooking &&
       (role === 'content' || role === 'amount' || role === 'identity' || role === 'permission')
+    ) {
+      continue;
+    }
+    if (
+      preset === 'starter' &&
+      starterBareInteger(entry.value) &&
+      !starterDestinationKey(key) &&
+      !URL_ARG_KEY_RE.test(key)
     ) {
       continue;
     }
@@ -819,6 +838,7 @@ export function inspectSsrfTargets(input: {
     input.schema,
     input.capability,
     input.toolName,
+    preset,
   )) {
     const result = inspectResolvedTarget(target, allowlist, input.resolvedHosts, dnsRequired);
     if (result.blocked) {
@@ -833,10 +853,11 @@ function hostnamesNeedingDns(
   schema: ToolPolicySchema | undefined,
   capability: string | undefined,
   allowlist: readonly string[] | undefined,
-  toolName?: string,
+  toolName: string | undefined,
+  preset: PolicyPreset,
 ): string[] {
   const hosts: string[] = [];
-  for (const target of collectSsrfTargets(args, schema, capability, toolName)) {
+  for (const target of collectSsrfTargets(args, schema, capability, toolName, preset)) {
     const parsed = parseTarget(target);
     if (parsed.scheme === 'data:' || parsed.host === undefined) {
       continue;
@@ -882,6 +903,7 @@ export async function resolveSsrfDnsHosts(input: {
     input.capability,
     input.config.policy?.ssrf?.allowlist,
     input.toolName,
+    preset,
   );
   const resolved: Record<string, readonly string[]> = {};
   if (resolver === undefined) {

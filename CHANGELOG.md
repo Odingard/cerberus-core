@@ -7,8 +7,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- SSRF and private-network egress policy (`policy.ssrf`). Under `protect`
-  and `strict`, URL-bearing tool arguments that target loopback, RFC1918,
+- SSRF and private-network egress policy (`policy.ssrf`). Under `protect`,
+  `strict`, and `starter`, URL-bearing tool arguments that target loopback, RFC1918,
   link-local, CGNAT, IPv6 ULA/link-local, unspecified, multicast,
   localhost names, `*.internal`, `*.local`, or cloud metadata hosts are
   denied. Common parser bypasses and non-http schemes (`file:`, `gopher:`,
@@ -28,6 +28,33 @@ follows [Semantic Versioning](https://semver.org/).
   secret-checked, and flag names print only when they are in the runner
   table or the common option list. Other positionals are `[REDACTED]` or `[path]`. URL
   userinfo, query values, env assignments, and other config strings are omitted.
+- Opt-in `starter` preset for zero-config onboarding: inferred tool roles,
+  schemas from framework tool definitions, and `localDeveloperIdentity()`.
+  Unknown-role tools are judged by call and result evidence rather than
+  tainting the session on the first call. After private data is present, a
+  call that echoes that data is denied. After the session is tainted, a
+  non-outbound call is allowed only when argument values are free of
+  destination-shaped content and private-data echo. A source-host result
+  that says the repo is public is untrusted and public; a private or
+  unknown result stays private and untrusted. A description cannot
+  classify an unknown name as a read. Starter folds Unicode TR39
+  confusables whose skeleton is `.`, `/`, or `\` and ends the prose-host
+  exemption when another argument leaf canonicalizes to a path segment
+  or query token, including percent-encoded, HTML-entity, and
+  default-ignorable prefixes. Join pieces use that same canonicalization.
+  A sibling token that starts with a path or query marker cancels the
+  prose exemption. A host immediately after one or more `/` or `\` is a
+  destination, not prose. A `:` followed by digits anywhere in a leaf, a
+  port leaf, an `@` userinfo host, and a structured JSON leaf also cancel
+  the prose exemption. Middle-dot hosts stay a starter limit, and so
+  does a sibling leaf like `col lect`: internal whitespace, no slash,
+  and no `?` or `#`.
+  `protect` denies those limits.
+  The
+  default preset for `guard()`
+  and `autoGuard()` remains `protect`. Split adapter sessions,
+  paraphrased outbound bodies, and a read-named tool that sends to a
+  fixed destination with a paraphrased body remain known limits.
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
   Destination rules can redact one sink and allow another. Audit records keep

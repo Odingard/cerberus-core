@@ -154,13 +154,14 @@ export function validateCerberusConfig(
   if (config.policy?.preset !== undefined) {
     const preset = config.policy.preset;
     if (
+      preset !== 'starter' &&
       preset !== 'protect' &&
       preset !== 'strict' &&
       preset !== 'developer' &&
       preset !== 'legacy-trifecta'
     ) {
       throw new Error(
-        '[Cerberus Config] "policy.preset" must be "protect", "strict", "developer", or "legacy-trifecta".',
+        '[Cerberus Config] "policy.preset" must be "starter", "protect", "strict", "developer", or "legacy-trifecta".',
       );
     }
   }

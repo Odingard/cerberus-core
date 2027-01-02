@@ -42,6 +42,8 @@ import { resolveCapabilityClass } from '../policy/classify.js';
 import { resolveToolSchema } from '../policy/resolve-schema.js';
 import { inspectOutput } from '../policy/inspect-output.js';
 import type { InspectOutputResult } from '../policy/inspect-output.js';
+import { applyStarterOnboarding } from '../policy/starter.js';
+import { resolvePreset } from '../policy/defaults.js';
 
 function resolveSnapshotSecret(config: CerberusConfig): string {
   if (config.snapshotSecret !== undefined && config.snapshotSecret.length > 0) {
@@ -217,10 +219,20 @@ export interface GuardResult {
  */
 export function guard(
   executors: Record<string, RawToolExecutorFn>,
-  config: CerberusConfig,
-  outboundTools: readonly string[],
+  config: CerberusConfig = {},
+  outboundTools: readonly string[] = [],
   memoryOptions?: MemoryGuardOptions,
 ): GuardResult {
+  const starter = applyStarterOnboarding(
+    Object.keys(executors),
+    config,
+    outboundTools,
+    Object.fromEntries(
+      (config.toolDescriptions ?? []).map((entry) => [entry.name, entry.description]),
+    ),
+  );
+  config = starter.config;
+  outboundTools = starter.outboundTools;
   validateCerberusConfig(config, {
     outboundTools,
     memoryTools: memoryOptions?.memoryTools ?? [],
@@ -401,6 +413,11 @@ export function guard(
     inspectOutput(text, session, {
       ...(config.authorizedDestinations !== undefined
         ? { authorizedDestinations: config.authorizedDestinations }
+        : {}),
+      ...(resolvePreset(config.policy) === 'starter' &&
+      (config.authorizedDestinations === undefined || config.authorizedDestinations.length === 0) &&
+      (session.privateValues.size > 0 || session.privilegedValues.size > 0)
+        ? { enforceHostAllowlist: true }
         : {}),
     });
 

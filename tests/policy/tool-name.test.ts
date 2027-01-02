@@ -9,6 +9,8 @@ import {
 describe('tool name normalization', () => {
   it('folds case, separators, trim, and NFKC compatibility forms', () => {
     expect(normalizeToolName('  Gmail.read  ')).toBe('gmail.read');
+    expect(normalizeToolName('gmail\u2024read')).toBe('gmail.read');
+    expect(normalizeToolName('gmail\u2044read')).toBe('gmail.read');
     expect(toolNamesMatch('gmail_read', 'gmail.read')).toBe(true);
     expect(toolNamesMatch('gmail-read', 'gmail/read')).toBe(true);
     expect(toolNamesMatch('ｇｍａｉｌ．ｒｅａｄ', 'gmail.read')).toBe(true);

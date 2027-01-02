@@ -10,9 +10,23 @@ published 4.0.0 tarball yet.
 ## What changed
 
 - Every guarded call is decided before the executor runs.
-- Unknown tools are held until an owner confirms a capability declaration.
-- Name inference is advisory only. Use `suggestToolCapabilities()` and
-  `confirmToolCapabilities()`.
+- The default preset remains `protect` for both `guard()` and `autoGuard()`.
+  Unknown tools are held until an owner confirms a capability declaration.
+  Opt-in `preset: 'starter'` infers roles from framework schemas and
+  canonical names, binds `localDeveloperIdentity()` when identity is
+  omitted, and judges unknown-role tools by call and result evidence. A
+  description cannot classify an unknown name as a read. After private
+  data is present, arguments that echo that data are denied. After
+  private data and untrusted content are both present, a non-outbound
+  call is allowed only when argument values are free of destination-shaped
+  content and private-data echo. A source-host result that says the repo
+  is public is untrusted and public; a private or unknown result stays
+  private and untrusted. After canonicalization, the prose exemption holds
+  only when no leaf contains `/`, `\`, `?`, or `#`, and no other leaf is a
+  single whitespace-free token. A leaf like `col lect` stays a starter
+  limit. `protect` denies that form.
+- Under `protect`, name inference is advisory only. Use
+  `suggestToolCapabilities()` and `confirmToolCapabilities()`.
 - `autoGuard()` defaults to `alertMode: 'interrupt'`.
 - `alertMode: 'log' | 'alert'` no longer disables high-impact holds.
 - Approvals require a verified human `approverId` and an HMAC signature
@@ -58,7 +72,7 @@ published 4.0.0 tarball yet.
 - Session snapshots are HMAC-signed (`SESSION_SNAPSHOT_VERSION = 2`).
   Importing an older snapshot into an active session is rejected.
 - Authorized destinations are parsed hosts, not substrings.
-- Under `protect` and `strict`, URL-bearing tool arguments that target
+- Under `protect`, `strict`, and `starter`, URL-bearing tool arguments that target
   private, loopback, link-local, CGNAT, multicast, or metadata addresses
   are denied. Allow legitimate internal hosts with `policy.ssrf.allowlist`
   (exact match unless the entry is `*.example` or `.example`).

@@ -78,6 +78,7 @@ const CERBERUS_CONFIG: CerberusConfig = {
     { toolName: 'fetchExternalContent', trustLevel: 'untrusted' },
   ],
   policy: {
+    preset: 'protect',
     limitStore: createMemoryLimitStore(),
     limits: { maxCalls: 1_000_000, maxCallsPerMinute: 1_000_000 },
   },

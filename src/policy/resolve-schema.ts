@@ -113,6 +113,14 @@ function toolIsConfigured(toolName: string, policy: PolicyConfig | undefined): b
   );
 }
 
+/** True when a pin, connector, or catalog binding exists but did not resolve. */
+export function schemaTrustBoundaryFailed(
+  toolName: string,
+  policy: PolicyConfig | undefined,
+): boolean {
+  return mcpPinRejected(toolName, policy) || toolIsConfigured(toolName, policy);
+}
+
 /** Resolve a trusted schema. Undefined means the tool has no trusted schema. */
 export function resolveToolSchema(
   toolName: string,

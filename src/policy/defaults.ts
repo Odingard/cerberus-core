@@ -9,6 +9,11 @@ export function resolvePreset(policy: PolicyConfig | undefined): PolicyPreset {
   return policy?.preset ?? 'protect';
 }
 
+/** True when the starter onboarding preset is active. */
+export function isStarterPreset(preset: PolicyPreset): boolean {
+  return preset === 'starter';
+}
+
 /** Whether high-impact actions are held for approval. */
 export function shouldHoldHighImpact(
   policy: PolicyConfig | undefined,
@@ -17,7 +22,7 @@ export function shouldHoldHighImpact(
   if (policy?.holdHighImpact !== undefined) {
     return policy.holdHighImpact;
   }
-  return preset === 'protect' || preset === 'strict';
+  return preset === 'protect' || preset === 'strict' || preset === 'starter';
 }
 
 /** Whether unisolated code execution may proceed without a hold. */

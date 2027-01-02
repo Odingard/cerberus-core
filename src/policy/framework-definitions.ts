@@ -4,8 +4,9 @@
  */
 
 import type { CerberusConfig } from '../types/config.js';
-import { resolveCapabilityClass } from './classify.js';
+import { inferCapabilityClass, resolveCapabilityClass } from './classify.js';
 import type { ToolDefinitionInput } from './declare.js';
+import { resolvePreset } from './defaults.js';
 import type { ToolCapabilityClass } from './types.js';
 
 export interface FrameworkToolDefinitionSource {
@@ -38,6 +39,19 @@ function capabilityFor(
   }
   if (outboundTools.includes(toolName)) {
     return 'outbound';
+  }
+  if (resolvePreset(config.policy) === 'starter') {
+    const split = toolName.lastIndexOf('::');
+    const operation = split >= 0 ? toolName.slice(split + 2) : toolName;
+    const outboundNames =
+      outboundTools.includes(toolName) || outboundTools.includes(operation)
+        ? [operation]
+        : outboundTools;
+    const inferred = inferCapabilityClass(operation, outboundNames);
+    if (inferred !== 'unclassified') {
+      return inferred;
+    }
+    return 'unclassified';
   }
   return undefined;
 }

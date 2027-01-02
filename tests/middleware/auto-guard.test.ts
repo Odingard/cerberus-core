@@ -104,6 +104,21 @@ describe('autoGuard', () => {
     expect(result.effectiveConfig.alertMode).toBe('interrupt');
   });
 
+  it('defaults to the protect preset', () => {
+    const result = autoGuard(executors, { print: false });
+    expect(result.effectiveConfig.policy?.preset).toBe('protect');
+    result.destroy();
+  });
+
+  it('honors an explicit starter opt-in', () => {
+    const result = autoGuard(executors, {
+      print: false,
+      config: { policy: { preset: 'starter' } },
+    });
+    expect(result.effectiveConfig.policy?.preset).toBe('starter');
+    result.destroy();
+  });
+
   it('infers outbound tools and trust overrides', () => {
     const result = autoGuard(executors, { print: false });
     expect(result.effectiveOutboundTools).toContain('sendEmail');

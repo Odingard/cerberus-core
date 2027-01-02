@@ -91,7 +91,7 @@ describe('review regressions', () => {
       'doTask',
     ];
     const execs = Object.fromEntries(names.map((name) => [name, () => Promise.resolve('ran')]));
-    const g = guard(execs, {}, []);
+    const g = guard(execs, { policy: { preset: 'protect' } }, []);
     for (const name of names) {
       const out = await g.executors[name]?.({});
       expect(out).toContain('blocked before execution');

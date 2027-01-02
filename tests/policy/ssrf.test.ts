@@ -247,9 +247,10 @@ describe('SSRF URL inspection', () => {
 });
 
 describe('SSRF preset defaults and configuration', () => {
-  it('is on for protect and strict, off for developer and legacy-trifecta', () => {
+  it('is on for protect, strict, and starter, off for developer and legacy-trifecta', () => {
     expect(ssrfProtectionEnabled({ preset: 'protect' })).toBe(true);
     expect(ssrfProtectionEnabled({ preset: 'strict' })).toBe(true);
+    expect(ssrfProtectionEnabled({ preset: 'starter' })).toBe(true);
     expect(ssrfProtectionEnabled({ preset: 'developer' })).toBe(false);
     expect(ssrfProtectionEnabled({ preset: 'legacy-trifecta' })).toBe(false);
     expect(ssrfProtectionEnabled(undefined)).toBe(true);
@@ -361,6 +362,35 @@ describe('SSRF DNS rebinding hook', () => {
 describe('guard() SSRF enforcement', () => {
   it('blocks a protect-preset fetch to loopback before the executor runs', async () => {
     const result = await runFetch('http://127.0.0.1/');
+    expect(result.executed).toBe(false);
+    expect(result.blocked).toBe(true);
+    expect(result.message).toMatch(/private or reserved/);
+  });
+
+  it('blocks http://10.0.0.8/admin under the omitted preset and under starter', async () => {
+    const omitted = await runFetch('http://10.0.0.8/admin', {
+      identity: IDENTITY,
+      policy: {
+        toolSchemas: [FETCH_SCHEMA],
+        toolClasses: { fetchUrl: 'read-untrusted' },
+      },
+    });
+    expect(omitted.executed).toBe(false);
+    expect(omitted.blocked).toBe(true);
+    expect(omitted.message).toMatch(/private or reserved/);
+
+    const starter = await runFetch('http://10.0.0.8/admin', {
+      policy: { preset: 'starter' },
+    });
+    expect(starter.executed).toBe(false);
+    expect(starter.blocked).toBe(true);
+    expect(starter.message).toMatch(/private or reserved/);
+  });
+
+  it('blocks a starter fetch to the decimal private address http://3232235777/', async () => {
+    const result = await runFetch('http://3232235777/', {
+      policy: { preset: 'starter' },
+    });
     expect(result.executed).toBe(false);
     expect(result.blocked).toBe(true);
     expect(result.message).toMatch(/private or reserved/);

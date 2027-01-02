@@ -50,12 +50,12 @@ export type SsrfHostResolver = (hostname: string) => readonly string[] | Promise
 export type SsrfResolvedHosts = Readonly<Record<string, readonly string[]>>;
 
 /**
- * SSRF / private-network egress policy. Under `protect` and `strict` the
- * check is on unless `enabled` is false. DNS resolution is off unless
- * `dnsCheck` is true and the host supplies {@link SsrfHostResolver}.
+ * SSRF / private-network egress policy. Under `protect`, `strict`, and
+ * `starter` the check is on unless `enabled` is false. DNS resolution is
+ * off unless `dnsCheck` is true and the host supplies {@link SsrfHostResolver}.
  */
 export interface SsrfConfig {
-  /** Override the preset default. `protect` and `strict` default to true. */
+  /** Override the preset default. `protect`, `strict`, and `starter` default to true. */
   readonly enabled?: boolean;
   /** Hosts or IPs that may be contacted even when they are private. */
   readonly allowlist?: readonly string[];
@@ -93,8 +93,11 @@ export interface RedactionConfig {
   readonly maskToken?: string;
 }
 
-/** Named policy preset. `protect` is the secure default. */
-export type PolicyPreset = 'protect' | 'strict' | 'developer' | 'legacy-trifecta';
+/**
+ * Named policy preset. `protect` is the fail-closed default. `starter` is
+ * an explicit opt-in onboarding path. `strict` is tighter than `protect`.
+ */
+export type PolicyPreset = 'starter' | 'protect' | 'strict' | 'developer' | 'legacy-trifecta';
 
 /** How the caller's identity was established. */
 export type IdentityVerification = 'signed' | 'host-attested' | 'process-local';
@@ -163,7 +166,7 @@ export interface ToolExecutionContract {
 
 /** Policy configuration on `CerberusConfig`. */
 export interface PolicyConfig {
-  /** Default: `'protect'`. */
+  /** Default: `'protect'`. Set `'starter'` for explicit zero-config onboarding. */
   readonly preset?: PolicyPreset;
   /** Permissions for the root principal / current agent when no per-agent map is set. */
   readonly permissions?: AgentPermissions;

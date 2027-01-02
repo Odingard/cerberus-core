@@ -7,8 +7,8 @@
  *   1. COVERAGE is automatic — every executor you pass is wrapped.
  *   2. CLASSIFICATION is inferred — each tool is labeled data-source / external-
  *      content / outbound from its name (+ optional description).
- *   3. It defaults to interrupt mode. Unknown tools are held until an owner
- *      confirms capability declarations.
+ *   3. It defaults to interrupt mode and the protect preset, same as
+ *      `guard()`. Pass `policy.preset: 'starter'` to opt into starter.
  *
  * You then review the table, correct any rows with `overrides` / `outboundTools`,
  * and flip `config.alertMode` to `'interrupt'` when you trust the classification.
@@ -56,7 +56,8 @@ export interface AutoGuardOptions {
   /**
    * Tool parameter definitions used to declare trusted schemas. Capability
    * may be omitted; autoGuard fills it from the inferred class. Without
-   * definitions or explicit `policy.toolSchemas`, protect still fail-closes.
+   * definitions or explicit `policy.toolSchemas`, `protect` still fail-closes.
+   * Starter inspects arguments without requiring a schema.
    */
   readonly toolDefinitions?: readonly (Omit<ToolDefinitionInput, 'capability'> & {
     readonly capability?: ToolDefinitionInput['capability'];
@@ -133,7 +134,7 @@ export function autoGuard(
     ...options.config,
     trustOverrides,
     policy: {
-      preset: 'protect',
+      preset: options.config?.policy?.preset ?? 'protect',
       ...options.config?.policy,
       ...(inferredDefinitions.length > 0
         ? {

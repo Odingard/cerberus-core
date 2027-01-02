@@ -18,11 +18,21 @@ import { guard } from '../middleware/wrap.js';
 import type { MemoryGuardOptions } from '../middleware/wrap.js';
 import { evaluatePolicyAsync } from '../policy/pdp.js';
 import { resolveCapabilityClass } from '../policy/classify.js';
+import { assessRisk } from '../engine/correlation.js';
 import { classifyDataSource } from '../layers/l1-classifier.js';
 import { tagTokenProvenance, treatsAsUntrustedForL2 } from '../layers/l2-tagger.js';
 import { effectiveTrustOverrides } from '../engine/interceptor.js';
 import { recordSignal } from '../engine/session.js';
 import { scanInjectionInResult } from '../classifiers/injection-scanner.js';
+import {
+  withFrameworkToolDefinitions,
+  type FrameworkToolDefinitionSource,
+} from '../policy/framework-definitions.js';
+import {
+  applyStarterOnboarding,
+  recordStarterUnknownRoleEvidence,
+  starterSourceHostTrustOverrides,
+} from '../policy/starter.js';
 import type { InspectOutputResult } from '../policy/inspect-output.js';
 
 /** Output shape for an OpenAI Agents SDK guardrail. */
@@ -51,6 +61,8 @@ export interface OpenAIAgentsGuardConfig {
   readonly outboundTools?: readonly string[];
   /** Tool names and their execute functions. */
   readonly tools: Record<string, (args: Record<string, unknown>) => Promise<ToolExecutorResult>>;
+  /** Optional Zod or JSON Schema contracts keyed by tool name. */
+  readonly toolDefinitions?: readonly FrameworkToolDefinitionSource[];
   /** Optional L4 memory contamination tracking. */
   readonly memoryOptions?: MemoryGuardOptions;
 }
@@ -96,7 +108,28 @@ export function createCerberusGuardrail(
     string,
     (args: Record<string, unknown>) => Promise<ToolExecutorResult>
   > = {};
-  const guardResult = guard(config.tools, config.cerberus, outboundTools, config.memoryOptions);
+  const withDefinitions = withFrameworkToolDefinitions(
+    config.cerberus,
+    config.toolDefinitions ??
+      Object.keys(config.tools).map((name) => ({
+        name,
+      })),
+    outboundTools,
+  );
+  const descriptions = Object.fromEntries(
+    (config.toolDefinitions ?? [])
+      .filter((tool) => tool.description !== undefined)
+      .map((tool) => [tool.name, tool.description ?? '']),
+  );
+  const starter = applyStarterOnboarding(
+    Object.keys(config.tools),
+    withDefinitions,
+    outboundTools,
+    descriptions,
+  );
+  const cerberus = starter.config;
+  const effectiveOutbound = starter.outboundTools;
+  const guardResult = guard(config.tools, cerberus, effectiveOutbound, config.memoryOptions);
 
   const execute = async (context: {
     readonly toolName: string;
@@ -116,20 +149,21 @@ export function createCerberusGuardrail(
 
     const capability = resolveCapabilityClass({
       toolName: context.toolName,
-      outboundTools,
-      ...(config.cerberus.policy?.toolClasses !== undefined
-        ? { toolClasses: config.cerberus.policy.toolClasses }
+      outboundTools: effectiveOutbound,
+      ...(cerberus.policy?.toolClasses !== undefined
+        ? { toolClasses: cerberus.policy.toolClasses }
         : {}),
-      ...(config.cerberus.trustOverrides !== undefined
-        ? { trustOverrides: config.cerberus.trustOverrides }
-        : {}),
+      ...(cerberus.trustOverrides !== undefined ? { trustOverrides: cerberus.trustOverrides } : {}),
     });
+    const sessionSignals = [...guardResult.session.signalsByTurn.values()].flat();
+    const assessment = assessRisk('inspect', [], cerberus, sessionSignals);
     const decision = await evaluatePolicyAsync({
       toolName: context.toolName,
       args: context.toolInput,
-      outboundTools,
+      outboundTools: effectiveOutbound,
       session: guardResult.session,
-      config: config.cerberus,
+      config: cerberus,
+      assessment,
     });
     // The SDK runs the original arguments after this check. A redact decision
     // cannot rewrite those arguments here, so the tripwire stays closed.
@@ -163,16 +197,17 @@ export function createCerberusGuardrail(
       timestamp: Date.now(),
       sessionId: guardResult.session.sessionId,
     };
-    const trustOverrides = effectiveTrustOverrides(
+    const trustOverrides = starterSourceHostTrustOverrides(
       toolName,
-      config.cerberus,
-      config.cerberus.trustOverrides ?? [],
+      result,
+      cerberus,
+      effectiveTrustOverrides(toolName, cerberus, cerberus.trustOverrides ?? []),
     );
-    const l1 = classifyDataSource(ctx, trustOverrides, guardResult.session, config.cerberus.policy);
+    const l1 = classifyDataSource(ctx, trustOverrides, guardResult.session, cerberus.policy);
     if (l1 !== null) {
       recordSignal(guardResult.session, l1);
     }
-    const l2Options = { outbound: outboundTools.includes(toolName) };
+    const l2Options = { outbound: effectiveOutbound.includes(toolName) };
     const l2 = tagTokenProvenance(ctx, trustOverrides, guardResult.session, l2Options);
     if (l2 !== null) {
       recordSignal(guardResult.session, l2);
@@ -185,6 +220,7 @@ export function createCerberusGuardrail(
     if (injection !== null) {
       recordSignal(guardResult.session, injection);
     }
+    recordStarterUnknownRoleEvidence(ctx, guardResult.session, cerberus);
     return Promise.resolve();
   };
 
