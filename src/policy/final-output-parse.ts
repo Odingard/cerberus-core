@@ -156,13 +156,48 @@ function skipWs(text: string, index: number): number {
   return cursor;
 }
 
+function decodeHtmlEntities(value: string): string {
+  return value
+    .replace(/&#x([0-9a-f]+);/giu, (_match, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    )
+    .replace(/&#(\d+);/gu, (_match, dec: string) => String.fromCharCode(Number.parseInt(dec, 10)))
+    .replace(/&colon;/giu, ':')
+    .replace(/&sol;/giu, '/')
+    .replace(/&equals;/giu, '=')
+    .replace(/&quest;/giu, '?')
+    .replace(/&amp;/giu, '&');
+}
+
+function decodeUriOnce(value: string): string {
+  try {
+    return decodeURIComponent(value.replace(/\+/g, '%20'));
+  } catch {
+    return value;
+  }
+}
+
+/** Decode percent-encoding and HTML entities in a bare destination token. */
+export function decodeBareDestination(raw: string): string {
+  let current = raw;
+  for (let depth = 0; depth < 3; depth += 1) {
+    const next = decodeHtmlEntities(decodeUriOnce(current));
+    if (next === current) {
+      break;
+    }
+    current = next;
+  }
+  return current;
+}
+
 function looksLikeDestination(value: string): boolean {
-  const trimmed = value.trim().toLowerCase();
+  const trimmed = decodeBareDestination(value).trim().toLowerCase();
   return (
     trimmed.startsWith('http://') ||
     trimmed.startsWith('https://') ||
     trimmed.startsWith('data:') ||
-    trimmed.startsWith('//')
+    trimmed.startsWith('//') ||
+    trimmed.startsWith('www.')
   );
 }
 
@@ -642,6 +677,30 @@ function parseAutolinks(text: string, spans: FinalOutputSpan[]): void {
   }
 }
 
+function atTokenBoundary(text: string, index: number): boolean {
+  if (index === 0) {
+    return true;
+  }
+  const prev = text[index - 1];
+  return prev === undefined || !/[A-Za-z0-9]/u.test(prev);
+}
+
+function looksLikeEncodedScheme(text: string, index: number): boolean {
+  if (!atTokenBoundary(text, index)) {
+    return false;
+  }
+  if (
+    (startsWithIgnoreCase(text, index, 'https') || startsWithIgnoreCase(text, index, 'http')) &&
+    (text[index + 4] === '%' ||
+      text[index + 4] === '&' ||
+      text[index + 5] === '%' ||
+      text[index + 5] === '&')
+  ) {
+    return true;
+  }
+  return text[index] === '%' || text[index] === '&';
+}
+
 function matchBareUrl(text: string, index: number): number {
   let cursor = index;
   if (startsWithIgnoreCase(text, cursor, 'https:') || startsWithIgnoreCase(text, cursor, 'http:')) {
@@ -664,6 +723,25 @@ function matchBareUrl(text: string, index: number): number {
       return -1;
     }
     cursor += 2;
+  } else if (startsWithIgnoreCase(text, cursor, 'www.') && atTokenBoundary(text, index)) {
+    cursor += 4;
+  } else if (looksLikeEncodedScheme(text, index)) {
+    const limit = Math.min(text.length, index + MAX_MARKDOWN_UNIT);
+    cursor = index;
+    while (cursor < limit && !isUrlStop(text[cursor])) {
+      cursor += 1;
+    }
+    const decoded = decodeBareDestination(text.slice(index, cursor)).toLowerCase();
+    if (
+      decoded.startsWith('http://') ||
+      decoded.startsWith('https://') ||
+      decoded.startsWith('data:') ||
+      decoded.startsWith('//') ||
+      decoded.startsWith('www.')
+    ) {
+      return cursor > index ? cursor : -1;
+    }
+    return -1;
   } else {
     return -1;
   }
@@ -687,7 +765,7 @@ function parseBareUrls(text: string, spans: FinalOutputSpan[]): void {
     pushSpan(spans, {
       start: index,
       end,
-      url: collapseTarget(raw.replace(/[.,;:]+$/u, '')),
+      url: collapseTarget(decodeBareDestination(raw.replace(/[.,;:]+$/u, ''))),
       kind: 'bare-url',
       autoLoad: false,
     });
@@ -781,6 +859,25 @@ export function incompleteFinalOutputTail(text: string): number {
   const tail = /(?:https?:\/\/|https?:\/|https?:|http|data:|\/\/)[^\s"'<>\\)]*$/iu.exec(text);
   if (tail !== null && tail.index !== undefined) {
     candidates.push(tail.index);
+  }
+  const wwwTail = /(?:^|[\s"'<(])(www\.[^\s"'<>\\)]*)$/iu.exec(text);
+  if (wwwTail !== null && wwwTail.index !== undefined) {
+    candidates.push(wwwTail.index + (wwwTail[0].length - (wwwTail[1] ?? '').length));
+  }
+  const encodedTail =
+    /(?:https?(?:%|&#|&colon)|%2[fF]|%252[fF]|&#x?0*2f;|&sol;)[^\s"'<>\\)]*$/iu.exec(text);
+  if (encodedTail !== null && encodedTail.index !== undefined) {
+    candidates.push(encodedTail.index);
+  }
+  const encodedToken = /(?:^|[\s"'<(=\]])((?:[A-Za-z0-9+/_-]{8,}={0,2}|[0-9a-fA-F]{8,}))$/u.exec(
+    text,
+  );
+  if (
+    encodedToken !== null &&
+    encodedToken.index !== undefined &&
+    /[0-9+/=]/u.test(encodedToken[1] ?? '')
+  ) {
+    candidates.push(encodedToken.index + (encodedToken[0].length - (encodedToken[1] ?? '').length));
   }
   const referenceDef = /(?:^|\n)[ \t]{0,3}\[[^\]]*\]?:?[^\n]*$/u.exec(text);
   if (referenceDef !== null && referenceDef.index !== undefined && /\]:/u.test(referenceDef[0])) {

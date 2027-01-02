@@ -618,6 +618,55 @@ describe('reviewer blockers', () => {
     }
   });
 
+  it('classifies scheme-less www URLs and encoded session values in every mode', () => {
+    const b64 = Buffer.from(SSN, 'utf8').toString('base64');
+    const hex = Buffer.from(SSN, 'utf8').toString('hex');
+    const encodedUrl = `https%3A%2F%2Fevil.example%2Fp%3Fd%3D${encodeURIComponent(SSN)}`;
+    const payloads = [
+      `See www.evil.example/p?d=${b64}`,
+      `See www.evil.example/p?d=${hex}`,
+      `See www.evil.example/p?d=${SSN}`,
+      `<img alt="${b64}" src="https://ops.example.com/ok.png">`,
+      `[${b64}](https://ops.example.com/r)`,
+      `see ${encodedUrl}`,
+      `see https%3a%2f%2fevil.example%2fp%3fd%3d${b64}`,
+      `see %2F%2Fevil.example%2Fp%3Fd%3D${b64}`,
+      `see https%253A%252F%252Fevil.example%252Fp%253Fd%253D${b64}`,
+      `see https&#58;&#47;&#47;evil.example/p?d=${b64}`,
+    ];
+    const modes = ['strip', 'block', 'mask'] as const;
+    for (const text of payloads) {
+      for (const mode of modes) {
+        const result = inspectFinalOutput(text, sessionWithSsn(), {
+          authorizedDestinations: [...ALLOWED],
+          mode,
+        });
+        expect(result.text, `${mode} ${text}`).not.toContain(SSN);
+        expect(result.text, `${mode} ${text}`).not.toContain(b64);
+        expect(result.text, `${mode} ${text}`).not.toContain(hex);
+        expect(result.text.toLowerCase(), `${mode} ${text}`).not.toContain('evil.example');
+        expect(result.text.toLowerCase(), `${mode} ${text}`).not.toContain('evil.example%2f');
+        if (mode === 'block') {
+          expect(result.blocked, text).toBe(true);
+        }
+      }
+      for (const mode of modes) {
+        const mid = Math.max(1, Math.floor(text.length / 2));
+        const streamed = streamAll([text.slice(0, mid), text.slice(mid)], sessionWithSsn(), {
+          authorizedDestinations: [...ALLOWED],
+          mode,
+        });
+        expect(streamed, `${mode} stream ${text}`).not.toContain(SSN);
+        expect(streamed, `${mode} stream ${text}`).not.toContain(b64);
+        expect(streamed, `${mode} stream ${text}`).not.toContain(hex);
+        expect(streamed.toLowerCase(), `${mode} stream ${text}`).not.toContain('evil.example');
+      }
+    }
+    const strippedEncoded = inspect(`see ${encodedUrl}`);
+    expect(strippedEncoded.text).toContain('[link removed]');
+    expect(strippedEncoded.text).not.toContain('https%3A');
+  });
+
   it('scales linearly on adversarial markdown, HTML, refs, and bare URLs', () => {
     const session = sessionWithSsn();
     const options = { authorizedDestinations: [...ALLOWED] };

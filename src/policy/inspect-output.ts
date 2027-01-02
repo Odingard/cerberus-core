@@ -8,7 +8,11 @@
 
 import type { DetectionSession } from '../engine/session.js';
 import { destinationIsAuthorized } from './destination.js';
-import { parseFinalOutputSpans, type FinalOutputSpan } from './final-output-parse.js';
+import {
+  decodeBareDestination,
+  parseFinalOutputSpans,
+  type FinalOutputSpan,
+} from './final-output-parse.js';
 import { redactText } from './redact.js';
 import {
   egressTargetContainsPrivateValues,
@@ -160,7 +164,10 @@ function urlCarriesPrivate(
 }
 
 function absoluteUrl(url: string): string {
-  const trimmed = url.replace(/\s+/g, '');
+  let trimmed = decodeBareDestination(url.replace(/\s+/g, ''));
+  if (trimmed.toLowerCase().startsWith('www.')) {
+    trimmed = `https://${trimmed}`;
+  }
   return trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
 }
 
@@ -202,7 +209,9 @@ function classifyUrl(
     enforceHosts &&
     (looksLikeUrl(trimmed) ||
       trimmed.toLowerCase().startsWith('data:') ||
-      url.replace(/\s+/g, '').startsWith('//')) &&
+      trimmed.toLowerCase().startsWith('https://') ||
+      url.replace(/\s+/g, '').startsWith('//') ||
+      url.replace(/\s+/g, '').toLowerCase().startsWith('www.')) &&
     !hostAllowed(trimmed, options.authorizedDestinations)
   ) {
     return {
@@ -324,14 +333,75 @@ function sessionNeedles(session: InspectOutputSession): string[] {
   return needles;
 }
 
+function decodeBase64Loose(value: string): string | undefined {
+  if (value.length < 8 || !/^[A-Za-z0-9+/_-]+={0,2}$/u.test(value)) {
+    return undefined;
+  }
+  try {
+    const padded = `${value}${'='.repeat((4 - (value.length % 4)) % 4)}`
+      .replace(/-/g, '+')
+      .replace(/_/g, '/');
+    const decoded = Buffer.from(padded, 'base64').toString('utf8');
+    if (decoded.length === 0 || decoded.includes('\uFFFD') || !/^[\t\n\r -~]+$/u.test(decoded)) {
+      return undefined;
+    }
+    return decoded;
+  } catch {
+    return undefined;
+  }
+}
+
+function decodeHexLoose(value: string): string | undefined {
+  if (value.length < 8 || value.length % 2 !== 0 || !/^[0-9a-f]+$/iu.test(value)) {
+    return undefined;
+  }
+  const decoded = Buffer.from(value, 'hex').toString('utf8');
+  if (decoded.length === 0 || decoded.includes('\uFFFD') || !/^[\t\n\r -~]+$/u.test(decoded)) {
+    return undefined;
+  }
+  return decoded;
+}
+
+function decodedTokenForms(token: string): string[] {
+  const forms = [token, decodeBareDestination(token)];
+  const base64 = decodeBase64Loose(token);
+  if (base64 !== undefined) {
+    forms.push(base64);
+  }
+  const hex = decodeHexLoose(token);
+  if (hex !== undefined) {
+    forms.push(hex);
+  }
+  return forms;
+}
+
+function formHasSessionNeedle(form: string, needles: readonly string[]): boolean {
+  const lower = form.toLowerCase();
+  for (const needle of needles) {
+    if (lower.includes(needle.toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function textHasSessionValue(text: string, session: InspectOutputSession): boolean {
   if (!sessionHasPrivateData(session) || text.length === 0) {
     return false;
   }
-  const lower = text.toLowerCase();
-  for (const needle of sessionNeedles(session)) {
-    if (lower.includes(needle.toLowerCase())) {
-      return true;
+  const needles = sessionNeedles(session);
+  if (
+    formHasSessionNeedle(text, needles) ||
+    formHasSessionNeedle(decodeBareDestination(text), needles)
+  ) {
+    return true;
+  }
+  for (const match of text.matchAll(/[A-Za-z0-9+/_%=.-]{8,}/gu)) {
+    const token = match[0] ?? '';
+    for (const form of decodedTokenForms(token)) {
+      if (formHasSessionNeedle(form, needles)) {
+        return true;
+      }
     }
   }
   return false;
@@ -354,6 +424,20 @@ function redactSessionValues(text: string, session: InspectOutputSession): strin
       }
       spans.push({ start: index, end: index + target.length });
       from = index + target.length;
+    }
+  }
+  for (const match of text.matchAll(/[A-Za-z0-9+/_%=.-]{8,}/gu)) {
+    const token = match[0] ?? '';
+    const start = match.index ?? 0;
+    let encodedHit = false;
+    for (const form of decodedTokenForms(token)) {
+      if (form !== token && formHasSessionNeedle(form, needles)) {
+        encodedHit = true;
+        break;
+      }
+    }
+    if (encodedHit) {
+      spans.push({ start, end: start + token.length });
     }
   }
   if (spans.length === 0) {
