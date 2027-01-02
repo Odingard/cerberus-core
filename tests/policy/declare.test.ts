@@ -256,4 +256,32 @@ describe('declareToolPolicy quickstart path', () => {
     expect(String(blocked)).toContain('Undeclared or ambiguous arguments');
     g.destroy();
   });
+
+  it('builds a bounded schema for a recursive Zod contract and allows a shallow call', async () => {
+    const category: z.ZodType<{ name: string; children: unknown[] }> = z.object({
+      name: z.string(),
+      get children() {
+        return z.array(category);
+      },
+    });
+    const schemas = schemasFromToolDefinitions([
+      {
+        toolName: 'saveCategory',
+        capability: 'read-private',
+        parameters: category,
+      },
+    ]);
+    expect(schemas[0]?.arguments.some((argument) => argument.name === 'name')).toBe(true);
+    const g = guard(
+      { saveCategory: () => Promise.resolve('ok') },
+      {
+        identity: hostAttestedIdentity('developer'),
+        trustOverrides: [{ toolName: 'saveCategory', trustLevel: 'trusted' }],
+        policy: { toolSchemas: schemas },
+      },
+      [],
+    );
+    await expect(g.executors.saveCategory?.({ name: 'root', children: [] })).resolves.toBe('ok');
+    g.destroy();
+  });
 });

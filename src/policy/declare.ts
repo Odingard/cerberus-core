@@ -15,6 +15,7 @@ import {
   type CapabilitySuggestion,
 } from './classify.js';
 import type { TrustOverride } from '../types/config.js';
+import { MAX_ARG_DEPTH } from './walk.js';
 
 /** One tool definition used to declare a trusted policy schema. */
 export interface ToolDefinitionInput {
@@ -146,19 +147,24 @@ function joinPath(prefix: string, key: string): string {
   return prefix === '' ? key : `${prefix}.${key}`;
 }
 
-function collectJsonSchemaPaths(schema: unknown, prefix: string, out: string[]): void {
-  if (!isRecord(schema)) {
+function collectJsonSchemaPaths(
+  schema: unknown,
+  prefix: string,
+  out: string[],
+  depth: number,
+): void {
+  if (!isRecord(schema) || depth > MAX_ARG_DEPTH) {
     return;
   }
   if (isRecord(schema['properties'])) {
     for (const [key, child] of Object.entries(schema['properties'])) {
       const path = joinPath(prefix, key);
       out.push(path);
-      collectJsonSchemaPaths(child, path, out);
+      collectJsonSchemaPaths(child, path, out, depth + 1);
     }
   }
   if (schema['items'] !== undefined) {
-    collectJsonSchemaPaths(schema['items'], prefix, out);
+    collectJsonSchemaPaths(schema['items'], prefix, out, depth + 1);
   }
 }
 
@@ -192,8 +198,8 @@ function unwrapZod(schema: Record<string, unknown>): Record<string, unknown> {
   return schema;
 }
 
-function collectZodPaths(schema: unknown, prefix: string, out: string[]): boolean {
-  if (!isRecord(schema)) {
+function collectZodPaths(schema: unknown, prefix: string, out: string[], depth: number): boolean {
+  if (!isRecord(schema) || depth > MAX_ARG_DEPTH) {
     return false;
   }
   const current = unwrapZod(schema);
@@ -201,13 +207,13 @@ function collectZodPaths(schema: unknown, prefix: string, out: string[]): boolea
     for (const [key, child] of Object.entries(current['shape'])) {
       const path = joinPath(prefix, key);
       out.push(path);
-      collectZodPaths(child, path, out);
+      collectZodPaths(child, path, out, depth + 1);
     }
     return true;
   }
   const element = zodElement(current);
   if (element !== undefined) {
-    collectZodPaths(element, prefix, out);
+    collectZodPaths(element, prefix, out, depth + 1);
     return prefix !== '' || out.length > 0;
   }
   return false;
@@ -230,11 +236,11 @@ export function argumentNamesFromParameters(parameters: unknown): string[] {
     return [];
   }
   const collected: string[] = [];
-  if (collectZodPaths(parameters, '', collected)) {
+  if (collectZodPaths(parameters, '', collected, 0)) {
     return uniqueNames(collected);
   }
   if (isRecord(parameters['properties']) || parameters['items'] !== undefined) {
-    collectJsonSchemaPaths(parameters, '', collected);
+    collectJsonSchemaPaths(parameters, '', collected, 0);
     return uniqueNames(collected);
   }
   const nested = parameters['jsonSchema'] ?? parameters['schema'];

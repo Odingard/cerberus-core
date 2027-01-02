@@ -294,7 +294,8 @@ function amountsFromSchema(args: Record<string, unknown>, schema: ToolPolicySche
   );
   const values: unknown[] = [];
   for (const entry of walkArguments(args)) {
-    if (names.has(entry.key) || names.has(entry.path)) {
+    const indexFree = entry.path.replace(/\[\d+\]/g, '');
+    if (names.has(entry.key) || names.has(entry.path) || names.has(indexFree)) {
       values.push(entry.value);
     }
   }
