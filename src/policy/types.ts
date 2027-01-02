@@ -43,6 +43,31 @@ export interface DestinationRedactionRule {
   readonly allow?: readonly RedactableEntityType[];
 }
 
+/** Host-supplied DNS lookup used by the optional SSRF rebinding check. */
+export type SsrfHostResolver = (hostname: string) => readonly string[] | Promise<readonly string[]>;
+
+/** Hostname to resolved address list, filled before the synchronous PDP. */
+export type SsrfResolvedHosts = Readonly<Record<string, readonly string[]>>;
+
+/**
+ * SSRF / private-network egress policy. Under `protect` and `strict` the
+ * check is on unless `enabled` is false. DNS resolution is off unless
+ * `dnsCheck` is true and the host supplies {@link SsrfHostResolver}.
+ */
+export interface SsrfConfig {
+  /** Override the preset default. `protect` and `strict` default to true. */
+  readonly enabled?: boolean;
+  /** Hosts or IPs that may be contacted even when they are private. */
+  readonly allowlist?: readonly string[];
+  /**
+   * When true, public hostnames are resolved with {@link resolveHost} and
+   * denied if any address is private. Default: false.
+   */
+  readonly dnsCheck?: boolean;
+  /** Host-supplied resolver. Required when {@link dnsCheck} is true. */
+  readonly resolveHost?: SsrfHostResolver;
+}
+
 /**
  * Outbound DLP redaction. Disabled unless `enabled` is true, so existing
  * allow/deny/hold decisions stay unchanged until a host opts in.
@@ -179,6 +204,11 @@ export interface PolicyConfig {
   readonly limits?: Partial<import('./limits.js').RuntimeLimits>;
   /** Outbound DLP redaction. Omitted or `enabled: false` keeps allow/deny/hold only. */
   readonly redaction?: RedactionConfig;
+  /**
+   * SSRF and private-network egress. Default: on under `protect` and
+   * `strict`, off under `developer` and `legacy-trifecta`.
+   */
+  readonly ssrf?: SsrfConfig;
   /**
    * Shared limit store. Gateways inject persistent storage so counters
    * survive restarts and apply across instances. Default: process-local memory.

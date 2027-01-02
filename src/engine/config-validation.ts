@@ -167,6 +167,33 @@ export function validateCerberusConfig(
 
   validateRuntimeLimits(config.policy?.limits);
 
+  if (config.policy?.ssrf !== undefined) {
+    const ssrf = config.policy.ssrf;
+    if (ssrf.enabled !== undefined && typeof ssrf.enabled !== 'boolean') {
+      throw new Error('[Cerberus Config] "policy.ssrf.enabled" must be a boolean.');
+    }
+    if (ssrf.dnsCheck !== undefined && typeof ssrf.dnsCheck !== 'boolean') {
+      throw new Error('[Cerberus Config] "policy.ssrf.dnsCheck" must be a boolean.');
+    }
+    if (
+      ssrf.allowlist !== undefined &&
+      (!Array.isArray(ssrf.allowlist) ||
+        ssrf.allowlist.some((entry) => typeof entry !== 'string' || entry.trim() === ''))
+    ) {
+      throw new Error(
+        '[Cerberus Config] "policy.ssrf.allowlist" must be an array of non-empty strings.',
+      );
+    }
+    if (ssrf.resolveHost !== undefined && typeof ssrf.resolveHost !== 'function') {
+      throw new Error('[Cerberus Config] "policy.ssrf.resolveHost" must be a function.');
+    }
+    if (ssrf.dnsCheck === true && typeof ssrf.resolveHost !== 'function') {
+      throw new Error(
+        '[Cerberus Config] "policy.ssrf.dnsCheck" requires "policy.ssrf.resolveHost".',
+      );
+    }
+  }
+
   if (config.policy?.redaction !== undefined) {
     const redaction = config.policy.redaction;
     if (redaction.enabled !== undefined && typeof redaction.enabled !== 'boolean') {

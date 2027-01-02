@@ -48,6 +48,8 @@ export type {
   RedactableEntityType,
   DestinationRedactionRule,
   RedactionRecord,
+  SsrfConfig,
+  SsrfHostResolver,
   ApprovalMode,
   ApprovalDecision,
   ApprovalRequest,

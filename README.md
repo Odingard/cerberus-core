@@ -29,6 +29,7 @@ Cerberus watches what your AI agent's tools *do* — the private data they read,
 - [Use with MCP](#use-with-mcp)
 - [What it detects](#what-it-detects)
 - [What runs by default](#what-runs-by-default)
+- [SSRF and private-network egress](#ssrf-and-private-network-egress)
 - [Migrating to 4.0.0](#migrating-to-400)
 - [Session snapshots](#session-snapshots)
 - [Outbound redaction and output-link guard](#outbound-redaction-and-output-link-guard)
@@ -457,6 +458,85 @@ console.log(await secured.readDatabase({}));
 destroy();
 ```
 
+## SSRF and private-network egress
+
+Under the default `protect` preset (and `strict`), Cerberus denies fetch,
+HTTP, and other URL-bearing tool arguments that target private or reserved
+destinations before the executor runs. This is an open-core policy check.
+It does not replace a network egress proxy.
+
+Denied by default:
+
+- Loopback (`127.0.0.0/8`, `::1`), RFC1918, link-local (`169.254.0.0/16`,
+  `fe80::/10`), including cloud metadata `169.254.169.254` and
+  `fd00:ec2::254`
+- CGNAT `100.64.0.0/10`, IPv6 ULA `fc00::/7`, `0.0.0.0`, `::`, multicast
+- `localhost` names, `*.localhost`, `*.internal`, `*.local`, and
+  `metadata.google.internal`
+- Parser bypasses: decimal/octal/hex/short-form IPv4, IPv4-mapped IPv6,
+  zone ids, brackets, userinfo (`http://good.com@127.0.0.1`), trailing
+  dots, unicode/punycode hosts, and URL-encoded hosts
+- Non-http schemes such as `file:`, `gopher:`, `dict:`, and `ftp:`
+
+Public `http:` and `https:` URLs are allowed. `data:` URLs are not treated
+as network SSRF; existing private-data URL checks still apply after a
+private read.
+
+```typescript
+import { declareToolPolicy, guard, hostAttestedIdentity } from '@cerberus-ai/core';
+
+const declared = declareToolPolicy({
+  toolNames: ['fetchUrl'],
+  outboundTools: [],
+  confirmed: { fetchUrl: 'read-untrusted' },
+  definitions: [
+    { toolName: 'fetchUrl', parameters: { type: 'object', properties: { url: { type: 'string' } } } },
+  ],
+});
+
+const { executors: secured, destroy } = guard(
+  { fetchUrl: async (args: { url: string }) => `fetched ${args.url}` },
+  {
+    identity: hostAttestedIdentity('developer'),
+    trustOverrides: declared.trustOverrides,
+    policy: {
+      preset: 'protect',
+      toolClasses: declared.toolClasses,
+      toolSchemas: declared.toolSchemas,
+      ssrf: { allowlist: ['localhost'] },
+    },
+  },
+  [],
+);
+
+console.log(await secured.fetchUrl({ url: 'https://example.com/docs' }));
+console.log(await secured.fetchUrl({ url: 'http://127.0.0.1/' }));
+console.log(await secured.fetchUrl({ url: 'http://localhost/health' }));
+destroy();
+```
+
+```
+fetched https://example.com/docs
+[Cerberus] Tool call blocked before execution — URL or destination targets a private or reserved address: http://127.0.0.1/.
+fetched http://localhost/health
+```
+
+Set `policy.ssrf.enabled` to `false` to turn the check off, including on
+`protect`. The `developer` and `legacy-trifecta` presets leave it off
+unless `enabled` is true.
+
+DNS rebinding is not checked by default. To deny a public name that
+resolves to a private address, set `policy.ssrf.dnsCheck: true` and supply
+`policy.ssrf.resolveHost`. The host application owns the resolver.
+Resolution failure fails closed. `guard()` awaits that resolver.
+Synchronous `evaluatePolicy()` denies hostname targets when `dnsCheck` is
+on and resolved addresses were not supplied; use `evaluatePolicyAsync()`
+in that case.
+
+This check inspects tool arguments. It does not follow HTTP redirects
+returned by a fetch executor, and it does not see tools that were not
+wrapped.
+
 ## What runs by default
 
 Not every feature is on the moment you call `guard()`. This is the honest map of what runs by default, what you must turn on, and what needs declaring. (Tier: **open** = `@cerberus-ai/core`; **paid** = Enterprise.)
@@ -464,6 +544,7 @@ Not every feature is on the moment you call `guard()`. This is the honest map of
 | Feature | Tier | Status | How it activates |
 |---------|------|--------|------------------|
 | Pre-execution policy (`protect`) | open | **on-by-default** | Every tool call is decided before execution. Impersonation and dangerous code are denied. Sensitive unauthorized outbound calls are held and fail closed without an approval callback |
+| SSRF / private-network egress | open | **on-by-default** | Under `protect` and `strict`, URL-bearing arguments that target private, loopback, link-local, or metadata addresses are denied. Configure with `policy.ssrf`. DNS rebinding checks stay off until `dnsCheck` and `resolveHost` are set |
 | `alertMode` | open | **on-by-default** | Defaults to `'interrupt'`, so a full trifecta blocks. Set `'alert'` or `'log'` to report without blocking. `autoGuard()` also defaults to `'interrupt'` and the `protect` preset |
 | `unknownToolPolicy` | open | **on-by-default** | Defaults to `'untrusted'`. Unlabeled non-outbound tools arm L2. Set `'ignore'` to leave unlabeled tools unclassified |
 | L1 Data Source + Secrets Detector | open | **on-by-default** · needs-config | Secrets always scan; `PRIVILEGED_DATA_ACCESSED` fires for tools you mark `trusted` in `trustOverrides` |
@@ -798,6 +879,7 @@ Reference run (Node 20, `alertMode: 'log'`, 1000 iterations) — absolute latenc
 - It does not replace input validation, output filtering, or network-level controls — it complements them.
 - L3 and Drift detection depend on `authorizedDestinations` being correctly configured — misconfiguration produces false negatives, not false positives.
 - Fetch and destination URLs are inspected after a private read, including encoded values in query, path, fragment, subdomain, and userinfo. Residual channels that still get through include: short beacons whose URL components are benign tokens (for example `https://evil.example/pixel.gif?ping=1`); opaque fragments or tokens shorter than 8 characters that do not match a recorded private value; timing channels that never appear in a tool argument; and fetches to an allowlisted host, which skip the private-data URL check unless a nested unauthorized redirect carries the data.
+- SSRF protection inspects URL-bearing tool arguments. It does not follow redirects from the executor, does not resolve DNS unless `policy.ssrf.dnsCheck` and `resolveHost` are set, and does not cover unwrapped tools.
 - Startup validation is intentionally strict in production paths: `interrupt` mode with outbound tools requires both trusted and untrusted tool classification, and `memoryTracking` requires configured memory tools.
 - Controls in this repository map to the OWASP Agentic Top 10 benchmark in `owasp-agentic-bench/` and can be discussed against NIST AI RMF-style runtime monitoring. Cerberus Core is not audited or certified for SOC 2, the EU AI Act, NIST AI RMF, or ISO 42001.
 

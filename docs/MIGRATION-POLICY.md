@@ -58,6 +58,11 @@ published 4.0.0 tarball yet.
 - Session snapshots are HMAC-signed (`SESSION_SNAPSHOT_VERSION = 2`).
   Importing an older snapshot into an active session is rejected.
 - Authorized destinations are parsed hosts, not substrings.
+- Under `protect` and `strict`, URL-bearing tool arguments that target
+  private, loopback, link-local, CGNAT, multicast, or metadata addresses
+  are denied. Allow legitimate internal hosts with `policy.ssrf.allowlist`.
+  DNS rebinding checks stay off until `policy.ssrf.dnsCheck` and
+  `policy.ssrf.resolveHost` are set.
 - Code execution without isolation is denied, except safe diagnostic
   commands whose every statement is a read-only diagnostic.
 - `createIsolatedCodeRunner()` chroots into a read-only `/usr` plus tmpfs

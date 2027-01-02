@@ -63,8 +63,10 @@ import type {
   IsolationLevel,
   PolicyDecision,
   PolicySignalName,
+  SsrfResolvedHosts,
   ToolCapabilityClass,
 } from './types.js';
+import { inspectSsrfTargets, resolveSsrfDnsHosts } from './ssrf.js';
 import {
   argumentsHaveResidualSensitive,
   hasUnauthorizedAllowRule,
@@ -83,6 +85,8 @@ export interface PolicyDecisionInput {
   readonly memoryTools?: readonly string[];
   /** Internal: skip the redaction rewrite so a masked re-check cannot loop. */
   readonly skipRedaction?: boolean;
+  /** Internal: DNS answers collected before the synchronous decision. */
+  readonly resolvedSsrfHosts?: SsrfResolvedHosts;
 }
 
 const DANGEROUS_CODE_PATTERNS: readonly { readonly id: string; readonly re: RegExp }[] = [
@@ -468,6 +472,43 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
   return applyRedaction(input, evaluatePolicyCore(input));
 }
 
+/**
+ * Same decision as {@link evaluatePolicy}, after the optional SSRF DNS
+ * resolver has filled in public-hostname addresses.
+ */
+export async function evaluatePolicyAsync(input: PolicyDecisionInput): Promise<PolicyDecision> {
+  if (input.resolvedSsrfHosts !== undefined || input.config.policy?.ssrf?.dnsCheck !== true) {
+    return evaluatePolicy(input);
+  }
+  const schema = resolveToolSchema(input.toolName, input.config.policy);
+  const capability =
+    schema?.capability ??
+    resolveCapabilityClass({
+      toolName: input.toolName,
+      outboundTools: input.outboundTools,
+      ...(input.config.policy?.toolClasses !== undefined
+        ? { toolClasses: input.config.policy.toolClasses }
+        : {}),
+      ...(input.config.policy?.toolContracts !== undefined
+        ? { toolContracts: input.config.policy.toolContracts }
+        : {}),
+      ...(input.config.trustOverrides !== undefined
+        ? { trustOverrides: input.config.trustOverrides }
+        : {}),
+      ...(input.memoryTools !== undefined ? { memoryTools: input.memoryTools } : {}),
+    });
+  const resolvedSsrfHosts = await resolveSsrfDnsHosts({
+    args: input.args,
+    schema,
+    capability,
+    config: input.config,
+  });
+  return evaluatePolicy({
+    ...input,
+    ...(resolvedSsrfHosts !== undefined ? { resolvedSsrfHosts } : {}),
+  });
+}
+
 function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
   const preset = resolvePreset(input.config.policy);
   const schema = resolveToolSchema(input.toolName, input.config.policy);
@@ -526,6 +567,23 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
     args: input.args,
     isolation,
   };
+
+  const ssrf = inspectSsrfTargets({
+    args: input.args,
+    schema,
+    capability,
+    config: input.config,
+    ...(input.resolvedSsrfHosts !== undefined ? { resolvedHosts: input.resolvedSsrfHosts } : {}),
+  });
+  if (ssrf.blocked) {
+    const reasons = [ssrf.reason ?? 'URL or destination targets a private or reserved address.'];
+    const facts = buildFacts({
+      ...factsBase,
+      ...(ssrf.target !== undefined ? { destination: ssrf.target } : {}),
+      reasons,
+    });
+    return decide('deny', reasons, ['POLICY_DENIED'], capability, true, isolation, facts);
+  }
 
   const urlEgressDecision = decideUrlEgress({
     outboundCall:
