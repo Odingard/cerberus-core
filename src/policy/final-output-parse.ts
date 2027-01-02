@@ -6,6 +6,9 @@
  * autolinks, and bare URLs.
  */
 
+import { domainToASCII } from 'node:url';
+import { IANA_ROOT_ZONE_TLDS } from './iana-tlds.js';
+
 export type FinalOutputSpanKind =
   | 'markdown-image'
   | 'markdown-link'
@@ -190,18 +193,122 @@ export function decodeBareDestination(raw: string): string {
   return current;
 }
 
-function isIpv4Host(host: string): boolean {
+const UNICODE_DOT_RE = /[\u3002\uFF0E\uFF61]/gu;
+const FILE_EXTENSION_TLDS = new Set([
+  'js',
+  'ts',
+  'md',
+  'txt',
+  'json',
+  'csv',
+  'pdf',
+  'py',
+  'yaml',
+  'yml',
+  'html',
+  'css',
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'svg',
+  'log',
+  'xml',
+  'toml',
+  'ini',
+  'sh',
+  'rb',
+  'go',
+  'rs',
+  'java',
+  'kt',
+  'swift',
+  'c',
+  'h',
+  'cpp',
+  'hpp',
+  'cs',
+  'php',
+  'sql',
+  'zip',
+  'gz',
+  'tar',
+  'wasm',
+  'map',
+  'lock',
+  'mov',
+]);
+const RESERVED_HOST_TLDS = new Set(['example', 'test', 'invalid']);
+const SPECIAL_USE_TLDS = new Set([
+  'onion',
+  'i2p',
+  'local',
+  'internal',
+  'localhost',
+  'test',
+  'invalid',
+  'example',
+  'alt',
+]);
+const LOCAL_HOST_NAMES = new Set(['localhost', 'intranet', 'localhost.localdomain']);
+
+/** NFKC, Unicode dots, and backslash path separators, before host classification. */
+export function normalizeBareDestination(value: string): string {
+  return value.normalize('NFKC').replace(UNICODE_DOT_RE, '.').replace(/\\/gu, '/');
+}
+
+function parseIpv4Part(part: string): number | undefined {
+  if (/^0x[0-9a-f]+$/iu.test(part)) {
+    const value = Number.parseInt(part.slice(2), 16);
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (/^0[0-7]+$/u.test(part)) {
+    const value = Number.parseInt(part, 8);
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (part === '0' || /^[1-9][0-9]*$/u.test(part)) {
+    const value = Number.parseInt(part, 10);
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (/^\d{1,3}$/u.test(part)) {
+    const value = Number.parseInt(part, 10);
+    return Number.isFinite(value) ? value : undefined;
+  }
+  return undefined;
+}
+
+function dottedIpv4Value(host: string): number | undefined {
   const parts = host.split('.');
   if (parts.length !== 4) {
-    return false;
+    return undefined;
   }
-  return parts.every((part) => {
-    if (!/^\d{1,3}$/u.test(part)) {
-      return false;
+  const numbers: number[] = [];
+  for (const part of parts) {
+    const parsed = parseIpv4Part(part);
+    if (parsed === undefined || parsed < 0 || parsed > 255) {
+      return undefined;
     }
-    const value = Number.parseInt(part, 10);
-    return value >= 0 && value <= 255;
-  });
+    numbers.push(parsed);
+  }
+  return (
+    (((numbers[0] ?? 0) << 24) |
+      ((numbers[1] ?? 0) << 16) |
+      ((numbers[2] ?? 0) << 8) |
+      (numbers[3] ?? 0)) >>>
+    0
+  );
+}
+
+function canonicalIpv4(host: string): string | undefined {
+  const value = dottedIpv4Value(host);
+  if (value === undefined) {
+    return undefined;
+  }
+  return `${(value >>> 24) & 255}.${(value >>> 16) & 255}.${(value >>> 8) & 255}.${value & 255}`;
+}
+
+function isIpv4Host(host: string): boolean {
+  return dottedIpv4Value(host) !== undefined;
 }
 
 function isNumericIpv4Host(host: string): boolean {
@@ -223,8 +330,14 @@ function isUnbracketedIpv6Host(host: string): boolean {
   return host.includes(':') && /^[0-9a-f:]+$/iu.test(host) && host.split(':').length >= 3;
 }
 
+function asciiHostName(host: string): string {
+  const trimmed = host.replace(/\.+$/u, '');
+  const ascii = domainToASCII(trimmed);
+  return (ascii.length > 0 ? ascii : trimmed).toLowerCase();
+}
+
 function isDnsHost(host: string): boolean {
-  const labels = host.toLowerCase().split('.');
+  const labels = asciiHostName(host).split('.');
   if (labels.length < 2) {
     return false;
   }
@@ -234,16 +347,54 @@ function isDnsHost(host: string): boolean {
   }
   return labels.every(
     (label) =>
-      /^[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?$/u.test(label) ||
-      /^xn--[a-z0-9-]{1,59}$/u.test(label),
+      /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label) || /^xn--[a-z0-9-]{1,59}$/u.test(label),
   );
 }
 
-function bareHostOf(decoded: string): string | undefined {
+function isLocalDestinationName(host: string): boolean {
+  const ascii = asciiHostName(host);
+  return (
+    LOCAL_HOST_NAMES.has(ascii) ||
+    ascii.endsWith('.localhost') ||
+    ascii.endsWith('.local') ||
+    ascii.endsWith('.internal')
+  );
+}
+
+function knownDestinationTld(tld: string): boolean {
+  return (
+    IANA_ROOT_ZONE_TLDS.has(tld) ||
+    RESERVED_HOST_TLDS.has(tld) ||
+    SPECIAL_USE_TLDS.has(tld) ||
+    tld.startsWith('xn--')
+  );
+}
+
+function isBarePublicHost(host: string): boolean {
+  const ascii = asciiHostName(host);
+  if (ascii === 'home.arpa' || ascii.endsWith('.home.arpa') || isLocalDestinationName(ascii)) {
+    return ascii.includes('.') || LOCAL_HOST_NAMES.has(ascii);
+  }
+  const labels = ascii.split('.');
+  if (labels.length < 2) {
+    return false;
+  }
+  const tld = labels[labels.length - 1] ?? '';
+  if (FILE_EXTENSION_TLDS.has(tld)) {
+    return false;
+  }
+  return isDnsHost(ascii) && knownDestinationTld(tld);
+}
+
+function splitBareDestination(
+  decoded: string,
+): { readonly host: string; readonly rest: string; readonly userinfo: string } | undefined {
   let rest = decoded;
+  let userinfo = '';
   const at = rest.indexOf('@');
   const firstSep = rest.search(/[/?#]/u);
   if (at > 0 && (firstSep < 0 || at < firstSep)) {
+    userinfo = rest.slice(0, at + 1);
     rest = rest.slice(at + 1);
   }
   if (rest.startsWith('[')) {
@@ -262,10 +413,11 @@ function bareHostOf(decoded: string): string | undefined {
     ) {
       return undefined;
     }
-    return isBracketedIpv6Host(host) ? host : undefined;
+    return isBracketedIpv6Host(host) ? { host, rest: after, userinfo } : undefined;
   }
-  if (isUnbracketedIpv6Host(rest.split('/')[0] ?? '') && rest.includes('/')) {
-    return rest.slice(0, rest.indexOf('/'));
+  const ipv6Host = rest.split('/')[0] ?? '';
+  if (isUnbracketedIpv6Host(ipv6Host) && rest.includes('/')) {
+    return { host: ipv6Host, rest: rest.slice(ipv6Host.length), userinfo };
   }
   let end = rest.length;
   for (let index = 0; index < rest.length; index += 1) {
@@ -279,51 +431,61 @@ function bareHostOf(decoded: string): string | undefined {
       break;
     }
   }
-  if (end <= 0 || end === rest.length) {
+  if (end <= 0) {
     return undefined;
   }
-  return rest.slice(0, end);
+  return { host: rest.slice(0, end).replace(/\.+$/u, ''), rest: rest.slice(end), userinfo };
 }
 
-/** True when a decoded token is a scheme-less host, IP, or userinfo destination. */
-export function looksLikeBareHostPath(value: string): boolean {
-  const decoded = decodeBareDestination(value).trim();
-  const host = bareHostOf(decoded);
-  if (host === undefined) {
-    return false;
-  }
-  return (
-    isDnsHost(host) ||
+function hostLooksLikeDestination(host: string, hasSuffix: boolean): boolean {
+  if (
     isIpv4Host(host) ||
     isNumericIpv4Host(host) ||
     isBracketedIpv6Host(host) ||
     isUnbracketedIpv6Host(host)
-  );
+  ) {
+    return hasSuffix;
+  }
+  if (hasSuffix) {
+    return isDnsHost(host) || isLocalDestinationName(host);
+  }
+  return isBarePublicHost(host);
+}
+
+/** True when a decoded token is a scheme-less host, IP, or userinfo destination. */
+export function looksLikeBareHostPath(value: string): boolean {
+  const decoded = normalizeBareDestination(decodeBareDestination(value).trim());
+  const parts = splitBareDestination(decoded);
+  if (parts === undefined) {
+    return false;
+  }
+  return hostLooksLikeDestination(parts.host, parts.rest.length > 0);
 }
 
 /** Convert a scheme-less destination into an https URL the classifier can parse. */
 export function bareDestinationToUrl(value: string): string | undefined {
-  const decoded = decodeBareDestination(value).trim();
+  const decoded = normalizeBareDestination(decodeBareDestination(value).trim());
   if (!looksLikeBareHostPath(decoded) && !decoded.toLowerCase().startsWith('www.')) {
     return undefined;
   }
-  let rest = decoded;
-  let userinfo = '';
-  const at = rest.indexOf('@');
-  const firstSep = rest.search(/[/?#:]/u);
-  if (at > 0 && (firstSep < 0 || at < firstSep)) {
-    userinfo = rest.slice(0, at + 1);
-    rest = rest.slice(at + 1);
+  const parts = splitBareDestination(decoded);
+  if (parts === undefined) {
+    return decoded.toLowerCase().startsWith('www.') ? `https://${decoded}` : undefined;
   }
-  if (isUnbracketedIpv6Host(rest.split('/')[0] ?? '')) {
-    const slash = rest.indexOf('/');
-    rest = `[${rest.slice(0, slash)}]${rest.slice(slash)}`;
+  let host = parts.host;
+  const ipv4 = canonicalIpv4(host);
+  if (ipv4 !== undefined) {
+    host = ipv4;
+  } else if (isUnbracketedIpv6Host(host)) {
+    host = `[${host}]`;
+  } else {
+    host = asciiHostName(host);
   }
-  return `https://${userinfo}${rest}`;
+  return `https://${parts.userinfo}${host}${parts.rest}`;
 }
 
 function looksLikeDestination(value: string): boolean {
-  const trimmed = decodeBareDestination(value).trim().toLowerCase();
+  const trimmed = normalizeBareDestination(decodeBareDestination(value).trim()).toLowerCase();
   return (
     trimmed.startsWith('http://') ||
     trimmed.startsWith('https://') ||
@@ -724,7 +886,6 @@ function isUrlStop(char: string | undefined): boolean {
     char === "'" ||
     char === '<' ||
     char === '>' ||
-    char === '\\' ||
     char === ')' ||
     char === '(' ||
     isWs(char)
@@ -847,11 +1008,33 @@ function atTokenBoundary(text: string, index: number): boolean {
   if (index === 0) {
     return true;
   }
-  const prev = text[index - 1];
-  return prev === undefined || !/[\p{L}\p{N}]/u.test(prev);
+  const prev = text.charCodeAt(index - 1);
+  if (prev < 128) {
+    return !(
+      (prev >= 48 && prev <= 57) ||
+      (prev >= 65 && prev <= 90) ||
+      (prev >= 97 && prev <= 122)
+    );
+  }
+  return !/[\p{L}\p{N}]/u.test(text[index - 1] ?? '');
 }
 
 function looksLikeEncodedScheme(text: string, index: number): boolean {
+  const first = text[index];
+  if (first === '%') {
+    return (
+      atTokenBoundary(text, index) &&
+      (startsWithIgnoreCase(text, index, '%2f%2f') || startsWithIgnoreCase(text, index, '%252f'))
+    );
+  }
+  if (first === '&') {
+    return (
+      atTokenBoundary(text, index) &&
+      (startsWithIgnoreCase(text, index, '&#') ||
+        startsWithIgnoreCase(text, index, '&colon') ||
+        startsWithIgnoreCase(text, index, '&sol'))
+    );
+  }
   if (!atTokenBoundary(text, index)) {
     return false;
   }
@@ -864,18 +1047,8 @@ function looksLikeEncodedScheme(text: string, index: number): boolean {
   ) {
     return true;
   }
-  if (
-    startsWithIgnoreCase(text, index, 'www') &&
-    (text[index + 3] === '%' || text[index + 3] === '&')
-  ) {
-    return true;
-  }
   return (
-    startsWithIgnoreCase(text, index, '%2f%2f') ||
-    startsWithIgnoreCase(text, index, '%252f') ||
-    startsWithIgnoreCase(text, index, '&#') ||
-    startsWithIgnoreCase(text, index, '&colon') ||
-    startsWithIgnoreCase(text, index, '&sol')
+    startsWithIgnoreCase(text, index, 'www') && (text[index + 3] === '%' || text[index + 3] === '&')
   );
 }
 
@@ -992,6 +1165,15 @@ function matchBareUrl(text: string, index: number): BareUrlMatch {
 function parseBareUrls(text: string, spans: FinalOutputSpan[]): void {
   let index = 0;
   while (index < text.length) {
+    const first = text[index];
+    if (first === '%' && !looksLikeEncodedScheme(text, index)) {
+      index += 1;
+      continue;
+    }
+    if (first === '&' && !looksLikeEncodedScheme(text, index)) {
+      index += 1;
+      continue;
+    }
     const match = matchBareUrl(text, index);
     if (match.end < 0) {
       index = Math.max(index + 1, match.skipTo);
@@ -1060,7 +1242,9 @@ function lastUnclosed(text: string, open: string, close: string): number {
 /** Hold a trailing label that may still become a scheme-less host/path URL. */
 export function incompleteBareHostTail(text: string): number {
   const match =
-    /(?:^|[\s"'<(])((?:[a-z0-9._~:/?#[\]@!$&'()*+,;=%-]|&#\d*;?|&#x[0-9a-f]*;?)+)$/iu.exec(text);
+    /(?:^|[\s"'<(])((?:[\p{L}\p{N}._~:/?#[\]@!$&'()*+,;=%\\。．｡-]|&#\d*;?|&#x[0-9a-f]*;?)+)$/iu.exec(
+      text,
+    );
   if (match === null || match.index === undefined) {
     return text.length;
   }
@@ -1115,7 +1299,7 @@ export function incompleteFinalOutputTail(text: string): number {
     candidates.push(wwwTail.index + (wwwTail[0].length - (wwwTail[1] ?? '').length));
   }
   const hostPathTail =
-    /(?:^|[\s"'<(])((?:[a-z0-9-]+\.)+[a-z0-9-]+(?:\/[^\s"'<>\\)]*)?|(?:[a-z0-9-]+%2e)+[a-z0-9-]+(?:\/|%2f)?[^\s"'<>\\)]*|(?:\d{1,3}\.){1,3}\d{0,3}(?:\/[^\s"'<>\\)]*)?|\[[0-9a-f:.]*(?:\](?:\/[^\s"'<>\\)]*)?)?)$/iu.exec(
+    /(?:^|[\s"'<(])((?:[\p{L}\p{N}-]+(?:[.\u3002\uFF0E\uFF61][\p{L}\p{N}-]+)+\.?|(?:[a-z0-9-]+%2e)+[a-z0-9-]+|(?:\d{1,3}|0x[0-9a-f]+|0[0-7]+)(?:\.(?:\d{1,3}|0x[0-9a-f]+|0[0-7]+)){3}|localhost|intranet)(?:[\\/][^\s"'<>)]*)?|\[[0-9a-f:.]*(?:\](?:[\\/][^\s"'<>)]*)?)?)$/iu.exec(
       text,
     );
   if (hostPathTail !== null && hostPathTail.index !== undefined) {

@@ -39,9 +39,12 @@ follows [Semantic Versioning](https://semver.org/).
   HTML, CSS, autolinks, and bare URLs in the agent's final answer. Modes
   are `strip` (default), `block`, and `mask`. Strip redacts only recorded
   session values in leftover text, including decoded forms. Bare
-  `www.` hosts, `host.tld/path` tokens, IPv4 and IPv6 paths, query,
-  port, and userinfo hosts, punycode hosts, meta refresh URLs, and
-  percent-encoded or HTML-entity schemes are classified as URLs. Block
+  `www.` hosts, `host.tld/path` tokens, bare IANA or reserved TLD hosts,
+  IPv4 and IPv6 paths, dotted octal or hex IPv4, query, port, and
+  userinfo hosts, punycode and fullwidth hosts, Unicode dots, backslash
+  paths, localhost paths, meta refresh URLs, and percent-encoded or
+  HTML-entity schemes are classified as URLs. Common file names stay
+  unchanged. Block
   withholds the answer when a session value appears in
   alt, title, link text, or an attribute.
   Streaming helpers hold a URL split across chunks. `guard()`, LangChain,

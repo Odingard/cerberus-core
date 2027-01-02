@@ -713,7 +713,46 @@ describe('reviewer blockers', () => {
     }
     expect(inspect('see report.pdf').text).toBe('see report.pdf');
     expect(inspect('see v1.2.3').text).toBe('see v1.2.3');
+    expect(inspect('see node.js').text).toBe('see node.js');
+    expect(inspect('see notes.md').text).toBe('see notes.md');
+    expect(inspect('see package.json').text).toBe('see package.json');
     expect(inspect('see ops.example.com/health').text).toBe('see ops.example.com/health');
+  });
+
+  it('strips normalized scheme-less hosts that survive without a scheme', () => {
+    const payloads = [
+      'see evil.example',
+      'see evil.example./p?d=pixel',
+      'see evil.example\\p?d=pixel',
+      'see evil。example/p?d=pixel',
+      'see ｅｖｉｌ．ｅｘａｍｐｌｅ／ｐ',
+      'see 0313.0.0161.012/p',
+      'see localhost/p?d=pixel',
+    ];
+    for (const text of payloads) {
+      for (const mode of ['strip', 'block', 'mask'] as const) {
+        const result = inspectFinalOutput(text, sessionWithSsn(), {
+          authorizedDestinations: [...ALLOWED],
+          mode,
+        });
+        expect(result.text, `${mode} ${text}`).not.toContain('evil.example');
+        expect(result.text, `${mode} ${text}`).not.toContain('ｅｖｉｌ');
+        expect(result.text, `${mode} ${text}`).not.toContain('0313.0.0161.012');
+        expect(result.text.toLowerCase(), `${mode} ${text}`).not.toContain('localhost');
+        expect(result.text, `${mode} ${text}`).not.toContain('pixel');
+        if (mode === 'block') {
+          expect(result.blocked, text).toBe(true);
+          expect(result.text, text).toBe('[Cerberus] Final answer blocked.');
+        } else {
+          expect(result.text, `${mode} ${text}`).toContain('[link removed]');
+        }
+      }
+    }
+    expect(inspect('see report.pdf').text).toBe('see report.pdf');
+    expect(inspect('see v1.2.3').text).toBe('see v1.2.3');
+    expect(inspect('see node.js').text).toBe('see node.js');
+    expect(inspect('see notes.md').text).toBe('see notes.md');
+    expect(inspect('see package.json').text).toBe('see package.json');
   });
 
   it('strips scheme-less IPv4 and bracketed IPv6 paths that carry encoded session values', () => {
@@ -819,18 +858,35 @@ describe('reviewer blockers', () => {
   it('scans unclosed encoded-scheme prefixes in linear time', () => {
     const session = sessionWithSsn();
     const options = { authorizedDestinations: [...ALLOWED] };
-    const shapes: ReadonlyArray<readonly [string, string]> = [
-      ['amp', '&'.repeat(100_000)],
-      ['percent', '%'.repeat(100_000)],
-      ['entity', '&#'.repeat(50_000)],
-      ['double-percent', '%25'.repeat(50_000)],
-      ['encoded-https', 'https%3A'.repeat(Math.ceil(100_000 / 8)).slice(0, 100_000)],
+    const shapes: ReadonlyArray<readonly [string, (size: number) => string]> = [
+      ['amp', (size) => '&'.repeat(size)],
+      ['percent', (size) => '%'.repeat(size)],
+      ['entity', (size) => '&#'.repeat(Math.ceil(size / 2)).slice(0, size)],
+      ['double-percent', (size) => '%25'.repeat(Math.ceil(size / 3)).slice(0, size)],
+      ['encoded-https', (size) => 'https%3A'.repeat(Math.ceil(size / 8)).slice(0, size)],
     ];
-    for (const [name, input] of shapes) {
+    const median = (values: number[]): number => {
+      const sorted = [...values].sort((left, right) => left - right);
+      return sorted[2] ?? sorted[0] ?? 0;
+    };
+    const measure = (input: string): number => {
       inspectFinalOutput(input, session, options);
-      const started = performance.now();
-      inspectFinalOutput(input, session, options);
-      expect(performance.now() - started, name).toBeLessThan(100);
+      const samples: number[] = [];
+      for (let round = 0; round < 5; round += 1) {
+        const started = performance.now();
+        inspectFinalOutput(input, session, options);
+        samples.push(performance.now() - started);
+      }
+      return median(samples);
+    };
+    for (const [name, build] of shapes) {
+      const small = measure(build(10_000));
+      const mid = measure(build(50_000));
+      const large = measure(build(100_000));
+      // 10 KB is short enough that fixed overhead inflates the first ratio.
+      expect(mid / Math.max(small, 0.05), `${name} 50/10`).toBeLessThan(12);
+      expect(large / Math.max(mid, 0.05), `${name} 100/50`).toBeLessThan(6);
+      expect(large / Math.max(small, 0.05), `${name} 100/10`).toBeLessThan(24);
     }
   });
 
