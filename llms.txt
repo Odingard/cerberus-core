@@ -22,7 +22,7 @@ A working `protect` setup declares tool classes and argument schemas, passes ide
 - AutoGen: TypeScript placeholder only; wrap tools with `guard()`. Python SDK has `wrap_agent`.
 - LlamaIndex: Python SDK only.
 - Python (`cerberus-ai`): LangChain, LangGraph (`wrap_node` / `wrap_graph`), CrewAI, AutoGen, LlamaIndex, OpenAI, Anthropic.
-- Discovery (JS, open core): `discoverProject(root)` and `npx cerberus discover`. Read-only static scan.
+- Discovery (JS, open core): `discoverProject(root)` and `npx cerberus discover`. Read-only static scan. MCP command and args are allowlisted and secret-checked by default.
 - MCP tool poisoning: `scanToolDescriptions([{ name, description }])`.
 
 ## MCP server

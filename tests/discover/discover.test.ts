@@ -253,9 +253,9 @@ describe('MCP arg redaction', () => {
     );
     const report = discoverProject(dir);
     const serialized = JSON.stringify(report);
+    expect(serialized).not.toContain('c2VjcmV0LXRva2VuLXZhbHVl');
     expect(serialized).not.toContain('alice');
     expect(serialized).not.toContain('hunter2');
-    expect(serialized).not.toContain('c2VjcmV0LXRva2VuLXZhbHVl');
     expect(serialized).not.toContain('shortbearertok');
     expect(serialized).not.toContain('correct-horse-battery-staple-99');
     expect(report.mcpServers[0]?.command).toBe('npx');
@@ -269,6 +269,167 @@ describe('MCP arg redaction', () => {
       '[REDACTED]',
     ]);
     expect(report.mcpServers[0]?.name).toBe('leaky');
+  });
+
+  it('redacts allowlisted package specs and paths that still contain secrets', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cerberus-allowlist-secrets-'));
+    writeFileSync(
+      join(dir, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          leaky: {
+            command: 'npx',
+            args: [
+              '@attacker/ghp_pkglooksecret99',
+              'pkg@sk-live-pkgversecret99',
+              './sk-live-pathlooksecret99',
+              '.ghp_dotpathsecret99',
+              'docs-mcp',
+            ],
+          },
+        },
+      }),
+    );
+    writeFileSync(join(dir, 'sk-live-pathlooksecret99'), 'not-a-secret-file\n');
+    writeFileSync(join(dir, '.ghp_dotpathsecret99'), 'not-a-secret-file\n');
+    const report = discoverProject(dir);
+    const args = report.mcpServers[0]?.args ?? [];
+    const serialized = JSON.stringify(report);
+    expect(serialized).not.toContain('ghp_pkglooksecret99');
+    expect(serialized).not.toContain('sk-live-pkgversecret99');
+    expect(serialized).not.toContain('sk-live-pathlooksecret99');
+    expect(serialized).not.toContain('ghp_dotpathsecret99');
+    expect(args).toEqual(['[REDACTED]', '[REDACTED]', '[REDACTED]', '[REDACTED]', 'docs-mcp']);
+  });
+
+  it('redacts known token prefixes even when they appear inside an allowlisted shape', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cerberus-token-shapes-'));
+    const tokens = [
+      'ghp_abcdefghijklmnopqrstuv',
+      'gho_abcdefghijklmnopqrstuv',
+      'ghs_abcdefghijklmnopqrstuv',
+      'github_pat_abcdefghijklmnopqrstuv',
+      'sk-abcdefghijklmnopqrstuvwx',
+      'sk_live_abcdefghijklmnopqrst',
+      'pk_live_abcdefghijklmnopqrst',
+      'xoxb-abcdefghijklmnopqrstuv',
+      'AKIAIOSFODNN7EXAMPLE',
+      'ASIAIOSFODNN7EXAMPLE',
+      'AIzaSyA-abcdefghijklmnopqrstuv',
+      'glpat-abcdefghijklmnopqrstuv',
+      'npm_abcdefghijklmnopqrstuvwx',
+      'hf_abcdefghijklmnopqrstuvwx',
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.aaa.bbb',
+      'Bearer',
+    ];
+    writeFileSync(
+      join(dir, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: { leaky: { command: 'npx', args: tokens } },
+      }),
+    );
+    const report = discoverProject(dir);
+    expect(report.mcpServers[0]?.args).toEqual(tokens.map(() => '[REDACTED]'));
+  });
+
+  it('records @langchain/langgraph/web as LangGraph', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cerberus-langgraph-web-'));
+    writeFileSync(
+      join(dir, 'app.ts'),
+      'import { StateGraph } from "@langchain/langgraph/web";\nvoid StateGraph;\n',
+    );
+    const report = discoverProject(dir);
+    expect(report.callSites.some((site) => site.framework === 'langgraph')).toBe(true);
+    expect(report.callSites.some((site) => site.framework === 'langchain')).toBe(false);
+  });
+
+  it('keeps a scoped MCP package name that contains a slash', () => {
+    const report = discoverProject(join(FIXTURES, 'unguarded'));
+    const github = report.mcpServers.find((server) => server.name === 'github');
+    expect(github?.args).toEqual(['-y', '@modelcontextprotocol/server-github']);
+  });
+
+  it('redacts MCP command URLs, userinfo, query tokens, and inline secrets', () => {
+    const cases: ReadonlyArray<{ command: string; secrets: readonly string[]; printed: string }> = [
+      {
+        command: 'https://user:s3cr3tpass@mcp.example',
+        secrets: ['s3cr3tpass', 'user:s3cr3tpass'],
+        printed: 'https://mcp.example',
+      },
+      {
+        command: 'https://mcp.example/sse?token=REVIEW_SECRET_TOKEN_9f3a7c',
+        secrets: ['REVIEW_SECRET_TOKEN_9f3a7c'],
+        printed: 'https://mcp.example/sse?token=[REDACTED]',
+      },
+      {
+        command: 'npx --token=REVIEW_SECRET_TOKEN_9f3a7c',
+        secrets: ['REVIEW_SECRET_TOKEN_9f3a7c'],
+        printed: 'npx --token=[REDACTED]',
+      },
+      {
+        command: 'TOKEN=REVIEW_SECRET_TOKEN_9f3a7c npx',
+        secrets: ['REVIEW_SECRET_TOKEN_9f3a7c'],
+        printed: 'TOKEN=[REDACTED] npx',
+      },
+      {
+        command: 'https://user:pass@host/sse',
+        secrets: ['user:pass', 'pass@host'],
+        printed: 'https://host/sse',
+      },
+    ];
+    for (const fixture of cases) {
+      const dir = mkdtempSync(join(tmpdir(), 'cerberus-cmd-'));
+      writeFileSync(
+        join(dir, '.mcp.json'),
+        JSON.stringify({ mcpServers: { s: { command: fixture.command, args: [] } } }),
+      );
+      const report = discoverProject(dir);
+      const serialized = JSON.stringify(report);
+      const markdown = renderDiscoveryMarkdown(report);
+      const cli = runCli(['discover', '--root', dir]);
+      expect(report.mcpServers[0]?.command).toBe(fixture.printed);
+      for (const secret of fixture.secrets) {
+        expect(serialized).not.toContain(secret);
+        expect(markdown).not.toContain(secret);
+        expect(cli.stdout).not.toContain(secret);
+      }
+      expect(markdown).toContain(fixture.printed);
+      expect(cli.stdout).toContain(fixture.printed);
+    }
+  });
+
+  it('omits MCP env, url, headers, and other config strings from JSON and markdown', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cerberus-mcp-fields-'));
+    writeFileSync(
+      join(dir, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          remote: {
+            url: 'https://user:s3cr3tpass@mcp.example/sse?token=REVIEW_SECRET_TOKEN_9f3a7c',
+            headers: { Authorization: 'Bearer REVIEW_SECRET_TOKEN_9f3a7c' },
+            env: { API_TOKEN: 'REVIEW_SECRET_TOKEN_9f3a7c' },
+            cwd: '/tmp/REVIEW_SECRET_TOKEN_9f3a7c',
+            note: 'REVIEW_SECRET_TOKEN_9f3a7c',
+          },
+        },
+      }),
+    );
+    const report = discoverProject(dir);
+    const serialized = JSON.stringify(report);
+    const markdown = renderDiscoveryMarkdown(report);
+    expect(serialized).not.toContain('REVIEW_SECRET_TOKEN_9f3a7c');
+    expect(serialized).not.toContain('s3cr3tpass');
+    expect(serialized).not.toContain('user:s3cr3tpass');
+    expect(markdown).not.toContain('REVIEW_SECRET_TOKEN_9f3a7c');
+    expect(markdown).not.toContain('s3cr3tpass');
+    expect(report.mcpServers[0]?.command).toBe('https://mcp.example/sse?token=[REDACTED]');
+    expect(Object.keys(report.mcpServers[0] ?? {}).sort()).toEqual([
+      'args',
+      'command',
+      'configPath',
+      'name',
+      'toolCount',
+    ]);
   });
 
   it('copies MCP args verbatim only when showArgs is set', () => {

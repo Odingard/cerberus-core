@@ -19,7 +19,7 @@ function helpText(): string {
     '',
     'Statically scan a project for AI agents, tools, and MCP configs.',
     'Read-only: no network and no execution of project code.',
-    'MCP args are redacted by default. --show-args copies them verbatim and is unsafe.',
+    'MCP command and args are redacted by default. --show-args copies them verbatim and is unsafe.',
     '',
   ].join('\n');
 }

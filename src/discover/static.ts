@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { classifyTool } from '../middleware/auto-classify.js';
 import { readContainedFile } from './read-contained.js';
-import { redactMcpArgs, redactMcpCommand } from './redact.js';
+import { redactMcpArgs, redactMcpCommand, redactMcpServerName } from './redact.js';
 import type {
   DiscoveryCallSite,
   DiscoveryFramework,
@@ -68,8 +68,11 @@ const IMPORT_PATTERNS: readonly { readonly re: RegExp; readonly framework: Disco
   [
     { re: /(?:from|require\()\s*['"]openai['"]/, framework: 'openai' },
     { re: /(?:from|require\()\s*['"]@anthropic-ai\/sdk['"]/, framework: 'anthropic' },
-    { re: /(?:from|require\()\s*['"]@langchain\/langgraph['"]/, framework: 'langgraph' },
-    { re: /(?:from|require\()\s*['"]@langchain\//, framework: 'langchain' },
+    {
+      re: /(?:from|require\()\s*['"]@langchain\/langgraph(?:\/[^'"]*)?['"]/,
+      framework: 'langgraph',
+    },
+    { re: /(?:from|require\()\s*['"]@langchain\/(?!langgraph)/, framework: 'langchain' },
     { re: /(?:from|require\()\s*['"]langchain['"]/, framework: 'langchain' },
     {
       re: /(?:from|require\()\s*['"](?:crewai|crewai-ts|@crewai-ts\/[^'"]+)['"]/,
@@ -361,6 +364,39 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value as Record<string, unknown>;
 }
 
+function displayedCommand(
+  rec: Record<string, unknown>,
+  showArgs: boolean,
+  projectRoot: string,
+): string | null {
+  const command = typeof rec['command'] === 'string' ? rec['command'] : null;
+  const url = typeof rec['url'] === 'string' ? rec['url'] : null;
+  const raw = command ?? url;
+  if (showArgs) {
+    return raw;
+  }
+  return redactMcpCommand(raw, projectRoot);
+}
+
+function mcpServerFromRecord(
+  name: string,
+  rec: Record<string, unknown>,
+  configPath: string,
+  showArgs: boolean,
+  projectRoot: string,
+): DiscoveryMcpServer {
+  const rawArgs = Array.isArray(rec['args'])
+    ? rec['args'].filter((item): item is string => typeof item === 'string')
+    : [];
+  return {
+    name: showArgs ? name : redactMcpServerName(name),
+    configPath,
+    command: displayedCommand(rec, showArgs, projectRoot),
+    args: showArgs ? rawArgs : redactMcpArgs(rawArgs, projectRoot),
+    toolCount: Array.isArray(rec['tools']) ? rec['tools'].length : null,
+  };
+}
+
 function parseMcpServers(
   raw: unknown,
   configPath: string,
@@ -379,17 +415,7 @@ function parseMcpServers(
       if (rec === undefined) {
         continue;
       }
-      const rawArgs = Array.isArray(rec['args'])
-        ? rec['args'].filter((item): item is string => typeof item === 'string')
-        : [];
-      const command = typeof rec['command'] === 'string' ? rec['command'] : null;
-      servers.push({
-        name,
-        configPath,
-        command: showArgs ? command : redactMcpCommand(command),
-        args: showArgs ? rawArgs : redactMcpArgs(rawArgs, projectRoot),
-        toolCount: Array.isArray(rec['tools']) ? rec['tools'].length : null,
-      });
+      servers.push(mcpServerFromRecord(name, rec, configPath, showArgs, projectRoot));
     }
   }
   if (Array.isArray(root['servers'])) {
@@ -398,17 +424,8 @@ function parseMcpServers(
       if (rec === undefined) {
         continue;
       }
-      const rawArgs = Array.isArray(rec['args'])
-        ? rec['args'].filter((item): item is string => typeof item === 'string')
-        : [];
-      const command = typeof rec['command'] === 'string' ? rec['command'] : null;
-      servers.push({
-        name: typeof rec['name'] === 'string' ? rec['name'] : 'unknown',
-        configPath,
-        command: showArgs ? command : redactMcpCommand(command),
-        args: showArgs ? rawArgs : redactMcpArgs(rawArgs, projectRoot),
-        toolCount: Array.isArray(rec['tools']) ? rec['tools'].length : null,
-      });
+      const name = typeof rec['name'] === 'string' ? rec['name'] : 'unknown';
+      servers.push(mcpServerFromRecord(name, rec, configPath, showArgs, projectRoot));
     }
   }
   return servers;
