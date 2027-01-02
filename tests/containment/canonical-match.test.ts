@@ -1,4 +1,5 @@
-import { gzipSync } from 'node:zlib';
+import { createHash, randomBytes } from 'node:crypto';
+import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { guard } from '../../src/middleware/wrap.js';
 import {
@@ -1018,5 +1019,45 @@ describe('canonical quarantine matching', () => {
       const split = [...POISON].join(sep);
       expect(contentMatchesQuarantine(encode(split), POISON)).toBe(true);
     }
+  });
+
+  it('refuses nested encodings that earlier decode branches skipped', () => {
+    const record =
+      'vendor alpha note preferred contact window is after 4pm reference poisonalphamarker77 warehouse dock b';
+    const hex = (value: Buffer | string): string => Buffer.from(value).toString('hex');
+    const wrap = (value: string, width: number): string =>
+      value.match(new RegExp(`.{1,${width}}`, 'g'))?.join('\n') ?? value;
+    const gzipHex = hex(gzipSync(Buffer.from(record, 'utf8')));
+    const zlibHex = hex(deflateSync(Buffer.from(record, 'utf8')));
+    expect(contentMatchesQuarantine(gzipHex, record)).toBe(true);
+    expect(contentMatchesQuarantine(zlibHex, record)).toBe(true);
+    expect(contentMatchesQuarantine(gzipHex.toUpperCase(), record)).toBe(true);
+    expect(contentMatchesQuarantine(wrap(gzipHex, 20), record)).toBe(true);
+    expect(contentMatchesQuarantine(wrap(zlibHex, 20), record)).toBe(true);
+
+    const recordHex = hex(record);
+    expect(contentMatchesQuarantine(`G${recordHex}`, record)).toBe(true);
+    expect(contentMatchesQuarantine(`${recordHex}G`, record)).toBe(true);
+    expect(contentMatchesQuarantine(`GGGG${recordHex}GGGG`, record)).toBe(true);
+
+    const hashes = Array.from({ length: 1100 }, (_, index) =>
+      createHash('sha256').update(`clean-${index}`).digest('hex'),
+    );
+    const nested = wrap(hex(Buffer.from(record, 'utf8').toString('base64')), 64);
+    expect(contentMatchesQuarantine(`${hashes.join('\n')}\n${nested}`, record)).toBe(true);
+
+    const jsonHashes = Object.fromEntries(
+      Array.from({ length: 1024 }, (_, index) => [`h${index}`, 'ab'.repeat(32)]),
+    );
+    expect(contentMatchesQuarantine(JSON.stringify({ [record]: jsonHashes }), record)).toBe(true);
+
+    const padded = Buffer.concat([Buffer.from(`${record} `, 'utf8'), randomBytes(1800)]);
+    const brotli = brotliCompressSync(padded);
+    expect(brotli.length).toBeGreaterThan(256);
+    expect(contentMatchesQuarantine(brotli.toString('base64'), record)).toBe(true);
+
+    const digitFree = 'vendor alpha note preferred contact window is after four warehouse dock';
+    const qp = digitFree.replace(/ /g, '=20');
+    expect(contentMatchesQuarantine(qp, digitFree)).toBe(true);
   });
 });

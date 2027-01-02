@@ -343,8 +343,7 @@ function isZlib(bytes: Buffer): boolean {
 const inflateCache = new Map<string, Buffer[]>();
 
 function tryDecompress(bytes: Buffer): Buffer[] {
-  const maybeBrotli = bytes.length >= 2 && bytes.length <= 256;
-  if (!isGzip(bytes) && !isZlib(bytes) && !maybeBrotli) {
+  if (bytes.length < 2) {
     return [];
   }
   const cacheKey = bytes.toString('base64');
@@ -385,8 +384,14 @@ function tryDecompress(bytes: Buffer): Buffer[] {
   if (isZlib(bytes)) {
     attempt(() => inflateSync(bytes, { maxOutputLength: MAX_WRITE_DECODED_BYTES }));
   }
-  if (out.length === 0 && bytes.length >= 2 && bytes.length <= 256) {
+  if (bytes.length >= 2) {
     attempt(() => brotliDecompressSync(bytes, { maxOutputLength: MAX_WRITE_DECODED_BYTES }));
+  }
+  if (out.length === 0 && bytes.length >= 2) {
+    attempt(() => inflateRawSync(bytes, { maxOutputLength: MAX_WRITE_DECODED_BYTES }));
+    if (out.length > 0 && looksLikeText(out[0] ?? Buffer.alloc(0)) === undefined) {
+      out.length = 0;
+    }
   }
   inflateCache.set(cacheKey, out);
   return out;
@@ -450,6 +455,28 @@ function decodeHex(text: string): Buffer | undefined {
   }
   if (decoded.length > MAX_WRITE_DECODED_BYTES) {
     throw new Error('decode-bomb');
+  }
+  return decoded;
+}
+
+function decodeQuotedPrintable(text: string): string | undefined {
+  if (!/=(?:[0-9A-Fa-f]{2}|\r?\n)/.test(text)) {
+    return undefined;
+  }
+  const unfolded = text.replace(/=\r?\n/g, '');
+  const bytes: number[] = [];
+  for (let i = 0; i < unfolded.length; i++) {
+    const char = unfolded[i] ?? '';
+    if (char === '=' && /^[0-9A-Fa-f]{2}$/.test(unfolded.slice(i + 1, i + 3))) {
+      bytes.push(Number.parseInt(unfolded.slice(i + 1, i + 3), 16));
+      i += 2;
+      continue;
+    }
+    bytes.push(char.charCodeAt(0) & 0xff);
+  }
+  const decoded = Buffer.from(bytes).toString('utf8');
+  if (decoded === text || Buffer.byteLength(decoded, 'utf8') > MAX_WRITE_DECODED_BYTES) {
+    return undefined;
   }
   return decoded;
 }
@@ -546,7 +573,10 @@ function collectJsonStrings(root: unknown): JsonWalk {
       continue;
     }
     if (node.value !== null && typeof node.value === 'object') {
-      for (const entry of Object.values(node.value)) {
+      for (const [key, entry] of Object.entries(node.value)) {
+        if (key.length > 0) {
+          strings.push(key);
+        }
         stack.push({ value: entry, depth: node.depth + 1 });
       }
     }
@@ -554,7 +584,16 @@ function collectJsonStrings(root: unknown): JsonWalk {
   return { strings, incomplete };
 }
 
-function jsonHashLeaves(content: string): string[] | undefined {
+function isHashLeaf(field: string): boolean {
+  return (
+    field.length >= 8 &&
+    field.length <= 64 &&
+    field.length % 2 === 0 &&
+    /^[0-9A-Fa-f]+$/.test(field)
+  );
+}
+
+function jsonHashLeaves(content: string): { hashes: string[]; extras: string[] } | undefined {
   const trimmed = content.trim();
   if (!(trimmed.startsWith('{') || trimmed.startsWith('['))) {
     return undefined;
@@ -562,20 +601,22 @@ function jsonHashLeaves(content: string): string[] | undefined {
   try {
     const parsed: unknown = JSON.parse(trimmed);
     const walked = collectJsonStrings(parsed);
-    if (walked.incomplete || walked.strings.length < 1024) {
+    if (walked.incomplete) {
       return undefined;
     }
+    const hashes: string[] = [];
+    const extras: string[] = [];
     for (const field of walked.strings) {
-      if (
-        field.length < 8 ||
-        field.length > 64 ||
-        field.length % 2 !== 0 ||
-        !/^[0-9A-Fa-f]+$/.test(field)
-      ) {
-        return undefined;
+      if (isHashLeaf(field)) {
+        hashes.push(field);
+      } else if (field.length > 0) {
+        extras.push(field);
       }
     }
-    return walked.strings;
+    if (hashes.length < 1024) {
+      return undefined;
+    }
+    return { hashes, extras };
   } catch {
     return undefined;
   }
@@ -782,6 +823,20 @@ function extractCandidateRuns(content: string): { runs: string[]; incomplete: bo
         if (segment.length >= MIN_ENCODED_RUN) {
           runs.add(segment);
         }
+      }
+    }
+    for (const match of source.matchAll(/[0-9A-Fa-f]{32,}/g)) {
+      if (match[0] !== undefined) {
+        runs.add(match[0]);
+        if (match[0].length % 2 === 1) {
+          runs.add(match[0].slice(1));
+          runs.add(match[0].slice(0, -1));
+        }
+      }
+    }
+    for (const match of source.matchAll(/[A-Za-z0-9+/_-]{32,}/g)) {
+      if (match[0] !== undefined) {
+        runs.add(match[0]);
       }
     }
     let base64Only = source.length > 0;
@@ -1025,6 +1080,7 @@ function stillDecodable(bytes: Buffer): boolean {
     return (
       decodeJsonFields(text).strings.length > 0 ||
       decodeUri(text) !== undefined ||
+      decodeQuotedPrintable(text) !== undefined ||
       decodeHex(text) !== undefined ||
       decodeBase64(text) !== undefined
     );
@@ -1291,28 +1347,6 @@ function decodeRun(content: string, budget: WriteBudget): DecodeRunResult {
   ) {
     return streamDecodeOversize(content, budget);
   }
-  if (/^[0-9A-Fa-f]+$/.test(content) && content.length % 2 === 0) {
-    const forms = new Set<string>();
-    const texts = new Set<string>([content]);
-    const decoded = decodeHex(content);
-    if (decoded !== undefined) {
-      budget.decodedBytes += decoded.length;
-      const text = looksLikeText(decoded);
-      if (text !== undefined) {
-        texts.add(text);
-        const canonical = canonicalizeText(text);
-        if (canonical.length > 0) {
-          forms.add(canonical);
-        }
-      }
-    }
-    return {
-      forms: [...forms],
-      bomb: budgetExhausted(budget),
-      texts: [...texts],
-      decodedBytes: decoded?.length ?? 0,
-    };
-  }
   if (initial.length <= 4096) {
     const forms = new Set<string>();
     const texts = new Set<string>([content]);
@@ -1352,6 +1386,14 @@ function decodeRun(content: string, budget: WriteBudget): DecodeRunResult {
           if (canonical.length > 0) {
             forms.add(canonical);
           }
+        } else {
+          for (const range of printableRanges(inflated)) {
+            texts.add(range);
+            const canonical = canonicalizeText(range);
+            if (canonical.length > 0) {
+              forms.add(canonical);
+            }
+          }
         }
       }
       return true;
@@ -1368,6 +1410,7 @@ function decodeRun(content: string, budget: WriteBudget): DecodeRunResult {
       }
       const hex = pureHex ? decodeHex(content) : undefined;
       const uri = content.includes('%') ? decodeUri(content) : undefined;
+      const qp = decodeQuotedPrintable(content);
       if (!pureHex) {
         take(b64);
       }
@@ -1375,6 +1418,10 @@ function decodeRun(content: string, budget: WriteBudget): DecodeRunResult {
       if (uri !== undefined) {
         texts.add(uri);
         forms.add(canonicalizeText(uri));
+      }
+      if (qp !== undefined) {
+        texts.add(qp);
+        forms.add(canonicalizeText(qp));
       }
       const firstText = b64 === undefined || pureHex ? undefined : looksLikeText(b64);
       const rotated =
@@ -1397,29 +1444,6 @@ function decodeRun(content: string, budget: WriteBudget): DecodeRunResult {
       const bomb = error instanceof Error && error.message === 'decode-bomb';
       return { forms: [...forms], bomb, texts: [...texts], decodedBytes };
     }
-  }
-  if (initial.length <= 128 && /^[0-9a-fA-F]+$/.test(content) && content.length % 2 === 0) {
-    const forms = new Set<string>([canonicalizeText(content)]);
-    const texts = new Set<string>([content]);
-    try {
-      const hex = decodeHex(content);
-      if (hex !== undefined) {
-        budget.decodedBytes += hex.length;
-        const text = looksLikeText(hex);
-        if (text !== undefined) {
-          texts.add(text);
-          forms.add(canonicalizeText(text));
-        }
-      }
-    } catch {
-      return { forms: [...forms], bomb: true, texts: [...texts], decodedBytes: initial.length };
-    }
-    return {
-      forms: [...forms].filter((form) => form.length > 0),
-      bomb: budgetExhausted(budget),
-      texts: [...texts],
-      decodedBytes: initial.length,
-    };
   }
   const texts = new Set<string>([content]);
   const queue: DecodeNode[] = [{ bytes: initial, depth: 0 }];
@@ -1484,6 +1508,10 @@ function decodeRun(content: string, budget: WriteBudget): DecodeRunResult {
       if (uri !== undefined) {
         enqueue(Buffer.from(uri, 'utf8'), node.depth + 1);
       }
+      const qp = decodeQuotedPrintable(text);
+      if (qp !== undefined) {
+        enqueue(Buffer.from(qp, 'utf8'), node.depth + 1);
+      }
       const hex = decodeHex(text);
       if (hex !== undefined) {
         enqueue(hex, node.depth + 1);
@@ -1538,31 +1566,54 @@ export function expandContentForms(
   const hashLeaves = jsonHashLeaves(stripped);
   if (hashLeaves !== undefined) {
     forms.clear();
-    const joined = hashLeaves.join('');
+    const joined = hashLeaves.hashes.join('');
     const decoded = decodeHex(joined);
-    if (decoded !== undefined) {
-      const text = looksLikeText(decoded);
-      if (text !== undefined) {
-        for (const token of distinctiveTokens(text)) {
-          tokens.add(token);
+    let nestedBomb = false;
+    const absorbText = (text: string): void => {
+      for (const token of distinctiveTokens(text)) {
+        tokens.add(token);
+      }
+      const decodedCanonical = canonicalizeText(text);
+      if (decodedCanonical.length > 0) {
+        forms.add(decodedCanonical);
+      }
+      if (
+        /[A-Za-z0-9+/_=-]{24,}/.test(text) ||
+        /%[0-9A-Fa-f]{2}/.test(text) ||
+        /=([0-9A-Fa-f]{2})/.test(text)
+      ) {
+        const nested = decodeRun(text, budgetClock);
+        if (nested.bomb) {
+          nestedBomb = true;
         }
-        const decodedCanonical = canonicalizeText(text);
-        if (decodedCanonical.length > 0) {
-          forms.add(decodedCanonical);
+        for (const form of nested.forms) {
+          forms.add(form);
         }
-      } else {
-        for (const range of printableRanges(decoded)) {
-          for (const token of distinctiveTokens(range)) {
+        for (const nestedText of nested.texts) {
+          for (const token of distinctiveTokens(nestedText)) {
             tokens.add(token);
           }
-          const decodedCanonical = canonicalizeText(range);
-          if (decodedCanonical.length > 0) {
-            forms.add(decodedCanonical);
+          const nestedCanonical = canonicalizeText(nestedText);
+          if (nestedCanonical.length > 0) {
+            forms.add(nestedCanonical);
           }
         }
       }
+    };
+    if (decoded !== undefined) {
+      const text = looksLikeText(decoded);
+      if (text !== undefined) {
+        absorbText(text);
+      } else {
+        for (const range of printableRanges(decoded)) {
+          absorbText(range);
+        }
+      }
     }
-    if (budgetExhausted(budgetClock)) {
+    for (const extra of hashLeaves.extras) {
+      absorbText(extra);
+    }
+    if (nestedBomb || budgetExhausted(budgetClock)) {
       return { forms: [...forms], tokens: [...tokens], bomb: true };
     }
     return {
@@ -1594,8 +1645,7 @@ export function expandContentForms(
     const hashWidth = (width: number): boolean => width === 32 || width === 40 || width === 64;
     forms.clear();
     const absorbDecoded = (decoded: Buffer): void => {
-      const text = looksLikeText(decoded);
-      if (text !== undefined) {
+      const absorbText = (text: string): void => {
         for (const token of distinctiveTokens(text)) {
           tokens.add(token);
         }
@@ -1603,20 +1653,38 @@ export function expandContentForms(
         if (decodedCanonical.length > 0) {
           forms.add(decodedCanonical);
         }
+        if (
+          /[A-Za-z0-9+/_=-]{24,}/.test(text) ||
+          /%[0-9A-Fa-f]{2}/.test(text) ||
+          /=([0-9A-Fa-f]{2})/.test(text)
+        ) {
+          const nested = decodeRun(text, budgetClock);
+          for (const form of nested.forms) {
+            forms.add(form);
+          }
+          for (const nestedText of nested.texts) {
+            for (const token of distinctiveTokens(nestedText)) {
+              tokens.add(token);
+            }
+            const nestedCanonical = canonicalizeText(nestedText);
+            if (nestedCanonical.length > 0) {
+              forms.add(nestedCanonical);
+            }
+          }
+        }
+      };
+      const text = looksLikeText(decoded);
+      if (text !== undefined) {
+        absorbText(text);
         return;
       }
       for (const range of printableRanges(decoded)) {
-        for (const token of distinctiveTokens(range)) {
-          tokens.add(token);
-        }
-        const decodedCanonical = canonicalizeText(range);
-        if (decodedCanonical.length > 0) {
-          forms.add(decodedCanonical);
-        }
+        absorbText(range);
       }
     };
     let wrapRun: string[] = [];
     let hashRun: string[] = [];
+    let textHashRun: string[] = [];
     const flushWrap = (): void => {
       if (wrapRun.length === 0) {
         return;
@@ -1639,6 +1707,17 @@ export function expandContentForms(
         absorbDecoded(decoded);
       }
     };
+    const flushTextHash = (): void => {
+      if (textHashRun.length === 0) {
+        return;
+      }
+      const joined = textHashRun.join('');
+      textHashRun = [];
+      const decoded = decodeHex(joined);
+      if (decoded !== undefined) {
+        absorbDecoded(decoded);
+      }
+    };
     for (const line of lines) {
       if (budgetExhausted(budgetClock)) {
         return { forms: [...forms], tokens: [...tokens], bomb: true };
@@ -1646,10 +1725,20 @@ export function expandContentForms(
       const hexLine = line.length > 0 && /^[0-9A-Fa-f]+$/.test(line);
       const majorityHash = hexLine && hashWidth(line.length) && line.length === majority;
       if (majorityHash) {
+        const sample = decodeHex(line);
+        const sampleText = sample === undefined ? undefined : looksLikeText(sample);
+        if (sampleText !== undefined) {
+          flushHash();
+          flushWrap();
+          textHashRun.push(line);
+          continue;
+        }
+        flushTextHash();
         flushWrap();
         hashRun.push(line);
         continue;
       }
+      flushTextHash();
       flushHash();
       if (hexLine && line.length >= 2 && line.length % 2 === 0) {
         wrapRun.push(line);
@@ -1657,6 +1746,7 @@ export function expandContentForms(
       }
       flushWrap();
     }
+    flushTextHash();
     flushHash();
     flushWrap();
     return {
@@ -1723,7 +1813,11 @@ export function expandContentForms(
       if (text === run || text.length > MAX_DECODE_BYTES || text.length < MIN_ENCODED_RUN) {
         continue;
       }
-      if (!/[A-Za-z0-9+/_=-]{24,}/.test(text) && !/%[0-9A-Fa-f]{2}/.test(text)) {
+      if (
+        !/[A-Za-z0-9+/_=-]{24,}/.test(text) &&
+        !/%[0-9A-Fa-f]{2}/.test(text) &&
+        !/=([0-9A-Fa-f]{2})/.test(text)
+      ) {
         continue;
       }
       const nested = extractCandidateRuns(text);
