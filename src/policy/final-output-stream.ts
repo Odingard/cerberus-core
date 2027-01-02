@@ -122,7 +122,7 @@ export function createFinalOutputStream(
 
   const holdIndex = (text: string): number => {
     const urlHold = incompleteFinalOutputTail(text);
-    if (mode !== 'mask') {
+    if (mode === 'block') {
       return urlHold;
     }
     return Math.min(urlHold, incompletePrivateValueTail(text, session));

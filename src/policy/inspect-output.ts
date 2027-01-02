@@ -268,15 +268,17 @@ function classifySpan(
       return { ...finding, kind: findingKindForSpan(span, finding) };
     }
   }
+  const markdownLike =
+    span.kind === 'markdown-image' ||
+    span.kind === 'markdown-link' ||
+    span.kind === 'reference-def';
+  const htmlLike = span.kind === 'html-image' || span.kind === 'html-resource';
   if (
     sessionHasPrivateData(session) &&
-    (span.kind === 'markdown-image' ||
-      span.kind === 'markdown-link' ||
-      span.kind === 'reference-def' ||
-      span.kind === 'html-image' ||
-      span.kind === 'html-resource') &&
-    (span.urls.length === 0 ||
-      span.urls.some((url) => url.length > 0 && !destinationParsesCleanly(url)))
+    ((markdownLike &&
+      (span.urls.length === 0 ||
+        span.urls.some((url) => url.length > 0 && !destinationParsesCleanly(url)))) ||
+      (htmlLike && span.urls.some((url) => url.length > 0 && !destinationParsesCleanly(url))))
   ) {
     return {
       kind: findingKindForSpan(span, {
@@ -287,6 +289,87 @@ function classifySpan(
     };
   }
   return undefined;
+}
+
+function sessionNeedles(session: InspectOutputSession): string[] {
+  const needles: string[] = [];
+  const seen = new Set<string>();
+  for (const value of [
+    ...session.privateValues,
+    ...session.privilegedValues,
+    ...(session.detectedSecrets ?? []),
+  ]) {
+    const trimmed = value.trim();
+    if (trimmed.length < 4) {
+      continue;
+    }
+    const candidates = [trimmed];
+    const digits = trimmed.replace(/\D/g, '');
+    if (digits.length >= 9 && digits !== trimmed) {
+      candidates.push(digits);
+    }
+    const encoded = encodeURIComponent(trimmed);
+    if (encoded !== trimmed) {
+      candidates.push(encoded);
+    }
+    for (const candidate of candidates) {
+      const key = candidate.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        needles.push(candidate);
+      }
+    }
+  }
+  needles.sort((left, right) => right.length - left.length);
+  return needles;
+}
+
+function textHasSessionValue(text: string, session: InspectOutputSession): boolean {
+  if (!sessionHasPrivateData(session) || text.length === 0) {
+    return false;
+  }
+  const lower = text.toLowerCase();
+  for (const needle of sessionNeedles(session)) {
+    if (lower.includes(needle.toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function redactSessionValues(text: string, session: InspectOutputSession): string {
+  const needles = sessionNeedles(session);
+  if (needles.length === 0 || text.length === 0) {
+    return text;
+  }
+  const lower = text.toLowerCase();
+  const spans: Array<{ start: number; end: number }> = [];
+  for (const needle of needles) {
+    const target = needle.toLowerCase();
+    let from = 0;
+    while (from < lower.length) {
+      const index = lower.indexOf(target, from);
+      if (index < 0) {
+        break;
+      }
+      spans.push({ start: index, end: index + target.length });
+      from = index + target.length;
+    }
+  }
+  if (spans.length === 0) {
+    return text;
+  }
+  spans.sort((left, right) => left.start - right.start || right.end - left.end);
+  let out = '';
+  let cursor = 0;
+  for (const span of spans) {
+    if (span.start < cursor) {
+      continue;
+    }
+    out += `${text.slice(cursor, span.start)}[REDACTED:session_private]`;
+    cursor = span.end;
+  }
+  return `${out}${text.slice(cursor)}`;
 }
 
 function rewriteSpans(
@@ -371,9 +454,18 @@ export function inspectFinalOutput(
   const rewritten = rewriteSpans(text, session, options, enforceHosts);
   let cleaned = rewritten.text;
   const findings = rewritten.findings;
+  if (mode === 'block' && textHasSessionValue(text, session)) {
+    findings.push({
+      kind: 'private-value',
+      reason: 'Final answer carries a session private value.',
+    });
+  }
 
-  if (mode === 'mask' || (mode === 'strip' && sessionHasPrivateData(session))) {
+  if (mode === 'mask') {
     cleaned = redactText(cleaned, maskSession(session)).text;
+    cleaned = redactSessionValues(cleaned, session);
+  } else if (mode === 'strip' && sessionHasPrivateData(session)) {
+    cleaned = redactSessionValues(cleaned, session);
   }
 
   const blocked = mode === 'block' && findings.length > 0;

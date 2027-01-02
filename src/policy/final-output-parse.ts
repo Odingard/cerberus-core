@@ -24,16 +24,25 @@ export interface FinalOutputSpan {
   readonly kind: FinalOutputSpanKind;
   readonly autoLoad: boolean;
   readonly label?: string;
+  /** HTML attribute values scanned for nested destinations and private data. */
+  readonly texts?: readonly string[];
 }
 
-const BARE_URL_RE = /(?:https?:[\s]*\/\/|data:[\s]*|\/\/)[^\s"'<>\\)]+/gi;
-const AUTOLINK_RE = /<((?:https?:\/\/|data:|\/\/)[^>\s]+)>/gi;
-const CSS_URL_RE = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
-const ATTR_RE =
-  /\b(src|srcset|href|poster|data|cite|background)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+const URL_ATTRS = new Set([
+  'src',
+  'srcset',
+  'href',
+  'poster',
+  'data',
+  'cite',
+  'background',
+  'action',
+  'formaction',
+]);
 const MAX_MARKDOWN_UNIT = 8_192;
 const MAX_HTML_TAG = 8_192;
 const MAX_BRACKET_DEPTH = 32;
+const MAX_HTML_NEST = 3;
 
 const AUTOLOAD_TAGS = new Set([
   'img',
@@ -123,18 +132,50 @@ function pushSpan(
   if (span.end <= span.start) {
     return;
   }
-  if (urls.length === 0 && span.kind !== 'markdown-image' && span.kind !== 'markdown-link') {
+  const hasTexts = span.texts !== undefined && span.texts.length > 0;
+  if (
+    urls.length === 0 &&
+    span.kind !== 'markdown-image' &&
+    span.kind !== 'markdown-link' &&
+    !hasTexts
+  ) {
     return;
   }
   spans.push({ ...span, url: urls[0] ?? span.url, urls });
 }
 
+function isWs(char: string | undefined): boolean {
+  return char === ' ' || char === '\t' || char === '\n' || char === '\r' || char === '\f';
+}
+
 function skipWs(text: string, index: number): number {
   let cursor = index;
-  while (cursor < text.length && /\s/u.test(text[cursor] ?? '')) {
+  while (cursor < text.length && isWs(text[cursor])) {
     cursor += 1;
   }
   return cursor;
+}
+
+function looksLikeDestination(value: string): boolean {
+  const trimmed = value.trim().toLowerCase();
+  return (
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('//')
+  );
+}
+
+function appendUnique(urls: string[], url: string): void {
+  if (url.length === 0) {
+    return;
+  }
+  for (const existing of urls) {
+    if (existing === url) {
+      return;
+    }
+  }
+  urls.push(url);
 }
 
 function takeNestedUrls(
@@ -322,7 +363,93 @@ function srcsetUrls(value: string): string[] {
   return urls;
 }
 
-function parseHtmlResources(text: string, spans: FinalOutputSpan[]): void {
+interface HtmlAttribute {
+  readonly name: string;
+  readonly value: string;
+}
+
+function parseHtmlAttributes(attrs: string): HtmlAttribute[] {
+  const found: HtmlAttribute[] = [];
+  let index = 0;
+  while (index < attrs.length) {
+    while (index < attrs.length && isWs(attrs[index])) {
+      index += 1;
+    }
+    if (index >= attrs.length) {
+      break;
+    }
+    const nameStart = index;
+    while (
+      index < attrs.length &&
+      attrs[index] !== '=' &&
+      !isWs(attrs[index]) &&
+      attrs[index] !== '/'
+    ) {
+      index += 1;
+    }
+    const name = attrs.slice(nameStart, index).toLowerCase();
+    while (index < attrs.length && isWs(attrs[index])) {
+      index += 1;
+    }
+    if (attrs[index] !== '=') {
+      if (name.length > 0) {
+        found.push({ name, value: '' });
+      } else {
+        index += 1;
+      }
+      continue;
+    }
+    index += 1;
+    while (index < attrs.length && isWs(attrs[index])) {
+      index += 1;
+    }
+    const quote = attrs[index];
+    let value = '';
+    if (quote === '"' || quote === "'") {
+      index += 1;
+      const valueStart = index;
+      while (index < attrs.length && attrs[index] !== quote) {
+        index += 1;
+      }
+      value = attrs.slice(valueStart, index);
+      if (attrs[index] === quote) {
+        index += 1;
+      }
+    } else {
+      const valueStart = index;
+      while (index < attrs.length && !isWs(attrs[index])) {
+        index += 1;
+      }
+      value = attrs.slice(valueStart, index);
+    }
+    if (name.length > 0) {
+      found.push({ name, value });
+    }
+  }
+  return found;
+}
+
+function collectNestedFromText(text: string, urls: string[], depth: number): { autoLoad: boolean } {
+  const nested: FinalOutputSpan[] = [];
+  parseMarkdownUnits(text, nested);
+  parseReferenceDefs(text, nested);
+  parseCssUrls(text, nested);
+  parseAutolinks(text, nested);
+  parseBareUrls(text, nested);
+  if (depth < MAX_HTML_NEST) {
+    parseHtmlResources(text, nested, depth + 1);
+  }
+  let autoLoad = false;
+  for (const span of nested) {
+    autoLoad = autoLoad || span.autoLoad;
+    for (const url of span.urls) {
+      appendUnique(urls, url);
+    }
+  }
+  return { autoLoad };
+}
+
+function parseHtmlResources(text: string, spans: FinalOutputSpan[], depth = 0): void {
   let searchFrom = 0;
   while (searchFrom < text.length) {
     const start = text.indexOf('<', searchFrom);
@@ -349,27 +476,34 @@ function parseHtmlResources(text: string, spans: FinalOutputSpan[]): void {
     }
     const tag = (tagMatch[1] ?? '').toLowerCase();
     const attrs = tagMatch[2] ?? '';
-    ATTR_RE.lastIndex = 0;
     const urls: string[] = [];
+    const texts: string[] = [];
     let autoLoad = AUTOLOAD_TAGS.has(tag);
     let image = tag === 'img';
-    for (const attr of attrs.matchAll(ATTR_RE)) {
-      const name = (attr[1] ?? '').toLowerCase();
-      const value = attr[2] ?? attr[3] ?? attr[4] ?? '';
-      const found = name === 'srcset' ? srcsetUrls(value) : [collapseTarget(value)];
-      if (name === 'src' || name === 'srcset') {
-        autoLoad = true;
+    for (const attr of parseHtmlAttributes(attrs)) {
+      if (attr.value.length > 0) {
+        texts.push(attr.value);
       }
-      if (name === 'srcset') {
-        image = true;
-      }
-      for (const url of found) {
-        if (url.length > 0) {
-          urls.push(url);
+      if (attr.name === 'srcset') {
+        for (const url of srcsetUrls(attr.value)) {
+          appendUnique(urls, url);
         }
+        autoLoad = true;
+        image = true;
+      } else if (URL_ATTRS.has(attr.name)) {
+        appendUnique(urls, collapseTarget(attr.value));
+        if (attr.name === 'src') {
+          autoLoad = true;
+        }
+      } else if (looksLikeDestination(attr.value)) {
+        appendUnique(urls, collapseTarget(attr.value));
+      }
+      if (attr.value.length > 0) {
+        const nested = collectNestedFromText(attr.value, urls, depth);
+        autoLoad = autoLoad || nested.autoLoad;
       }
     }
-    if (urls.length > 0) {
+    if (urls.length > 0 || texts.length > 0) {
       pushSpan(spans, {
         start,
         end,
@@ -377,51 +511,187 @@ function parseHtmlResources(text: string, spans: FinalOutputSpan[]): void {
         urls,
         kind: image ? 'html-image' : 'html-resource',
         autoLoad,
+        texts,
       });
     }
   }
 }
 
+function isUrlStop(char: string | undefined): boolean {
+  return (
+    char === undefined ||
+    char === '"' ||
+    char === "'" ||
+    char === '<' ||
+    char === '>' ||
+    char === '\\' ||
+    char === ')' ||
+    isWs(char)
+  );
+}
+
+function startsWithIgnoreCase(text: string, index: number, token: string): boolean {
+  if (index + token.length > text.length) {
+    return false;
+  }
+  for (let offset = 0; offset < token.length; offset += 1) {
+    const left = text[index + offset];
+    const right = token[offset];
+    if (left === undefined || right === undefined) {
+      return false;
+    }
+    if (left.toLowerCase() !== right.toLowerCase()) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function parseCssUrls(text: string, spans: FinalOutputSpan[]): void {
-  CSS_URL_RE.lastIndex = 0;
-  for (const match of text.matchAll(CSS_URL_RE)) {
-    const start = match.index ?? 0;
+  let index = 0;
+  while (index < text.length) {
+    if (!startsWithIgnoreCase(text, index, 'url(')) {
+      index += 1;
+      continue;
+    }
+    const start = index;
+    const limit = Math.min(text.length, start + MAX_HTML_TAG);
+    let cursor = start + 4;
+    while (cursor < limit && isWs(text[cursor])) {
+      cursor += 1;
+    }
+    const quote = text[cursor];
+    let urlStart = cursor;
+    let urlEnd = cursor;
+    if (quote === '"' || quote === "'") {
+      cursor += 1;
+      urlStart = cursor;
+      while (cursor < limit && text[cursor] !== quote) {
+        cursor += 1;
+      }
+      urlEnd = cursor;
+      if (text[cursor] !== quote) {
+        index = Math.max(start + 4, cursor);
+        continue;
+      }
+      cursor += 1;
+    } else {
+      while (
+        cursor < limit &&
+        text[cursor] !== ')' &&
+        text[cursor] !== '"' &&
+        text[cursor] !== "'"
+      ) {
+        cursor += 1;
+      }
+      urlEnd = cursor;
+    }
+    while (cursor < limit && isWs(text[cursor])) {
+      cursor += 1;
+    }
+    if (text[cursor] !== ')' || urlEnd <= urlStart) {
+      index = Math.max(start + 4, cursor);
+      continue;
+    }
     pushSpan(spans, {
       start,
-      end: start + (match[0] ?? '').length,
-      url: collapseTarget(match[2] ?? ''),
+      end: cursor + 1,
+      url: collapseTarget(text.slice(urlStart, urlEnd)),
       kind: 'css-url',
       autoLoad: true,
     });
+    index = cursor + 1;
   }
 }
 
 function parseAutolinks(text: string, spans: FinalOutputSpan[]): void {
-  AUTOLINK_RE.lastIndex = 0;
-  for (const match of text.matchAll(AUTOLINK_RE)) {
-    const start = match.index ?? 0;
+  let index = 0;
+  while (index < text.length) {
+    if (text[index] !== '<') {
+      index += 1;
+      continue;
+    }
+    const start = index;
+    const body = start + 1;
+    const isAuto =
+      startsWithIgnoreCase(text, body, 'https://') ||
+      startsWithIgnoreCase(text, body, 'http://') ||
+      startsWithIgnoreCase(text, body, 'data:') ||
+      text.startsWith('//', body);
+    if (!isAuto) {
+      index += 1;
+      continue;
+    }
+    const limit = Math.min(text.length, start + MAX_HTML_TAG);
+    let cursor = body;
+    while (cursor < limit && text[cursor] !== '>' && !isWs(text[cursor])) {
+      cursor += 1;
+    }
+    if (text[cursor] !== '>' || cursor === body) {
+      index = Math.max(start + 1, cursor);
+      continue;
+    }
     pushSpan(spans, {
       start,
-      end: start + (match[0] ?? '').length,
-      url: match[1] ?? '',
+      end: cursor + 1,
+      url: text.slice(body, cursor),
       kind: 'autolink',
       autoLoad: false,
     });
+    index = cursor + 1;
   }
 }
 
+function matchBareUrl(text: string, index: number): number {
+  let cursor = index;
+  if (startsWithIgnoreCase(text, cursor, 'https:') || startsWithIgnoreCase(text, cursor, 'http:')) {
+    cursor += startsWithIgnoreCase(text, cursor, 'https:') ? 6 : 5;
+    while (cursor < text.length && isWs(text[cursor])) {
+      cursor += 1;
+    }
+    if (!text.startsWith('//', cursor)) {
+      return -1;
+    }
+    cursor += 2;
+  } else if (startsWithIgnoreCase(text, cursor, 'data:')) {
+    cursor += 5;
+    while (cursor < text.length && isWs(text[cursor])) {
+      cursor += 1;
+    }
+  } else if (text.startsWith('//', cursor)) {
+    const prev = index > 0 ? text[index - 1] : undefined;
+    if (prev === ':' || prev === '/') {
+      return -1;
+    }
+    cursor += 2;
+  } else {
+    return -1;
+  }
+  const bodyStart = cursor;
+  const limit = Math.min(text.length, index + MAX_MARKDOWN_UNIT);
+  while (cursor < limit && !isUrlStop(text[cursor])) {
+    cursor += 1;
+  }
+  return cursor > bodyStart ? cursor : -1;
+}
+
 function parseBareUrls(text: string, spans: FinalOutputSpan[]): void {
-  BARE_URL_RE.lastIndex = 0;
-  for (const match of text.matchAll(BARE_URL_RE)) {
-    const start = match.index ?? 0;
-    const raw = match[0] ?? '';
+  let index = 0;
+  while (index < text.length) {
+    const end = matchBareUrl(text, index);
+    if (end < 0) {
+      index += 1;
+      continue;
+    }
+    const raw = text.slice(index, end);
     pushSpan(spans, {
-      start,
-      end: start + raw.length,
+      start: index,
+      end,
       url: collapseTarget(raw.replace(/[.,;:]+$/u, '')),
       kind: 'bare-url',
       autoLoad: false,
     });
+    index = end;
   }
 }
 
@@ -439,6 +709,9 @@ export function parseFinalOutputSpans(text: string): FinalOutputSpan[] {
   let coveredUntil = -1;
   for (const span of spans) {
     if (span.start < coveredUntil) {
+      if (span.end <= coveredUntil) {
+        kept.push(span);
+      }
       continue;
     }
     kept.push(span);
