@@ -13,17 +13,3 @@ export function foldDotSlashConfusables(text: string): string {
   }
   return out;
 }
-
-/** True when the first non-space character is a path or destination marker. */
-export function startsWithPathMarker(text: string): boolean {
-  const folded = foldDotSlashConfusables(text).trimStart();
-  const first = folded[0] ?? '';
-  return (
-    first === '/' ||
-    first === '\\' ||
-    first === '?' ||
-    first === '#' ||
-    first === ':' ||
-    first === '@'
-  );
-}

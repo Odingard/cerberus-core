@@ -24,7 +24,7 @@ import { isStarterPreset, resolvePreset } from './defaults.js';
 import type { IdentityConfig, ToolCapabilityClass } from './types.js';
 import { decodeArgumentText } from './decode.js';
 import { IANA_ROOT_ZONE_TLDS } from './iana-tlds.js';
-import { foldDotSlashConfusables, startsWithPathMarker } from './tr39-fold.js';
+import { foldDotSlashConfusables } from './tr39-fold.js';
 import { collectEgressTargets, hostFromHttpUrl } from './url-egress.js';
 import { inspectArguments, walkArguments } from './walk.js';
 
@@ -782,10 +782,65 @@ function valueHasDestinationShape(
  * Field names are not the signal: emails, URLs, hosts, phones, handles,
  * channels, and IPs count wherever they appear.
  */
+function percentDecodeRepeated(text: string): string {
+  let current = text;
+  for (let depth = 0; depth < 4; depth += 1) {
+    if (!/%[0-9a-fA-F]{2}/.test(current)) {
+      return current;
+    }
+    try {
+      const decoded = decodeURIComponent(current);
+      if (decoded === current) {
+        return current;
+      }
+      current = decoded;
+    } catch {
+      return current;
+    }
+  }
+  return current;
+}
+
+const DEFAULT_IGNORABLE_RE = /\p{Default_Ignorable_Code_Point}/gu;
+const UNICODE_SPACE_RE = /\p{White_Space}/u;
+
+function stripIgnorableAndTrim(text: string): string {
+  return text
+    .replace(DEFAULT_IGNORABLE_RE, '')
+    .replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+}
+
+/** Same canonical form the destination scan uses, plus repeated percent-decoding. */
+function canonicalizeSiblingLeaf(leaf: string): string {
+  let current = stripIgnorableAndTrim(leaf);
+  for (let depth = 0; depth < 4; depth += 1) {
+    const next = stripIgnorableAndTrim(
+      foldDotSlashConfusables(decodeHtmlEntities(percentDecodeRepeated(normalizeForScan(current)))),
+    );
+    if (next === current) {
+      return next;
+    }
+    current = next;
+  }
+  return current;
+}
+
+function siblingCouldFormPathOrQuery(leaf: string): boolean {
+  const trimmed = stripIgnorableAndTrim(leaf);
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    return false;
+  }
+  const canonical = canonicalizeSiblingLeaf(leaf);
+  if (canonical.startsWith('{') || canonical.startsWith('[')) {
+    return false;
+  }
+  return canonical.length > 0 && !UNICODE_SPACE_RE.test(canonical);
+}
+
 function callHasPathLeaf(args: Record<string, unknown>): boolean {
   const leaves: string[] = [];
   flattenStringLeaves(args, leaves);
-  return leaves.some((leaf) => startsWithPathMarker(leaf));
+  return leaves.some((leaf) => siblingCouldFormPathOrQuery(leaf));
 }
 
 export function starterArgsHaveDestinationShape(args: Record<string, unknown>): boolean {

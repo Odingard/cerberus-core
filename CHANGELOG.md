@@ -39,7 +39,10 @@ follows [Semantic Versioning](https://semver.org/).
   unknown result stays private and untrusted. A description cannot
   classify an unknown name as a read. Starter folds Unicode TR39
   confusables whose skeleton is `.`, `/`, or `\` and ends the prose-host
-  exemption when another argument leaf starts with a path marker. The
+  exemption when another argument leaf canonicalizes to a path segment
+  or query token, including percent-encoded, HTML-entity, and
+  default-ignorable prefixes. Middle-dot hosts stay a starter limit.
+  The
   default preset for `guard()`
   and `autoGuard()` remains `protect`. Split adapter sessions,
   paraphrased outbound bodies, and a read-named tool that sends to a
