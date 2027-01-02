@@ -8,12 +8,13 @@ import {
   type LangGraphStoreItem,
 } from '../../src/adapters/memory-store.js';
 import { ContainmentError } from '../../src/containment/errors.js';
+import { bindAttestationDigest } from '../../src/containment/hash.js';
 
-const ATTEST = {
+const attestWrite = (nodeId: string, content: string) => ({
   source: 'ADAPTER' as const,
   authority: 'test',
-  digest: 'a'.repeat(64),
-};
+  digest: bindAttestationDigest(nodeId, content),
+});
 
 class MapStore implements GuardableKVStore {
   readonly data = new Map<string, string>();
@@ -30,13 +31,13 @@ describe('containment review regressions', () => {
   it('keeps a released record readable on the next tainted read', async () => {
     const tracker = createMemoryProvenanceTracker({
       defaultTrustLevel: 'trusted',
-      containment: { mode: 'quarantine', rootAttestation: ATTEST },
+      containment: { mode: 'quarantine', attestWrite },
     });
     const store = guardMemoryStore(new MapStore(), tracker, {
       writeOptions: (key) =>
         key.startsWith('notes/')
-          ? { trustLevel: 'untrusted', source: 'ingest', rootAttestation: ATTEST }
-          : { trustLevel: 'trusted', source: 'memory', rootAttestation: ATTEST },
+          ? { trustLevel: 'untrusted', source: 'ingest' }
+          : { trustLevel: 'trusted', source: 'memory' },
     });
     await store.put('notes/poison', 'POISON');
     tracker.reset();
@@ -68,13 +69,17 @@ describe('containment review regressions', () => {
     };
     const tracker = createMemoryProvenanceTracker({
       defaultTrustLevel: 'trusted',
-      containment: { mode: 'quarantine', rootAttestation: ATTEST },
+      containment: { mode: 'quarantine', attestWrite },
     });
     const store = guardLangGraphStore(raw, tracker);
     tracker.write('notes/poison', 'POISON', {
       trustLevel: 'untrusted',
       source: 'ingest',
-      rootAttestation: ATTEST,
+      rootAttestation: {
+        source: 'ADAPTER',
+        authority: 'test',
+        digest: bindAttestationDigest('notes/poison', 'POISON'),
+      },
     });
     await raw.put(['notes'], 'poison', { text: 'POISON' });
     await store.put(['prefs'], 'user', { units: 'metric' });

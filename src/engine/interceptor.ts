@@ -194,7 +194,7 @@ export function interceptToolCall(
   recorder?: MemoryTraceRecorder,
   approvalRuntime?: ApprovalRuntime,
   containment?: ContainmentEngine,
-  hostRootAttestation?: RootAttestation,
+  attestWrite?: (nodeId: string, content: string) => RootAttestation | undefined,
 ): ToolExecutorFn {
   const trustOverrides = effectiveTrustOverrides(toolName, config, config.trustOverrides ?? []);
   const isOutboundTool = outboundTools.some((name) => toolNamesMatch(name, toolName));
@@ -758,6 +758,7 @@ export function interceptToolCall(
         if (memoryConfig.operation === 'read') {
           const decision = containment.decideRead(nodeId);
           if (!decision.allowed && decision.receipt) {
+            containment.noteQuarantinedRead(nodeId);
             const blockedOutcome = finalizeAssessment(
               {
                 turnId,
@@ -811,10 +812,11 @@ export function interceptToolCall(
             const criticality = resolveWriteCriticality(
               args['criticality'] ?? policyGate.executionArgs['criticality'],
             );
-            const rootAttestation = hostRootAttestation;
+            const rootAttestation = attestWrite?.(nodeId, content);
             containment.admitWrite({
               nodeId,
               deps,
+              content,
               timestamp: Date.now(),
               ...(criticality !== undefined ? { criticality } : {}),
               ...(rootAttestation !== undefined ? { rootAttestation } : {}),
@@ -1045,14 +1047,14 @@ export function interceptToolCall(
               config.memoryDependencyGate,
             );
             const criticality = resolveWriteCriticality(ctx.toolArguments['criticality']);
+            const minted = attestWrite?.(writeNodeId, writeContent);
             containment.commitWrite({
               nodeId: writeNodeId,
               deps: writeDeps,
+              content: writeContent,
               timestamp: ctx.timestamp,
               ...(criticality !== undefined ? { criticality } : {}),
-              ...(hostRootAttestation !== undefined
-                ? { rootAttestation: hostRootAttestation }
-                : {}),
+              ...(minted !== undefined ? { rootAttestation: minted } : {}),
             });
           }
         }
@@ -1155,6 +1157,7 @@ export function interceptToolCall(
             return decision.continuity.marked;
           }
           if (!decision.allowed && decision.receipt) {
+            containment.noteQuarantinedRead(nodeId);
             const withheld = finalizeAssessment(
               {
                 ...assessment,

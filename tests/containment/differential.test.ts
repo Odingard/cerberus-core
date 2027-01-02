@@ -108,10 +108,7 @@ describe('containment off is identical to default', () => {
     });
   }
 
-  it('enabling containment without memory tools does not change the trifecta deny', async () => {
-    const baseline = await trifectaTrace(true);
-    const withFlag = await trifectaTrace(false);
-    expect(withFlag).toEqual(baseline);
-    expect(baseline[2]).toBe('blocked');
+  it('containment without memory tracking throws instead of staying silently off', async () => {
+    await expect(trifectaTrace(false)).rejects.toThrow(/containment requires memoryTracking/);
   });
 });

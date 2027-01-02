@@ -3,12 +3,13 @@ import { guard } from '../../src/middleware/wrap.js';
 import { declareToolPolicy, hostAttestedIdentity } from '../../src/policy/declare.js';
 import { createMemoryLimitStore } from '../../src/policy/limits.js';
 import type { MemoryToolConfig } from '../../src/layers/l4-memory.js';
+import { bindAttestationDigest } from '../../src/containment/hash.js';
 
-const ATTEST = {
-  source: 'HUMAN' as const,
+const attestWrite = (nodeId: string, content: string) => ({
+  source: 'ADAPTER' as const,
   authority: 'ops',
-  digest: 'b'.repeat(64),
-};
+  digest: bindAttestationDigest(nodeId, content),
+});
 
 function makeGuard(containment: boolean) {
   const memory = new Map<string, string>();
@@ -76,9 +77,7 @@ function makeGuard(containment: boolean) {
     ['sendEmail'],
     {
       memoryTools,
-      ...(containment
-        ? { containment: { mode: 'quarantine' as const, rootAttestation: ATTEST } }
-        : {}),
+      ...(containment ? { containment: { mode: 'quarantine' as const, attestWrite } } : {}),
     },
   );
   return { g, memory };

@@ -7,12 +7,13 @@ import { describe, expect, it } from 'vitest';
 import { createContaminationGraph } from '../../src/graph/contamination.js';
 import { createInMemoryLedger } from '../../src/graph/ledger.js';
 import { createContainmentEngine } from '../../src/containment/engine.js';
+import { bindAttestationDigest } from '../../src/containment/hash.js';
 import { ContainmentError } from '../../src/containment/errors.js';
 
 const ATTEST = {
   source: 'HUMAN' as const,
   authority: 'ops',
-  digest: 'c'.repeat(64),
+  digest: bindAttestationDigest('seed', 'seed'),
 };
 
 function engineWithSeed() {

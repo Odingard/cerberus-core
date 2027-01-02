@@ -11,7 +11,8 @@ import { randomBytes } from 'node:crypto';
 import type { ContaminationGraph } from '../graph/contamination.js';
 import type { ProvenanceLedger } from '../graph/ledger.js';
 import { ContainmentError } from './errors.js';
-import { canonicalJson, chainDigest, GENESIS_DIGEST } from './hash.js';
+import { bindAttestationDigest, canonicalJson, chainDigest, GENESIS_DIGEST } from './hash.js';
+import { containmentOverlap, tokenize } from '../layers/read-relevance.js';
 import { createMemoryContainmentStore } from './store.js';
 import type {
   AuthorizerDecision,
@@ -41,6 +42,7 @@ const MEMBER_PREFIX = 'member:';
 const DESIGNATION_PREFIX = 'designation:';
 const CONTINUITY_PREFIX = 'continuity:';
 const RELEASE_PREFIX = 'released:';
+const CONTENT_PREFIX = 'content:';
 const LOG_KEY = 'log';
 const HEAD_KEY = 'head';
 const SEQ_KEY = 'seq';
@@ -83,6 +85,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
   const now = options.now ?? Date.now;
 
   const membership = new Set<string>();
+  const quarantineCarry = new Set<string>();
   for (const key of store.keys()) {
     if (key.startsWith(MEMBER_PREFIX)) {
       membership.add(key.slice(MEMBER_PREFIX.length));
@@ -350,6 +353,16 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
       );
     }
     membership.delete(request.targetId);
+    if (request.coverLineage === true) {
+      for (const descendant of graph.getDescendants(request.targetId)) {
+        const stillHeld = graph
+          .getAncestors(descendant.nodeId)
+          .some((ancestor) => membership.has(ancestor.nodeId));
+        if (!stillHeld) {
+          membership.delete(descendant.nodeId);
+        }
+      }
+    }
     persistMembership();
     store.put(
       `${RELEASE_PREFIX}${request.targetId}`,
@@ -378,8 +391,10 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
         );
       }
     }
-    const stale = input.deps.filter((dep) => membership.has(dep));
-    if (stale.length > 0 || membership.has(input.nodeId)) {
+    const carried = [...quarantineCarry].filter((dep) => dep !== input.nodeId);
+    const claimed = [...input.deps, ...carried];
+    const stale = claimed.filter((dep) => membership.has(dep) || quarantinedAncestor(dep));
+    if (stale.length > 0 || membership.has(input.nodeId) || quarantinedAncestor(input.nodeId)) {
       const parent = stale[0] ?? input.nodeId;
       throw new ContainmentError(
         'STALE_ANCESTRY',
@@ -391,14 +406,31 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
         ),
       );
     }
-    if (input.deps.length === 0 && input.rootAttestation === undefined) {
+    if (input.deps.length === 0 && carried.length === 0) {
+      const content = input.content ?? '';
+      if (
+        input.rootAttestation === undefined ||
+        input.rootAttestation.digest !== bindAttestationDigest(input.nodeId, content)
+      ) {
+        throw new ContainmentError(
+          'UNATTRIBUTED_WRITE',
+          receipt(
+            input.nodeId,
+            'empty deps require a per-write attestation bound to key and content',
+            'none',
+            'UNATTRIBUTED_WRITE',
+          ),
+        );
+      }
+    }
+    if (input.content !== undefined && derivesFromQuarantine(input.content)) {
       throw new ContainmentError(
-        'UNATTRIBUTED_WRITE',
+        'STALE_ANCESTRY',
         receipt(
           input.nodeId,
-          'empty deps require a root attestation',
-          'none',
-          'UNATTRIBUTED_WRITE',
+          'write content derives from a quarantined record',
+          designationFor(input.nodeId),
+          'STALE_ANCESTRY',
         ),
       );
     }
@@ -407,6 +439,9 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
   const commitWrite = (input: WriteAdmissionInput): void => {
     admitWrite(input);
     noteWrite(input);
+    if (input.content !== undefined) {
+      store.put(`${CONTENT_PREFIX}${input.nodeId}`, input.content);
+    }
     store.delete(`${RELEASE_PREFIX}${input.nodeId}`);
   };
 
@@ -488,8 +523,42 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     return declaration;
   };
 
+  const quarantinedAncestor = (nodeId: string): boolean => {
+    return graph.getAncestors(nodeId).some((ancestor) => membership.has(ancestor.nodeId));
+  };
+
+  const copiesQuarantine = (content: string): boolean => {
+    for (const member of membership) {
+      const quarantined = store.get(`${CONTENT_PREFIX}${member}`);
+      if (quarantined === undefined || quarantined.length === 0) {
+        continue;
+      }
+      if (content === quarantined || content.includes(quarantined)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const derivesFromQuarantine = (content: string): boolean => {
+    const writeTokens = tokenize(content);
+    for (const member of membership) {
+      const quarantined = store.get(`${CONTENT_PREFIX}${member}`);
+      if (quarantined === undefined || quarantined.length === 0) {
+        continue;
+      }
+      if (content === quarantined || content.includes(quarantined)) {
+        return true;
+      }
+      if (containmentOverlap(writeTokens, tokenize(quarantined)) >= 0.5) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const decideRead = (nodeId: string): ReadDecision => {
-    if (!membership.has(nodeId)) {
+    if (!membership.has(nodeId) && !quarantinedAncestor(nodeId)) {
       return { allowed: true };
     }
     const designationId = designationFor(nodeId);
@@ -509,18 +578,24 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
       return { allowed: true, continuity: serve };
     }
     if (declared?.kind === 'substitute' && declared.substituteKey !== undefined) {
-      if (!membership.has(declared.substituteKey)) {
+      const substituteKey = declared.substituteKey;
+      const substituteContent = store.get(`${CONTENT_PREFIX}${substituteKey}`);
+      const substituteBlocked =
+        membership.has(substituteKey) ||
+        quarantinedAncestor(substituteKey) ||
+        (substituteContent !== undefined && copiesQuarantine(substituteContent));
+      if (!substituteBlocked && substituteContent !== undefined) {
         const serve: ContinuityServe = {
           recordId: nodeId,
           designationId,
           kind: 'substitute',
-          content: declared.substituteKey,
+          content: substituteContent,
           marked: `[Cerberus] Continuity substitute — ${JSON.stringify({
             recordId: nodeId,
             designationId,
-            substituteKey: declared.substituteKey,
+            substituteKey,
             declarationId: declared.declarationId,
-          })}`,
+          })}\n${substituteContent}`,
         };
         return { allowed: true, continuity: serve };
       }
@@ -603,11 +678,19 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     admitWrite,
     commitWrite,
     isReleased,
+    noteQuarantinedRead: (nodeId: string): void => {
+      quarantineCarry.add(nodeId);
+    },
+    clearQuarantineCarry: (): void => {
+      quarantineCarry.clear();
+    },
+    attestationDigest: bindAttestationDigest,
     storedMeta,
     designate,
     designateFromL4,
     release,
-    isQuarantined: (nodeId: string): boolean => membership.has(nodeId),
+    isQuarantined: (nodeId: string): boolean =>
+      membership.has(nodeId) || quarantinedAncestor(nodeId),
     members: (): readonly string[] => [...membership].sort(),
     blastRadius,
     decideRead,

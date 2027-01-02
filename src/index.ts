@@ -448,6 +448,7 @@ export {
 export {
   createContainmentEngine,
   createMemoryContainmentStore,
+  bindAttestationDigest,
   ContainmentError,
   formatQuarantineWithhold,
 } from './containment/index.js';

@@ -113,11 +113,10 @@ export interface MemoryGuardOptions {
     readonly store?: ContainmentStore;
     readonly authorizer?: DesignationAuthorizer;
     /**
-     * Host attestation applied to empty-deps writes when the tool call
-     * does not carry its own `rootAttestation`. Required for schema-strict
-     * protect setups, because undeclared arguments are denied.
+     * Host callback that mints a per-write attestation bound to the key and
+     * content. A static host-wide attestation is not accepted.
      */
-    readonly rootAttestation?: RootAttestation;
+    readonly attestWrite?: (nodeId: string, content: string) => RootAttestation | undefined;
   };
 }
 
@@ -280,6 +279,11 @@ export function guard(
   // Initialize L4 resources when memory tracking is enabled
   const memoryTools = memoryOptions?.memoryTools ?? [];
   const useMemory = config.memoryTracking === true && memoryTools.length > 0;
+  if (memoryOptions?.containment?.mode === 'quarantine' && !useMemory) {
+    throw new Error(
+      '[Cerberus Config] containment requires memoryTracking: true and memoryOptions.memoryTools. Containment is not enabled when memory tracking is off.',
+    );
+  }
   const recorder = memoryOptions?.recorder;
   const approvalRuntime = createApprovalRuntime();
   const snapshotSecret = resolveSnapshotSecret(config);
@@ -363,7 +367,7 @@ export function guard(
       recorder,
       approvalRuntime,
       containment,
-      memoryOptions?.containment?.rootAttestation,
+      memoryOptions?.containment?.attestWrite,
     );
     const schema = resolveToolSchema(toolName, config.policy);
     const capability =
@@ -394,6 +398,7 @@ export function guard(
   // instrumented carry channel recovers cross-session deps (Spec B).
   const reset = (carriedReads?: Iterable<string>): void => {
     resetSession(session, carriedReads);
+    containment?.clearQuarantineCarry();
     assessments.length = 0;
     lastOutcome = undefined;
     lastIncident = undefined;

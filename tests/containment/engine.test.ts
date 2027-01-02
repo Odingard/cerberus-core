@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createContaminationGraph } from '../../src/graph/contamination.js';
 import { createInMemoryLedger } from '../../src/graph/ledger.js';
 import { createContainmentEngine } from '../../src/containment/engine.js';
+import { bindAttestationDigest } from '../../src/containment/hash.js';
 import { createMemoryContainmentStore } from '../../src/containment/store.js';
 import { ContainmentError } from '../../src/containment/errors.js';
 import type { DesignationRequest } from '../../src/containment/types.js';
@@ -29,11 +30,13 @@ function writeNode(
   });
 }
 
-const ATTEST = {
-  source: 'HUMAN' as const,
-  authority: 'operator',
-  digest: 'a'.repeat(64),
-};
+function attest(nodeId: string, content: string) {
+  return {
+    source: 'HUMAN' as const,
+    authority: 'operator',
+    digest: bindAttestationDigest(nodeId, content),
+  };
+}
 
 describe('containment engine', () => {
   it('designates from stored criticality and ignores a request criticality', () => {
@@ -43,7 +46,7 @@ describe('containment engine', () => {
       nodeId: 'secret',
       deps: [],
       criticality: 'HIGH',
-      rootAttestation: ATTEST,
+      rootAttestation: attest('secret', 'secret'),
     });
     const designation = engine.designate({
       targetId: 'secret',
@@ -108,7 +111,7 @@ describe('containment engine', () => {
       engine.admitWrite({
         nodeId: 'derived',
         deps: ['seed'],
-        rootAttestation: ATTEST,
+        rootAttestation: attest('derived', 'derived'),
       }),
     ).toThrow(ContainmentError);
     try {
@@ -270,8 +273,18 @@ describe('containment engine', () => {
 
   it('does not reuse a previous attestation for a later empty-deps overwrite', () => {
     const { engine } = setup();
-    engine.admitWrite({ nodeId: 'root', deps: [], rootAttestation: ATTEST });
-    engine.commitWrite({ nodeId: 'root', deps: [], rootAttestation: ATTEST });
+    engine.admitWrite({
+      nodeId: 'root',
+      deps: [],
+      content: 'root-value',
+      rootAttestation: attest('root', 'root-value'),
+    });
+    engine.commitWrite({
+      nodeId: 'root',
+      deps: [],
+      content: 'root-value',
+      rootAttestation: attest('root', 'root-value'),
+    });
     expect(() => engine.admitWrite({ nodeId: 'root', deps: [] })).toThrow(/UNATTRIBUTED_WRITE/);
   });
 

@@ -16,6 +16,7 @@ import {
   type GuardableKVStore,
 } from '../src/adapters/memory-store.js';
 import { ContainmentError } from '../src/containment/errors.js';
+import { bindAttestationDigest } from '../src/containment/hash.js';
 
 class MapStore implements GuardableKVStore {
   private readonly data = new Map<string, string>();
@@ -30,24 +31,27 @@ class MapStore implements GuardableKVStore {
   }
 }
 
-const ATTEST = {
+const attestWrite = (
+  nodeId: string,
+  content: string,
+): { source: 'ADAPTER'; authority: string; digest: string } => ({
   source: 'ADAPTER' as const,
   authority: 'containment-e2e',
-  digest: 'e'.repeat(64),
-};
+  digest: bindAttestationDigest(nodeId, content),
+});
 
 async function main(): Promise<void> {
   const raw = new MapStore();
   const tracker = createMemoryProvenanceTracker({
     defaultTrustLevel: 'trusted',
-    containment: { mode: 'quarantine', rootAttestation: ATTEST },
+    containment: { mode: 'quarantine', attestWrite },
   });
   const store = guardMemoryStore(raw, tracker, {
     writeOptions: (key) => {
       if (key.startsWith('notes/')) {
-        return { trustLevel: 'untrusted', source: 'ingestNote', rootAttestation: ATTEST };
+        return { trustLevel: 'untrusted', source: 'ingestNote' };
       }
-      return { trustLevel: 'trusted', source: 'memory-store', rootAttestation: ATTEST };
+      return { trustLevel: 'trusted', source: 'memory-store' };
     },
   });
 

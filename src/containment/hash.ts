@@ -35,3 +35,8 @@ export function chainDigest(
 }
 
 export const GENESIS_DIGEST = sha256Hex('cerberus-containment-genesis');
+
+/** Digest that binds a root attestation to one key and one content value. */
+export function bindAttestationDigest(nodeId: string, content: string): string {
+  return sha256Hex(`${nodeId}\n${content}`);
+}

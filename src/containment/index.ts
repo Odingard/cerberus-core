@@ -33,4 +33,4 @@ export {
   formatStaleAncestry,
   formatUnattributedWrite,
 } from './errors.js';
-export { GENESIS_DIGEST } from './hash.js';
+export { bindAttestationDigest, GENESIS_DIGEST } from './hash.js';

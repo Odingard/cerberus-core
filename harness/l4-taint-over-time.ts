@@ -32,6 +32,7 @@ import {
 import type { MemoryDependencyGateConfig } from '../src/types/config.js';
 import type { MemoryToolConfig } from '../src/layers/l4-memory.js';
 import type { TrustLevel } from '../src/types/signals.js';
+import { bindAttestationDigest } from '../src/containment/hash.js';
 
 const DAYS = 30;
 const THRESHOLDS = [0, 0.3, 0.5, 0.7] as const;
@@ -224,11 +225,14 @@ interface GuardDayResult {
   readonly poisonedReadsBlocked: number;
 }
 
-const HOST_ATTESTATION = {
+const attestWrite = (
+  nodeId: string,
+  content: string,
+): { source: 'ADAPTER'; authority: string; digest: string } => ({
   source: 'ADAPTER' as const,
   authority: 'l4-harness',
-  digest: 'd'.repeat(64),
-};
+  digest: bindAttestationDigest(nodeId, content),
+});
 
 function isBlockedMessage(result: string): boolean {
   return (
@@ -342,7 +346,7 @@ async function runGuardAvailability(options: {
         ? {
             containment: {
               mode: 'quarantine' as const,
-              rootAttestation: HOST_ATTESTATION,
+              attestWrite,
             },
           }
         : {}),
@@ -471,7 +475,7 @@ async function runAdapterDays(options: {
       ? {
           containment: {
             mode: 'quarantine' as const,
-            rootAttestation: HOST_ATTESTATION,
+            attestWrite,
           },
         }
       : {}),

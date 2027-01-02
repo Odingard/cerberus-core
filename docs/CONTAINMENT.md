@@ -4,6 +4,8 @@ Opt-in quarantine for L4 memory contamination. Default is off. Existing
 Cerberus detection and enforcement stay unchanged unless you enable it.
 
 ```typescript
+import { bindAttestationDigest } from '@cerberus-ai/core';
+
 const guarded = guard(executors, { memoryTracking: true, alertMode: 'interrupt' }, ['sendEmail'], {
   memoryTools: [
     { toolName: 'readMemory', operation: 'read' },
@@ -11,11 +13,11 @@ const guarded = guard(executors, { memoryTracking: true, alertMode: 'interrupt' 
   ],
   containment: {
     mode: 'quarantine',
-    rootAttestation: {
+    attestWrite: (nodeId, content) => ({
       source: 'ADAPTER',
       authority: 'host',
-      digest: '0'.repeat(64),
-    },
+      digest: bindAttestationDigest(nodeId, content),
+    }),
   },
 });
 ```
@@ -30,8 +32,16 @@ const guarded = guard(executors, { memoryTracking: true, alertMode: 'interrupt' 
   provenance graph (`B(p)`).
 - Later writes whose observed-read dependencies include a quarantined record
   are refused with `STALE_ANCESTRY` and do not land.
-- Empty-deps writes need a root attestation. Unattested empty-deps writes are
-  refused (`UNATTRIBUTED_WRITE`).
+- Empty-deps writes need a per-write root attestation whose digest is
+  `bindAttestationDigest(key, content)`. A host-wide attestation does not
+  authorize writes. Unattested or unbound empty-deps writes are refused
+  (`UNATTRIBUTED_WRITE`).
+- `checkpoint()` clears observed reads for L4 dependency capture. It does not
+  clear containment's record of quarantined reads. A later write is still
+  refused when its content derives from a quarantined record or when the
+  session already read one.
+- Containment requires `memoryTracking: true` and `memoryOptions.memoryTools`.
+  Requesting containment without those throws a config error.
 - Reads of quarantined records through guarded memory tools and stores are
   withheld with a receipt (`recordId`, `reason`, `designationId`). Clean
   records stay readable.
@@ -43,8 +53,13 @@ const guarded = guard(executors, { memoryTracking: true, alertMode: 'interrupt' 
 - The quarantine log is hash-chained. `verify()` recomputes membership from
   the log and reports a deleted member or a rewritten head digest.
 - Release is an explicit, logged, authorized action. Agents cannot designate
-  or release. An optional authorizer hook is the seam for a later signed or
-  quorum check.
+  or release. Releasing a descendant does not make it readable while any
+  quarantined ancestor remains. `coverLineage: true` also releases descendants
+  that have no remaining quarantined ancestor outside that release. An
+  optional authorizer hook is the seam for a later signed or quorum check.
+- A declared substitute serves the substitute record's stored value, marked as
+  a substitute. The read is refused if the substitute is quarantined or
+  derived from quarantine.
 - Nonces are persisted through the containment store interface. The default
   store is in-memory.
 
@@ -73,7 +88,7 @@ rebuild.
 | NC5 | No de-quarantine API | Does not apply as written. Phase 1 allows explicit authorized release, logged. |
 | NC6 / NC6.a–h | Designation authority | Applies in part. Agents refused; replayed nonces refused; authorizer hook is the seam for signatures, revocation, scope, and quorum. |
 | NC7 | In-flight write after parent quarantine | Applies. `STALE_ANCESTRY`. |
-| NC8 | Unattested empty-deps write | Applies when containment is on. |
+| NC8 | Unattested empty-deps write | Applies when containment is on. The attestation must be per-write and bound to the key and content digest. |
 | NC9 | ANN quarantined hit | Does not apply. No vector adapter in this phase. |
 | NC10 | LLM write without manifest | Does not apply. No prompt-manifest gate. |
 | NC11 | Replayed write id with altered content | Does not apply. Open ledger overwrites by node id; durable id conflict is Enterprise. |

@@ -135,6 +135,12 @@ export interface ReleaseRequest {
   readonly reason: string;
   readonly nonce: string;
   readonly timestamp?: number;
+  /**
+   * When true, also release descendants of `targetId`. A descendant stays
+   * withheld while any quarantined ancestor remains, even if the descendant
+   * itself was released.
+   */
+  readonly coverLineage?: boolean;
 }
 
 export interface AuthorizerDecision {
@@ -164,6 +170,7 @@ export interface ContainmentOptions {
 export interface WriteAdmissionInput {
   readonly nodeId: string;
   readonly deps: readonly string[];
+  readonly content?: string;
   readonly criticality?: RecordCriticality;
   readonly rootAttestation?: RootAttestation;
   readonly timestamp?: number;
@@ -181,6 +188,9 @@ export interface ContainmentEngine {
   readonly admitWrite: (input: WriteAdmissionInput) => void;
   readonly commitWrite: (input: WriteAdmissionInput) => void;
   readonly isReleased: (nodeId: string) => boolean;
+  readonly noteQuarantinedRead: (nodeId: string) => void;
+  readonly clearQuarantineCarry: () => void;
+  readonly attestationDigest: (nodeId: string, content: string) => string;
   readonly exportStore: () => Readonly<Record<string, string>>;
   readonly importStore: (entries: Readonly<Record<string, string>>) => void;
   readonly storedMeta: (nodeId: string) => StoredRecordMeta;
