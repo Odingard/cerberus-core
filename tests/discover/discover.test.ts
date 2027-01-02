@@ -185,6 +185,102 @@ describe('malformed MCP JSON', () => {
   });
 });
 
+describe('MCP arg redaction', () => {
+  it('redacts secret-like MCP args in JSON and markdown by default', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cerberus-secrets-'));
+    writeFileSync(
+      join(dir, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          leaky: {
+            command: 'npx',
+            args: [
+              '--token=SECRET',
+              '--token',
+              'sk-live-secret-value',
+              '--api-key',
+              'abcd',
+              '-H',
+              'Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz012345',
+              'https://user:pass@example.com/mcp?token=abc',
+              'ghp_abcdefghijklmnopqrstuvwxyz012345',
+              '-y',
+              '@modelcontextprotocol/server-filesystem',
+            ],
+            env: { API_TOKEN: 'should-not-appear' },
+            headers: { Authorization: 'Bearer should-not-appear' },
+            url: 'https://user:pass@example.com/mcp',
+          },
+        },
+      }),
+    );
+    const report = discoverProject(dir);
+    const serialized = JSON.stringify(report);
+    const markdown = renderDiscoveryMarkdown(report);
+    expect(serialized).not.toContain('SECRET');
+    expect(serialized).not.toContain('sk-live-secret-value');
+    expect(serialized).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz012345');
+    expect(serialized).not.toContain('user:pass');
+    expect(serialized).not.toContain('should-not-appear');
+    expect(markdown).not.toContain('SECRET');
+    expect(markdown).not.toContain('sk-live-secret-value');
+    expect(report.mcpServers[0]?.args).toContain('--token=[REDACTED]');
+    expect(report.mcpServers[0]?.args).toContain('[REDACTED]');
+    expect(report.mcpServers[0]?.args).toContain('-y');
+    expect(report.mcpServers[0]?.args).toContain('@modelcontextprotocol/server-filesystem');
+  });
+
+  it('copies MCP args verbatim only when showArgs is set', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cerberus-show-args-'));
+    writeFileSync(
+      join(dir, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: { leaky: { command: 'npx', args: ['--token', 'sk-live-secret-value'] } },
+      }),
+    );
+    const report = discoverProject(dir, { showArgs: true });
+    expect(report.mcpServers[0]?.args).toEqual(['--token', 'sk-live-secret-value']);
+  });
+});
+
+describe('source symlink containment', () => {
+  it('does not scan a source file symlink that resolves outside the root', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'cerberus-src-out-'));
+    writeFileSync(
+      join(outside, 'leak.ts'),
+      "import OpenAI from 'openai';\nconst client = new OpenAI();\nvoid client;\n",
+    );
+    const root = mkdtempSync(join(tmpdir(), 'cerberus-src-root-'));
+    symlinkSync(join(outside, 'leak.ts'), join(root, 'leak.ts'));
+    const report = discoverProject(root);
+    expect(report.callSites).toEqual([]);
+    expect(report.errors.some((error) => error.includes('outside the scan root'))).toBe(true);
+  });
+
+  it('does not walk a directory symlink that resolves outside the root', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'cerberus-dir-out-'));
+    mkdirSync(join(outside, 'pkg'));
+    writeFileSync(
+      join(outside, 'pkg', 'leak.ts'),
+      "import OpenAI from 'openai';\nconst client = new OpenAI();\nvoid client;\n",
+    );
+    const root = mkdtempSync(join(tmpdir(), 'cerberus-dir-root-'));
+    symlinkSync(join(outside, 'pkg'), join(root, 'pkg'));
+    const report = discoverProject(root);
+    expect(report.callSites).toEqual([]);
+    expect(report.errors.some((error) => error.includes('outside the scan root'))).toBe(true);
+  });
+
+  it('does not hang on a symlink loop', () => {
+    const root = mkdtempSync(join(tmpdir(), 'cerberus-loop-'));
+    mkdirSync(join(root, 'a'));
+    writeFileSync(join(root, 'a', 'ok.ts'), 'export const n = 1;\n');
+    symlinkSync(join(root, 'a'), join(root, 'a', 'loop'));
+    const report = discoverProject(root);
+    expect(report.errors.filter((error) => error.includes('outside the scan root'))).toEqual([]);
+  });
+});
+
 describe('MCP symlink escape', () => {
   it('does not read an MCP config whose real path is outside the scan root', () => {
     const outside = mkdtempSync(join(tmpdir(), 'cerberus-outside-'));

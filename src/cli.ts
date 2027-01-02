@@ -15,10 +15,11 @@ export interface CliResult {
 
 function helpText(): string {
   return [
-    'Usage: cerberus discover [--root DIR] [--json PATH] [--markdown PATH] [--include-mcp-home]',
+    'Usage: cerberus discover [--root DIR] [--json PATH] [--markdown PATH] [--include-mcp-home] [--show-args]',
     '',
     'Statically scan a project for AI agents, tools, and MCP configs.',
     'Read-only: no network and no execution of project code.',
+    'MCP args are redacted by default. --show-args copies them verbatim and is unsafe.',
     '',
   ].join('\n');
 }
@@ -50,7 +51,8 @@ export function runCli(argv: readonly string[]): CliResult {
   const jsonPath = argValue(rest, '--json');
   const markdownPath = argValue(rest, '--markdown');
   const includeMcpHome = rest.includes('--include-mcp-home');
-  const report = discoverProject(root, { includeMcpHome });
+  const showArgs = rest.includes('--show-args');
+  const report = discoverProject(root, { includeMcpHome, showArgs });
   const json = `${JSON.stringify(report, null, 2)}\n`;
   const markdown = renderDiscoveryMarkdown(report);
 

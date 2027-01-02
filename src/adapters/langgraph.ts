@@ -24,7 +24,7 @@ import { withFrameworkToolDefinitions } from '../policy/framework-definitions.js
 import { sanitizeHandoff } from '../middleware/handoff.js';
 import type { HandoffResult } from '../middleware/handoff.js';
 import type { InspectOutputResult } from '../policy/inspect-output.js';
-import { throwIfBlocked } from './block.js';
+import { isBlockedToolResult, throwIfBlocked } from './block.js';
 import { loadLangGraphPeer } from './optional-peer.js';
 
 export { loadLangGraphPeer };
@@ -206,13 +206,20 @@ export function guardLangGraph(
             throw new Error(`[Cerberus] missing LangGraph executor for ${toolName}`);
           }
           const result = await executor(policyArgs(state));
-          throwIfBlocked(
-            result,
-            toolName,
-            `blocked LangGraph node transition ${name}`,
-            guarded.getLastOutcome(),
-            guarded.assessments,
-          );
+          if (isBlockedToolResult(result)) {
+            const outbound = outboundTools.includes(toolName);
+            const before = result.includes('before execution');
+            if (before || outbound) {
+              throwIfBlocked(
+                result,
+                toolName,
+                `blocked LangGraph node transition ${name}`,
+                guarded.getLastOutcome(),
+                guarded.assessments,
+              );
+            }
+            return live.getStore()?.output ?? state;
+          }
           return live.getStore()?.output ?? state;
         }),
     };

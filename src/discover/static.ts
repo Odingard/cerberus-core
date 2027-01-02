@@ -5,10 +5,11 @@
  * project code or opens a network connection.
  */
 
-import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { classifyTool } from '../middleware/auto-classify.js';
+import { redactMcpArgs, redactMcpCommand } from './redact.js';
 import type {
   DiscoveryCallSite,
   DiscoveryFramework,
@@ -278,9 +279,34 @@ function scanSourceFile(
   return { callSites, tools, errors };
 }
 
-function walkSources(root: string): string[] {
+function walkSources(root: string, errors: string[]): string[] {
   const out: string[] = [];
+  const visited = new Set<string>();
+
+  const contained = (candidate: string, kind: string): boolean => {
+    if (isInsideRoot(root, candidate)) {
+      return true;
+    }
+    errors.push(`${kind} ${candidate}: resolved path is outside the scan root`);
+    return false;
+  };
+
   const visit = (dir: string): void => {
+    if (!contained(dir, 'walk')) {
+      return;
+    }
+    let realDir: string;
+    try {
+      realDir = realpathSync(dir);
+    } catch {
+      errors.push(`walk ${dir}: cannot resolve`);
+      return;
+    }
+    if (visited.has(realDir)) {
+      return;
+    }
+    visited.add(realDir);
+
     let entries: string[];
     try {
       entries = readdirSync(dir);
@@ -296,18 +322,30 @@ function walkSources(root: string): string[] {
         }
       }
       const full = join(dir, entry);
+      let lst;
+      try {
+        lst = lstatSync(full);
+      } catch {
+        continue;
+      }
+      if (lst.isSymbolicLink() && !contained(full, 'symlink')) {
+        continue;
+      }
       let stats;
       try {
-        stats = statSync(full);
+        stats = lst.isSymbolicLink() ? statSync(full) : lst;
       } catch {
+        errors.push(`walk ${full}: broken symlink`);
         continue;
       }
       if (stats.isDirectory()) {
         if (!SKIP_DIRS.has(entry) && !entry.startsWith('.')) {
           visit(full);
         }
-      } else if (SOURCE_EXT.test(entry)) {
-        out.push(full);
+      } else if (stats.isFile() && SOURCE_EXT.test(entry)) {
+        if (contained(full, 'source')) {
+          out.push(full);
+        }
       }
     }
   };
@@ -322,7 +360,11 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value as Record<string, unknown>;
 }
 
-function parseMcpServers(raw: unknown, configPath: string): DiscoveryMcpServer[] {
+function parseMcpServers(
+  raw: unknown,
+  configPath: string,
+  showArgs: boolean,
+): DiscoveryMcpServer[] {
   const root = asRecord(raw);
   if (root === undefined) {
     return [];
@@ -335,13 +377,15 @@ function parseMcpServers(raw: unknown, configPath: string): DiscoveryMcpServer[]
       if (rec === undefined) {
         continue;
       }
+      const rawArgs = Array.isArray(rec['args'])
+        ? rec['args'].filter((item): item is string => typeof item === 'string')
+        : [];
+      const command = typeof rec['command'] === 'string' ? rec['command'] : null;
       servers.push({
         name,
         configPath,
-        command: typeof rec['command'] === 'string' ? rec['command'] : null,
-        args: Array.isArray(rec['args'])
-          ? rec['args'].filter((item): item is string => typeof item === 'string')
-          : [],
+        command: showArgs ? command : redactMcpCommand(command),
+        args: showArgs ? rawArgs : redactMcpArgs(rawArgs),
         toolCount: Array.isArray(rec['tools']) ? rec['tools'].length : null,
       });
     }
@@ -352,13 +396,15 @@ function parseMcpServers(raw: unknown, configPath: string): DiscoveryMcpServer[]
       if (rec === undefined) {
         continue;
       }
+      const rawArgs = Array.isArray(rec['args'])
+        ? rec['args'].filter((item): item is string => typeof item === 'string')
+        : [];
+      const command = typeof rec['command'] === 'string' ? rec['command'] : null;
       servers.push({
         name: typeof rec['name'] === 'string' ? rec['name'] : 'unknown',
         configPath,
-        command: typeof rec['command'] === 'string' ? rec['command'] : null,
-        args: Array.isArray(rec['args'])
-          ? rec['args'].filter((item): item is string => typeof item === 'string')
-          : [],
+        command: showArgs ? command : redactMcpCommand(command),
+        args: showArgs ? rawArgs : redactMcpArgs(rawArgs),
         toolCount: Array.isArray(rec['tools']) ? rec['tools'].length : null,
       });
     }
@@ -366,10 +412,10 @@ function parseMcpServers(raw: unknown, configPath: string): DiscoveryMcpServer[]
   return servers;
 }
 
-function readMcpFile(path: string, errors: string[]): DiscoveryMcpServer[] {
+function readMcpFile(path: string, errors: string[], showArgs: boolean): DiscoveryMcpServer[] {
   try {
     const raw: unknown = JSON.parse(readFileSync(path, 'utf8'));
-    return parseMcpServers(raw, path);
+    return parseMcpServers(raw, path, showArgs);
   } catch (cause) {
     errors.push(`mcp ${path}: ${cause instanceof Error ? cause.message : String(cause)}`);
     return [];
@@ -391,12 +437,15 @@ function findMcpConfigs(root: string, includeHome: boolean, errors: string[]): s
   for (const rel of MCP_CONFIG_LOCATIONS) {
     const path = join(root, rel);
     try {
-      if (statSync(path).isFile()) {
+      const lst = lstatSync(path);
+      if (lst.isFile() || lst.isSymbolicLink()) {
         if (!isInsideRoot(root, path)) {
           errors.push(`mcp ${path}: resolved path is outside the scan root`);
           continue;
         }
-        found.push(path);
+        if (statSync(path).isFile()) {
+          found.push(path);
+        }
       }
     } catch {
       // absent
@@ -468,6 +517,11 @@ function riskFlagsOf(
 
 export interface DiscoverOptions {
   readonly includeMcpHome?: boolean;
+  /**
+   * When true, MCP args are copied verbatim. Unsafe: inventories can contain
+   * tokens, passwords, and URL credentials. Default is redacted.
+   */
+  readonly showArgs?: boolean;
 }
 
 /** Statically scan `root` for agent frameworks, tools, MCP configs, and guard coverage. */
@@ -498,7 +552,7 @@ export function discoverProject(root: string, options: DiscoverOptions = {}): Di
     };
   }
 
-  for (const file of walkSources(resolved)) {
+  for (const file of walkSources(resolved, errors)) {
     const scanned = scanSourceFile(file, resolved);
     callSites.push(...scanned.callSites);
     tools.push(...scanned.tools);
@@ -507,7 +561,7 @@ export function discoverProject(root: string, options: DiscoverOptions = {}): Di
 
   const mcpServers: DiscoveryMcpServer[] = [];
   for (const cfg of findMcpConfigs(resolved, options.includeMcpHome === true, errors)) {
-    mcpServers.push(...readMcpFile(cfg, errors));
+    mcpServers.push(...readMcpFile(cfg, errors, options.showArgs === true));
   }
 
   const generatedAt = new Date().toISOString();

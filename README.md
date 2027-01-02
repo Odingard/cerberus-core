@@ -334,7 +334,7 @@ graph.destroy();
 npx cerberus discover --root . --json inventory.json --markdown inventory.md
 ```
 
-The JSON and markdown inventory lists call sites, tools, MCP servers, and risk flags for tools that look like a private read, an untrusted fetch, or an outbound send and are not wrapped by a Cerberus guard in the same file. Coverage is a same-file heuristic, matching the Python `cerberus_ai.discover` scanner: a guard call in another file does not mark the tool as wrapped.
+The JSON and markdown inventory lists call sites, tools, MCP servers, and risk flags for tools that look like a private read, an untrusted fetch, or an outbound send and are not wrapped by a Cerberus guard in the same file. Coverage is a same-file heuristic, matching the Python `cerberus_ai.discover` scanner: a guard call in another file does not mark the tool as wrapped. MCP command arguments are redacted by default. `--show-args` copies them verbatim and is unsafe. Source and MCP symlinks whose real path leaves the scan root are skipped.
 
 ### Python SDK
 
