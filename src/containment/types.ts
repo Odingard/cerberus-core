@@ -187,6 +187,7 @@ export interface ReadDecision {
 export interface ContainmentEngine {
   readonly enabled: true;
   readonly noteWrite: (input: WriteAdmissionInput) => void;
+  readonly beginWriteBudget: (nodeId: string) => void;
   readonly admitWrite: (input: WriteAdmissionInput) => void;
   readonly commitWrite: (input: WriteAdmissionInput) => void;
   readonly isReleased: (nodeId: string) => boolean;

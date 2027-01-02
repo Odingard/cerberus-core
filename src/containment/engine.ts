@@ -413,8 +413,12 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     );
   };
 
-  const admitWrite = (input: WriteAdmissionInput, resume = false): void => {
-    if (!resume || !writeStartedAt.has(input.nodeId)) {
+  const beginWriteBudget = (nodeId: string): void => {
+    writeStartedAt.set(nodeId, now());
+  };
+
+  const admitWrite = (input: WriteAdmissionInput): void => {
+    if (!writeStartedAt.has(input.nodeId)) {
       writeStartedAt.set(input.nodeId, now());
     }
     try {
@@ -489,7 +493,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
       writeStartedAt.delete(input.nodeId);
       refuseOverBudget(input.nodeId);
     }
-    admitWrite(input, true);
+    admitWrite(input);
     if (budgetExceeded(writeStartedAt.get(input.nodeId) ?? startedAt)) {
       writeStartedAt.delete(input.nodeId);
       refuseOverBudget(input.nodeId);
@@ -752,6 +756,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
   return {
     enabled: true,
     noteWrite,
+    beginWriteBudget,
     admitWrite,
     commitWrite,
     isReleased,

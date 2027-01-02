@@ -166,18 +166,7 @@ function finishCanonical(value: string): string {
   if (!ascii) {
     return value.replace(/[^\p{L}\p{N}]+/gu, '').toLocaleLowerCase('en-US');
   }
-  let out = '';
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code >= 48 && code <= 57) {
-      out += value[i];
-    } else if (code >= 65 && code <= 90) {
-      out += String.fromCharCode(code + 32);
-    } else if (code >= 97 && code <= 122) {
-      out += value[i];
-    }
-  }
-  return out;
+  return value.replace(/[^A-Za-z0-9]+/g, '').toLowerCase();
 }
 
 /** NFKC, confusable skeleton, strip zero-width/non-alphanumerics, then casefold. */
@@ -354,6 +343,10 @@ function isZlib(bytes: Buffer): boolean {
 const inflateCache = new Map<string, Buffer[]>();
 
 function tryDecompress(bytes: Buffer): Buffer[] {
+  const maybeBrotli = bytes.length >= 2 && bytes.length <= 256;
+  if (!isGzip(bytes) && !isZlib(bytes) && !maybeBrotli) {
+    return [];
+  }
   const cacheKey = bytes.toString('base64');
   const cached = inflateCache.get(cacheKey);
   if (cached !== undefined) {
@@ -757,7 +750,17 @@ function joinAlphabetRuns(
 }
 
 function isUriChar(char: string): boolean {
-  return /[A-Za-z0-9%._~-]/.test(char);
+  const code = char.charCodeAt(0);
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 37 ||
+    code === 45 ||
+    code === 46 ||
+    code === 95 ||
+    code === 126
+  );
 }
 
 function extractCandidateRuns(content: string): { runs: string[]; incomplete: boolean } {
@@ -781,8 +784,16 @@ function extractCandidateRuns(content: string): { runs: string[]; incomplete: bo
         }
       }
     }
-    for (const run of joinAlphabetRuns(source, isHexChar, MIN_ENCODED_RUN)) {
-      runs.add(run);
+    let base64Only = source.length > 0;
+    for (let i = 0; i < source.length && base64Only; i++) {
+      if (!isBase64Char(source[i] ?? '')) {
+        base64Only = false;
+      }
+    }
+    if (!base64Only) {
+      for (const run of joinAlphabetRuns(source, isHexChar, MIN_ENCODED_RUN)) {
+        runs.add(run);
+      }
     }
     for (const run of joinAlphabetRuns(source, isUriChar, MIN_ENCODED_RUN)) {
       if (run.includes('%')) {
@@ -849,6 +860,15 @@ function containsDistinctiveMarker(candidate: string, quarantined: string): bool
   return isDistinctiveToken(candidate) && quarantined.includes(candidate);
 }
 
+function shingleHash(value: string, start: number): number {
+  let hash = 2166136261;
+  for (let i = 0; i < SHINGLE_SIZE; i++) {
+    hash ^= value.charCodeAt(start + i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
 function shingles(value: string): Set<string> {
   const out = new Set<string>();
   if (value.length < SHINGLE_SIZE) {
@@ -858,6 +878,32 @@ function shingles(value: string): Set<string> {
     out.add(value.slice(i, i + SHINGLE_SIZE));
   }
   return out;
+}
+
+function shingleHashes(values: ReadonlySet<string>): Set<number> {
+  const out = new Set<number>();
+  for (const value of values) {
+    if (value.length >= SHINGLE_SIZE) {
+      out.add(shingleHash(value, 0));
+    }
+  }
+  return out;
+}
+
+function formSharesShingle(
+  form: string,
+  quarantinedShingles: ReadonlySet<string>,
+  hashes: ReadonlySet<number>,
+): boolean {
+  for (let i = 0; i <= form.length - SHINGLE_SIZE; i++) {
+    if (!hashes.has(shingleHash(form, i))) {
+      continue;
+    }
+    if (quarantinedShingles.has(form.slice(i, i + SHINGLE_SIZE))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function formsMatchPrepared(
@@ -886,7 +932,11 @@ function formsMatchPrepared(
   let shared = 0;
   if (candidate.length > 64 * 1024) {
     const seen = new Set<string>();
+    const hashes = shingleHashes(quarantinedShingles);
     for (let i = 0; i <= candidate.length - SHINGLE_SIZE; i++) {
+      if (!hashes.has(shingleHash(candidate, i))) {
+        continue;
+      }
       const shingle = candidate.slice(i, i + SHINGLE_SIZE);
       if (quarantinedShingles.has(shingle) && !seen.has(shingle)) {
         shared += 1;
@@ -1725,6 +1775,7 @@ export function expandedMatchesPrepared(
       union.add(shingle);
     }
   }
+  const unionHashes = shingleHashes(union);
   const candidates = [...left.forms];
   for (const form of left.forms) {
     if (form.length > 8192 && !/^[0-9a-f]+$/.test(form) && /[013457@$]/.test(form)) {
@@ -1744,14 +1795,7 @@ export function expandedMatchesPrepared(
         continue;
       }
     } else if (form.length >= SHINGLE_SIZE) {
-      let shares = false;
-      for (let i = 0; i <= form.length - SHINGLE_SIZE; i++) {
-        if (union.has(form.slice(i, i + SHINGLE_SIZE))) {
-          shares = true;
-          break;
-        }
-      }
-      if (!shares) {
+      if (!formSharesShingle(form, union, unionHashes)) {
         continue;
       }
     }
