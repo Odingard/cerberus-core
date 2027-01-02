@@ -18,7 +18,12 @@ follows [Semantic Versioning](https://semver.org/).
   network schemes with a payload such as `javascript:alert(1)`) stay
   blocked when they target a disallowed scheme or private address.
   Candidates are WHATWG-preprocessed first so tab, LF, or CR inside a
-  scheme cannot skip inspection.
+  scheme cannot skip inspection. Embedded denied schemes such as
+  `javascript:` and `vbscript:` are extracted from large content,
+  including when whitespace or a tab follows the colon. A `word:` label
+  is exempt only when the next token has no path character after
+  decoding. `file: etc/passwd` is checked as a destination. `file: passwd`
+  remains an accepted residual prose label.
 
 ### Added
 

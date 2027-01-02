@@ -214,6 +214,14 @@ function allowedAdapterDiff(
   return path === 'langgraph' && (entry.value === 'File:' || entry.value === 'FILE:');
 }
 
+function tightenedJavascriptDeny(
+  entry: DifferentialCase,
+  main: 'allow' | 'deny',
+  head: 'allow' | 'deny',
+): boolean {
+  return main === 'allow' && head === 'deny' && /javascript:/iu.test(entry.value);
+}
+
 describe('SSRF adapter differential against main', () => {
   it('matches main on LangGraph and CrewAI paths except benign File: content', async () => {
     const cases = loadJson<DifferentialCase[]>('ssrf-main-differential.json');
@@ -251,6 +259,9 @@ describe('SSRF adapter differential against main', () => {
             continue;
           }
           if (allowedAdapterDiff(entry, path, main[path], head[path])) {
+            continue;
+          }
+          if (tightenedJavascriptDeny(entry, main[path], head[path])) {
             continue;
           }
           unexpected.push(

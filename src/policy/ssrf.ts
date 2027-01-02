@@ -16,9 +16,25 @@ import { walkArguments } from './walk.js';
 const URL_ARG_KEY_RE =
   /^(?:url|uri|href|endpoint|host|hostname|dest|destination|target|link|callback|webhook|proxy|fetch)$/i;
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
-const NETWORK_SCHEME_RE =
-  /^(?:https?|wss?|ftps?|file|gopher|dict|data|javascript|vbscript|mailto):/i;
+const NETWORK_SCHEMES = [
+  'https',
+  'http',
+  'wss',
+  'ws',
+  'ftps',
+  'ftp',
+  'file',
+  'gopher',
+  'dict',
+  'data',
+  'javascript',
+  'vbscript',
+  'mailto',
+] as const;
 const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'data:']);
+const DENIED_SCHEMES = NETWORK_SCHEMES.filter((scheme) => !ALLOWED_SCHEMES.has(`${scheme}:`));
+const EMBEDDED_SCHEMES = [...DENIED_SCHEMES, 'data', 'https', 'http', 'wss', 'ws'] as const;
+const NETWORK_SCHEME_RE = new RegExp(`^(?:${NETWORK_SCHEMES.join('|')}):`, 'i');
 const FETCH_TOOL_RE =
   /(?:http|fetch|request|webhook|curl|browse|navigate|url|download|proxy|get[_-]?url|open[_-]?url)/i;
 const SEARCH_TOOL_RE = /(?:search|query|lookup|docs)/i;
@@ -31,7 +47,16 @@ const LOCALHOST_NAMES = new Set([
   'ip6-localhost',
   'ip6-loopback',
 ]);
-const EMBEDDED_URL_RE = /(?:(?:https?|wss?|ftps?|file|gopher|dict):[^\s"'<>]*|\/\/[^\s"'<>]+)/gi;
+const EMBEDDED_URL_RE = new RegExp(
+  `(?:(?:${EMBEDDED_SCHEMES.join('|')}):[\\s]*[^\\s"'<>]*|\\/\\/[^\\s"'<>]+)`,
+  'gi',
+);
+const EMBEDDED_CONTENT_URL_RE = new RegExp(
+  `(?:(?<![A-Za-z+._-])(?:${EMBEDDED_SCHEMES.join('|')}):[\\s]*[^\\s"'<>]*|\\/\\/[^\\s"'<>]+)`,
+  'gi',
+);
+const PATH_SEPARATOR_RE = /[/\\\u2044\u2215\u29f8\uff0f\uff3c]/u;
+const ENCODED_PATH_RE = /%(?:2f|5c|2e)/iu;
 const MAX_DECODE_ROUNDS = 3;
 
 export interface SsrfInspection {
@@ -417,11 +442,7 @@ function firstSchemeWord(rest: string): string | undefined {
 function wordLooksLikeHostOrPath(word: string): boolean {
   const decoded = decodeRepeated(word);
   for (const candidate of [word, decoded]) {
-    if (
-      candidate.startsWith('/') ||
-      candidate.startsWith('\\') ||
-      candidate.toLowerCase().startsWith('%2')
-    ) {
+    if (tokenHasPathCharacter(candidate)) {
       return true;
     }
     const host = candidate.replace(/[/?#].*$/u, '');
@@ -445,14 +466,55 @@ function wordLooksLikeHostOrPath(word: string): boolean {
  * Content-only exemption: scheme followed by whitespace and a word that is
  * not a host or path. Destination-typed values never use this exemption.
  */
+function tokenHasPathCharacter(token: string): boolean {
+  const decoded = decodeRepeated(token);
+  for (const candidate of [token, decoded]) {
+    const normalized = candidate.normalize('NFKC');
+    if (normalized.startsWith('/*')) {
+      continue;
+    }
+    if (
+      PATH_SEPARATOR_RE.test(normalized) ||
+      ENCODED_PATH_RE.test(candidate) ||
+      normalized.startsWith('~') ||
+      normalized.startsWith('.')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isContentProseExemption(value: string): boolean {
   const prepared = preprocessWhatwgUrl(decodeRepeated(preprocessWhatwgUrl(value)));
   const match = /^([a-z][a-z0-9+.-]*):(.*)$/iu.exec(prepared);
   if (match === null) {
     return false;
   }
-  const word = firstSchemeWord(match[2] ?? '');
-  if (word === undefined || !/^[A-Za-z][A-Za-z0-9._-]*$/u.test(word)) {
+  const scheme = `${(match[1] ?? '').toLowerCase()}:`;
+  const rest = match[2] ?? '';
+  const rawWord = firstSchemeWord(rest) ?? /^(\S+)/u.exec(rest)?.[1] ?? undefined;
+  if (rawWord === undefined) {
+    return false;
+  }
+  const word = rawWord.replace(/["'`,()}\]]+$/u, '');
+  if (tokenHasPathCharacter(word)) {
+    return false;
+  }
+  if (word.length === 0) {
+    return scheme === 'file:';
+  }
+  if (scheme === 'javascript:' || scheme === 'vbscript:') {
+    return false;
+  }
+  if (scheme === 'file:') {
+    const host = word.replace(/[/?#].*$/u, '');
+    if (/^\d+$/u.test(host)) {
+      return true;
+    }
+    return !wordLooksLikeHostOrPath(word);
+  }
+  if (!/^[A-Za-z][A-Za-z0-9._-]*$/u.test(word)) {
     return false;
   }
   return !wordLooksLikeHostOrPath(word);
@@ -729,11 +791,7 @@ function isEmbeddedContentExemption(value: string): boolean {
 function continuationLooksLikeHostOrPath(word: string): boolean {
   const decoded = decodeRepeated(word);
   for (const candidate of [word, decoded]) {
-    if (
-      candidate.startsWith('/') ||
-      candidate.startsWith('\\') ||
-      candidate.toLowerCase().startsWith('%2')
-    ) {
+    if (tokenHasPathCharacter(candidate)) {
       return true;
     }
     const host = candidate.replace(/[/?#].*$/u, '');
@@ -766,8 +824,9 @@ function extractEmbeddedUrls(text: string, out: string[], allowContentExemption 
   if (!text.includes(':') && !text.includes('//') && !/[\t\n\r]/u.test(text)) {
     return;
   }
+  const pattern = allowContentExemption ? EMBEDDED_CONTENT_URL_RE : EMBEDDED_URL_RE;
   for (const source of [text, preprocessWhatwgUrl(text)]) {
-    for (const match of source.matchAll(EMBEDDED_URL_RE)) {
+    for (const match of source.matchAll(pattern)) {
       const candidate = match[0] ?? '';
       if (candidate.length === 0) {
         continue;
@@ -812,7 +871,12 @@ function targetIsDestinationTyped(
   const needle = cachedPreprocess(args, target);
   if (schema !== undefined) {
     for (const destination of destinationsFromSchema(args, schema)) {
-      if (destination === target || cachedPreprocess(args, destination) === needle) {
+      if (
+        destination === target ||
+        cachedPreprocess(args, destination) === needle ||
+        destination.includes(target) ||
+        cachedPreprocess(args, destination).includes(needle)
+      ) {
         return true;
       }
     }
@@ -821,11 +885,16 @@ function targetIsDestinationTyped(
     if (typeof entry.value !== 'string') {
       continue;
     }
-    if (entry.value !== target && cachedPreprocess(args, entry.value) !== needle) {
+    const role = schemaRole(schema, entry.key);
+    if (role !== 'destination' && !URL_ARG_KEY_RE.test(entry.key)) {
       continue;
     }
-    const role = schemaRole(schema, entry.key);
-    if (role === 'destination' || URL_ARG_KEY_RE.test(entry.key)) {
+    if (
+      entry.value === target ||
+      cachedPreprocess(args, entry.value) === needle ||
+      entry.value.includes(target) ||
+      cachedPreprocess(args, entry.value).includes(needle)
+    ) {
       return true;
     }
   }

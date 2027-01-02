@@ -574,9 +574,13 @@ controls and spaces are stripped, and every ASCII tab, LF, and CR is
 removed. The result is parsed with the WHATWG `URL` parser, including
 lenient forms such as `http:/127.0.0.1/` and protocol-relative
 `//127.0.0.1/`. In memory and content arguments, a scheme followed by
-whitespace and a word that is not a host or path (`File: typescript.js`,
-`Error:`, `Note:`) is not a URL. Destination-typed arguments are
-inspected the same way as on main. HTTP-capable signals win over
+whitespace and a following token is not a URL only when that token has
+no path character after decoding: no `/` or `\`, no percent-encoded or
+confusable separator, and no leading `~`, `.` or `..`. `File: typescript.js`
+and `file: passwd` still land. `file: passwd` is an accepted residual: it
+is a prose label, and no directory is reached through it. A token with a
+path character, such as `file: etc/passwd`, is checked as a destination.
+Destination-typed arguments are inspected the same way as on main. HTTP-capable signals win over
 messaging names: if the tool name or declaration has `fetch`, `http`,
 `request`, `browse`,
 `navigate`, `download`, `webhook`, `curl`, `get_url`, or `open_url`,
