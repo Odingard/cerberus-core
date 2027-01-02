@@ -19,6 +19,64 @@ export const KNOWN_MCP_RUNNERS = [
 
 const COMMON_BOOLEAN_FLAGS = new Set(['-y', '--yes', '-h', '--help', '--verbose', '--quiet', '-q']);
 
+/**
+ * Common MCP and runner option names that may be printed. Any other flag
+ * name is redacted, including short plain names that are not secret-shaped.
+ */
+const COMMON_MCP_FLAGS = new Set([
+  '-y',
+  '--yes',
+  '-h',
+  '--help',
+  '-v',
+  '--verbose',
+  '--version',
+  '-q',
+  '--quiet',
+  '--debug',
+  '--port',
+  '--host',
+  '--config',
+  '--token',
+  '--api-key',
+  '--transport',
+  '--stdio',
+  '--read-only',
+  '--log-level',
+  '--name',
+  '--env',
+  '--header',
+  '--headers',
+  '--url',
+  '--timeout',
+  '--output',
+  '--input',
+  '--format',
+  '--json',
+  '--directory',
+  '--root',
+  '--path',
+  '--file',
+  '--workspace',
+  '--project',
+  '--profile',
+  '--region',
+  '--endpoint',
+  '--model',
+  '--tools',
+  '--server',
+  '--listen',
+  '--bind',
+  '--auth',
+  '--username',
+  '--user',
+  '--password',
+  '--scope',
+  '--mount',
+  '--volume',
+  '--network',
+]);
+
 /** Per-runner flags. Unknown flags fail closed instead of guessing arity. */
 const RUNNER_BOOLEAN_FLAGS: Record<string, ReadonlySet<string>> = {
   npx: new Set([...COMMON_BOOLEAN_FLAGS, '-v']),
@@ -144,25 +202,25 @@ function flagName(arg: string): string {
   return eq === -1 ? arg : arg.slice(0, eq);
 }
 
-const PLAIN_OPTION = /^--[a-z][a-z0-9-]{0,31}$/;
 const GLUED_SHORT_FLAG = /^-([A-Za-z])(.+)$/;
 
 function knownFlag(runner: string | undefined, flag: string): boolean {
   return flagRole(runner, flag) !== 'unknown';
 }
 
+function allowlistedFlag(runner: string | undefined, flag: string): boolean {
+  return knownFlag(runner, flag) || COMMON_MCP_FLAGS.has(flag);
+}
+
 /** Flag text safe to print, or null when the whole token must be redacted. */
 function printableFlag(runner: string | undefined, token: string): string | null {
   const name = flagName(token);
-  if (knownFlag(runner, name)) {
+  if (allowlistedFlag(runner, name)) {
     return token.includes('=') ? `${name}=${REDACTED}` : name;
   }
   const glued = GLUED_SHORT_FLAG.exec(token);
   if (glued !== null && !token.startsWith('--')) {
-    return `-${glued[1]}${REDACTED}`;
-  }
-  if (PLAIN_OPTION.test(name) && !looksLikeSecret(name)) {
-    return token.includes('=') ? `${name}=${REDACTED}` : name;
+    return `-${glued[1]}`;
   }
   return null;
 }

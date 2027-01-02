@@ -763,11 +763,7 @@ describe('MCP arg redaction', () => {
         },
       }),
     );
-    expect(discoverProject(glued).mcpServers[0]?.args).toEqual([
-      'run',
-      `-e${'[REDACTED]'}`,
-      'mcp/image',
-    ]);
+    expect(discoverProject(glued).mcpServers[0]?.args).toEqual(['run', '-e', 'mcp/image']);
   });
 
   it('redacts reviewer flag-name secrets from an installed npm pack', () => {
@@ -833,6 +829,95 @@ describe('MCP arg redaction', () => {
       expect(proc.stdout).not.toContain(secret);
     }
   }, 180_000);
+
+  it('redacts short plain flag names that are not on the option allowlist', () => {
+    const cases: ReadonlyArray<{ command: string; args: readonly string[]; secret: string }> = [
+      { command: 'npx', args: ['--hunter2', 'docs-mcp'], secret: '--hunter2' },
+      { command: 'npx', args: ['--s3cr3t', 'docs-mcp'], secret: '--s3cr3t' },
+      { command: 'npx', args: ['--passw0rd', 'docs-mcp'], secret: '--passw0rd' },
+      { command: 'npx', args: ['--token-hunter2', 'docs-mcp'], secret: '--token-hunter2' },
+      { command: 'npx --hunter2 docs-mcp', args: [], secret: '--hunter2' },
+      { command: 'npx --s3cr3t docs-mcp', args: [], secret: '--s3cr3t' },
+      { command: 'npx --passw0rd docs-mcp', args: [], secret: '--passw0rd' },
+      { command: 'npx --token-hunter2 docs-mcp', args: [], secret: '--token-hunter2' },
+    ];
+    for (const fixture of cases) {
+      const dir = mkdtempSync(join(tmpdir(), 'cerberus-plain-flag-'));
+      writeFileSync(
+        join(dir, '.mcp.json'),
+        JSON.stringify({
+          mcpServers: { s: { command: fixture.command, args: fixture.args } },
+        }),
+      );
+      const report = discoverProject(dir);
+      const serialized = JSON.stringify(report);
+      const markdown = renderDiscoveryMarkdown(report);
+      const cli = cliDiscover(dir);
+      expect(serialized).not.toContain(fixture.secret);
+      expect(markdown).not.toContain(fixture.secret);
+      expect(cli).not.toContain(fixture.secret);
+    }
+  });
+
+  it('keeps allowlisted runner and common flag names', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cerberus-kept-flags-'));
+    writeFileSync(
+      join(dir, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          npx: {
+            command: 'npx',
+            args: [
+              '-y',
+              '--verbose',
+              '--package',
+              'docs-mcp',
+              '--token',
+              'secret-value',
+              '--api-key',
+              'secret-value',
+            ],
+          },
+          docker: {
+            command: 'docker',
+            args: ['run', '--rm', '-it', '-e', 'API_TOKEN', 'mcp/image'],
+          },
+        },
+      }),
+    );
+    const report = discoverProject(dir);
+    const byName = Object.fromEntries(
+      report.mcpServers.map((server) => [server.name, server.args]),
+    );
+    expect(byName['npx']).toEqual([
+      '-y',
+      '--verbose',
+      '--package',
+      'docs-mcp',
+      '--token',
+      '[REDACTED]',
+      '--api-key',
+      '[REDACTED]',
+    ]);
+    expect(byName['docker']).toEqual(['run', '--rm', '-it', '-e', '[REDACTED]', 'mcp/image']);
+    const serialized = JSON.stringify(report);
+    const markdown = renderDiscoveryMarkdown(report);
+    const cli = cliDiscover(dir);
+    for (const flag of [
+      '-y',
+      '--token',
+      '--api-key',
+      '--package',
+      '--rm',
+      '-it',
+      '-e',
+      '--verbose',
+    ]) {
+      expect(serialized).toContain(flag);
+      expect(markdown).toContain(flag);
+      expect(cli).toContain(flag);
+    }
+  });
 
   it('copies MCP args verbatim only when showArgs is set', () => {
     const dir = mkdtempSync(join(tmpdir(), 'cerberus-show-args-'));

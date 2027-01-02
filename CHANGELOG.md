@@ -25,8 +25,8 @@ follows [Semantic Versioning](https://semver.org/).
   of agent frameworks, tools, MCP configs, and unguarded trifecta-role tools.
   MCP command and argument output prints the command basename, flag names,
   and one launched package after a known runner. The launched slot is
-  secret-checked, and flag names print only when they are known or short
-  plain options. Other positionals are `[REDACTED]` or `[path]`. URL
+  secret-checked, and flag names print only when they are in the runner
+  table or the common option list. Other positionals are `[REDACTED]` or `[path]`. URL
   userinfo, query values, env assignments, and other config strings are omitted.
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
