@@ -18,7 +18,6 @@ import type {
   RedactionConfig,
   RedactionRecord,
 } from './types.js';
-import { walkArguments } from './walk.js';
 import type { CerberusConfig } from '../types/config.js';
 
 export const DEFAULT_REDACTABLE_ENTITIES: readonly RedactableEntityType[] = [
@@ -97,17 +96,15 @@ function destinationMatches(destination: string, ruleDestination: string): boole
 }
 
 function matchingRule(
-  destinations: readonly string[],
+  destination: string,
   config: RedactionConfig | undefined,
 ): DestinationRedactionRule | undefined {
-  if (config?.destinations === undefined || destinations.length === 0) {
+  if (config?.destinations === undefined) {
     return undefined;
   }
-  for (const destination of destinations) {
-    for (const rule of config.destinations) {
-      if (destinationMatches(destination, rule.destination)) {
-        return rule;
-      }
+  for (const rule of config.destinations) {
+    if (destinationMatches(destination, rule.destination)) {
+      return rule;
     }
   }
   return undefined;
@@ -126,6 +123,24 @@ function destinationAllowlisted(destinations: readonly string[], config: Cerberu
   );
 }
 
+function typesForOneDestination(
+  destination: string,
+  config: CerberusConfig,
+  enabled: ReadonlySet<RedactableEntityType>,
+): ReadonlySet<RedactableEntityType> {
+  const redaction = config.policy?.redaction;
+  const rule = matchingRule(destination, redaction);
+  if (rule !== undefined) {
+    const allowed = new Set(rule.allow ?? []);
+    const requested = rule.entities ?? [...enabled];
+    return new Set(requested.filter((type) => enabled.has(type) && !allowed.has(type)));
+  }
+  if (destinationAllowlisted([destination], config)) {
+    return new Set();
+  }
+  return enabled;
+}
+
 function typesForDestination(
   destinations: readonly string[],
   config: CerberusConfig,
@@ -135,16 +150,16 @@ function typesForDestination(
     return undefined;
   }
   const enabled = enabledEntities(redaction);
-  const rule = matchingRule(destinations, redaction);
-  if (rule !== undefined) {
-    const allowed = new Set(rule.allow ?? []);
-    const requested = rule.entities ?? [...enabled];
-    return new Set(requested.filter((type) => enabled.has(type) && !allowed.has(type)));
+  if (destinations.length === 0) {
+    return enabled;
   }
-  if (destinationAllowlisted(destinations, config)) {
-    return new Set();
+  const union = new Set<RedactableEntityType>();
+  for (const destination of destinations) {
+    for (const type of typesForOneDestination(destination, config, enabled)) {
+      union.add(type);
+    }
   }
-  return enabled;
+  return union;
 }
 
 function customerVisibleFieldNames(toolName: string, config: CerberusConfig): ReadonlySet<string> {
@@ -178,16 +193,14 @@ function customerVisibleValue(
   destinations: readonly string[],
 ): boolean {
   const recipients = destinations.map((entry) => entry.trim().toLowerCase());
-  const lower = value.trim().toLowerCase();
-  for (const record of session.trustedCustomerRecords) {
-    if (!recipients.includes(record.email)) {
-      continue;
-    }
-    if (record.values.some((entry) => entry.toLowerCase() === lower)) {
-      return true;
-    }
+  if (recipients.length === 0) {
+    return false;
   }
-  return false;
+  const lower = value.trim().toLowerCase();
+  return recipients.every((recipient) => {
+    const record = session.trustedCustomerRecords.find((entry) => entry.email === recipient);
+    return record !== undefined && record.values.some((entry) => entry.toLowerCase() === lower);
+  });
 }
 
 function collectRegexSpans(
@@ -247,7 +260,31 @@ interface SessionValueSource {
   readonly detectedSecrets: ReadonlySet<string>;
 }
 
-function collectSessionSpans(text: string, session: SessionValueSource, out: Span[]): void {
+function namedTypesIn(text: string): ReadonlySet<RedactableEntityType> {
+  const spans: Span[] = [];
+  collectRegexSpans(text, SSN_RE, 'ssn', spans);
+  collectRegexSpans(text, CARD_RE, 'card_number', spans);
+  collectRegexSpans(text, EMAIL_RE, 'email', spans);
+  collectRegexSpans(text, IBAN_RE, 'iban', spans);
+  collectRegexSpans(text, PHONE_RE, 'phone', spans);
+  collectSecretSpans(text, spans);
+  return new Set(spans.map((span) => span.type));
+}
+
+function sessionMatchExempt(raw: string, types: ReadonlySet<RedactableEntityType>): boolean {
+  const named = namedTypesIn(raw);
+  if (named.size === 0) {
+    return false;
+  }
+  return [...named].every((type) => !types.has(type));
+}
+
+function collectSessionSpans(
+  text: string,
+  session: SessionValueSource,
+  types: ReadonlySet<RedactableEntityType>,
+  out: Span[],
+): void {
   const lower = text.toLowerCase();
   const values = new Set<string>([
     ...session.privateValues,
@@ -265,7 +302,10 @@ function collectSessionSpans(text: string, session: SessionValueSource, out: Spa
       if (index < 0) {
         break;
       }
-      out.push({ start: index, end: index + needle.length, type: 'session_private' });
+      const raw = text.slice(index, index + needle.length);
+      if (!sessionMatchExempt(raw, types)) {
+        out.push({ start: index, end: index + needle.length, type: 'session_private' });
+      }
       from = index + needle.length;
     }
     const digits = needle.replace(/\D/g, '');
@@ -276,11 +316,13 @@ function collectSessionSpans(text: string, session: SessionValueSource, out: Spa
         const formatted = new RegExp(digits.split('').join('\\D*'), 'g');
         let match = formatted.exec(text);
         while (match !== null) {
-          out.push({
-            start: match.index,
-            end: match.index + match[0].length,
-            type: 'session_private',
-          });
+          if (!sessionMatchExempt(match[0], types)) {
+            out.push({
+              start: match.index,
+              end: match.index + match[0].length,
+              type: 'session_private',
+            });
+          }
           match = formatted.exec(text);
         }
       }
@@ -326,7 +368,7 @@ function spansForText(
     collectSecretSpans(text, spans);
   }
   if (types.has('session_private')) {
-    collectSessionSpans(text, session, spans);
+    collectSessionSpans(text, session, types, spans);
   }
   return mergeSpans(spans);
 }
@@ -360,34 +402,99 @@ function cloneValue(value: unknown): unknown {
   return value;
 }
 
-function setAtPath(root: Record<string, unknown>, path: string, value: unknown): void {
-  const parts: Array<string | number> = [];
-  const pattern = /([^[.\]]+)|\[(\d+)\]/g;
-  let match = pattern.exec(path);
-  while (match !== null) {
-    if (match[1] !== undefined) {
-      parts.push(match[1]);
-    } else if (match[2] !== undefined) {
-      parts.push(Number(match[2]));
+function maskScalar(
+  value: string | number,
+  path: string,
+  key: string,
+  input: RedactionPlanInput,
+  types: ReadonlySet<RedactableEntityType>,
+  token: string,
+  visibleFields: ReadonlySet<string>,
+  redactions: RedactionRecord[],
+): string | number {
+  if (isDestinationPath(input.toolName, path, key, input.config)) {
+    return value;
+  }
+  const text = String(value);
+  if (
+    visibleFields.has(pathLeaf(path)) &&
+    customerVisibleValue(text, input.session, input.destinations)
+  ) {
+    return value;
+  }
+  if (customerVisibleValue(text, input.session, input.destinations)) {
+    return value;
+  }
+  const spans = spansForText(text, types, input.session).filter((span) => {
+    const raw = text.slice(span.start, span.end);
+    return !customerVisibleValue(raw, input.session, input.destinations);
+  });
+  if (spans.length === 0) {
+    return value;
+  }
+  const seen = new Set<string>();
+  for (const span of spans) {
+    const recordKey = `${span.type}:${path}`;
+    if (seen.has(recordKey)) {
+      continue;
     }
-    match = pattern.exec(path);
+    seen.add(recordKey);
+    redactions.push({ type: span.type, path });
   }
-  if (parts.length === 0) {
-    return;
+  return applySpans(text, spans, token);
+}
+
+function maskValue(
+  value: unknown,
+  path: string,
+  key: string,
+  input: RedactionPlanInput,
+  types: ReadonlySet<RedactableEntityType>,
+  token: string,
+  visibleFields: ReadonlySet<string>,
+  redactions: RedactionRecord[],
+  depth: number,
+): unknown {
+  if (depth > 8) {
+    return value;
   }
-  let current: unknown = root;
-  for (let i = 0; i < parts.length - 1; i += 1) {
-    const part = parts[i];
-    if (part === undefined || current === null || typeof current !== 'object') {
-      return;
+  if (typeof value === 'string' || typeof value === 'number') {
+    return maskScalar(value, path, key, input, types, token, visibleFields, redactions);
+  }
+  if (Array.isArray(value)) {
+    return value.map((entry, index) =>
+      maskValue(
+        entry,
+        `${path}[${String(index)}]`,
+        key,
+        input,
+        types,
+        token,
+        visibleFields,
+        redactions,
+        depth + 1,
+      ),
+    );
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
+      const childPath = path.length === 0 ? childKey : `${path}.${childKey}`;
+      out[childKey] = maskValue(
+        child,
+        childPath,
+        childKey,
+        input,
+        types,
+        token,
+        visibleFields,
+        redactions,
+        depth + 1,
+      );
     }
-    current = (current as Record<string | number, unknown>)[part];
+    return out;
   }
-  const last = parts[parts.length - 1];
-  if (last === undefined || current === null || typeof current !== 'object') {
-    return;
-  }
-  (current as Record<string | number, unknown>)[last] = value;
+  return value;
 }
 
 /**
@@ -401,47 +508,19 @@ export function planArgumentRedaction(input: RedactionPlanInput): RedactionPlan 
   }
   const token = input.config.policy?.redaction?.maskToken ?? 'REDACTED';
   const visibleFields = customerVisibleFieldNames(input.toolName, input.config);
-  const cloned = cloneValue(input.args) as Record<string, unknown>;
   const redactions: RedactionRecord[] = [];
-
-  for (const entry of walkArguments(input.args)) {
-    if (typeof entry.value !== 'string' && typeof entry.value !== 'number') {
-      continue;
-    }
-    if (isDestinationPath(input.toolName, entry.path, entry.key, input.config)) {
-      continue;
-    }
-    const text = String(entry.value);
-    if (
-      visibleFields.has(pathLeaf(entry.path)) &&
-      customerVisibleValue(text, input.session, input.destinations)
-    ) {
-      continue;
-    }
-    if (customerVisibleValue(text, input.session, input.destinations)) {
-      continue;
-    }
-    const spans = spansForText(text, types, input.session).filter((span) => {
-      const raw = text.slice(span.start, span.end);
-      return !customerVisibleValue(raw, input.session, input.destinations);
-    });
-    if (spans.length === 0) {
-      continue;
-    }
-    const masked = applySpans(text, spans, token);
-    setAtPath(cloned, entry.path, typeof entry.value === 'number' ? masked : masked);
-    const seen = new Set<string>();
-    for (const span of spans) {
-      const key = `${span.type}:${entry.path}`;
-      if (seen.has(key)) {
-        continue;
-      }
-      seen.add(key);
-      redactions.push({ type: span.type, path: entry.path });
-    }
-  }
-
-  return { arguments: cloned, redactions };
+  const masked = maskValue(
+    cloneValue(input.args),
+    '',
+    '',
+    input,
+    types,
+    token,
+    visibleFields,
+    redactions,
+    0,
+  );
+  return { arguments: masked as Record<string, unknown>, redactions };
 }
 
 /** Mask redactable entities in a free-form string. Used by tests and helpers. */

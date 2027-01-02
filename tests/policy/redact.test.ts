@@ -180,6 +180,58 @@ describe('destination rules and allowlists', () => {
       config,
     });
     expect(String(processorPlan.arguments['body'])).toContain('4111111111111111');
+    const recorded = sessionWithPrivate(['4111111111111111']);
+    const recordedPlan = planArgumentRedaction({
+      toolName: 'chargeCard',
+      args: { to: 'https://api.stripe.com/v1/charges', body: 'card 4111111111111111' },
+      destinations: ['https://api.stripe.com/v1/charges'],
+      session: recorded,
+      config,
+    });
+    expect(String(recordedPlan.arguments['body'])).toContain('4111111111111111');
+  });
+
+  it('masks array strings and keys that contain dots', () => {
+    const session = sessionWithPrivate(['123-45-6789']);
+    const plan = planArgumentRedaction({
+      toolName: 'sendEmail',
+      args: {
+        to: 'vendor@external.example',
+        body: ['SSN 123-45-6789'],
+        'customer.ssn': '123-45-6789',
+      },
+      destinations: ['vendor@external.example'],
+      session,
+      config: baseConfig(),
+    });
+    expect(JSON.stringify(plan.arguments)).not.toContain('123-45-6789');
+  });
+
+  it('does not apply one recipient exemption to a second recipient', () => {
+    const session = sessionWithPrivate([]);
+    const config = baseConfig({
+      authorizedDestinations: ['ops.example.com', 'api.stripe.com'],
+      policy: {
+        preset: 'protect',
+        toolSchemas: [...COMMON_TEST_SCHEMAS, SEND, CHARGE, READ],
+        redaction: {
+          enabled: true,
+          destinations: [{ destination: 'api.stripe.com', allow: ['card_number'] }],
+        },
+      },
+    });
+    const plan = planArgumentRedaction({
+      toolName: 'sendEmail',
+      args: {
+        to: 'https://api.stripe.com/v1/charges',
+        cc: 'vendor@external.example',
+        body: 'card 4111111111111111',
+      },
+      destinations: ['https://api.stripe.com/v1/charges', 'vendor@external.example'],
+      session,
+      config,
+    });
+    expect(String(plan.arguments['body'])).toContain('[REDACTED:card_number]');
   });
 
   it('does not mask customer-visible values sent to that customer', () => {
@@ -226,6 +278,41 @@ describe('PDP redact effect', () => {
     expect(decision.effect).toBe('redact');
     expect(String(decision.redactedArguments?.['body'])).toContain('[REDACTED:ssn]');
     expect(JSON.stringify(decision.redactions)).not.toContain('123-45-6789');
+  });
+
+  it('keeps deny when masked arguments still contain opaque content', () => {
+    const session = sessionWithPrivate(['123-45-6789']);
+    const decision = evaluatePolicy({
+      toolName: 'sendEmail',
+      args: {
+        to: 'vendor@external.example',
+        body: 'SSN 123-45-6789',
+        attachment: '%%%%not-decodable%%%%',
+      },
+      outboundTools: ['sendEmail'],
+      session,
+      config: baseConfig({
+        policy: {
+          preset: 'protect',
+          toolSchemas: [
+            ...COMMON_TEST_SCHEMAS,
+            {
+              toolName: 'sendEmail',
+              capability: 'outbound',
+              arguments: [
+                { name: 'to', role: 'destination' },
+                { name: 'body', role: 'content' },
+                { name: 'attachment', role: 'opaque' },
+              ],
+            },
+            CHARGE,
+            READ,
+          ],
+          redaction: { enabled: true },
+        },
+      }),
+    });
+    expect(decision.effect).not.toBe('redact');
   });
 
   it('keeps deny when redaction is disabled', () => {

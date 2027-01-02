@@ -54,6 +54,13 @@ describe('inspectOutput', () => {
     expect(result.findings.some((finding) => finding.kind === 'markdown-link')).toBe(true);
   });
 
+  it('strips scheme-relative links to non-allowlisted hosts', () => {
+    const result = inspectOutput('See ![x](//evil.example/pixel)', sessionWithSsn(), {
+      authorizedDestinations: ['ops.example.com'],
+    });
+    expect(result.text).not.toContain('evil.example');
+  });
+
   it('keeps allowlisted hosts that do not carry private values', () => {
     const result = inspectOutput('Status [ok](https://ops.example.com/health)', sessionWithSsn(), {
       authorizedDestinations: ['ops.example.com'],

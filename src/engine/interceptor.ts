@@ -63,6 +63,8 @@ import {
 import { applyPreExecutionGate } from './pre-execution.js';
 import type { IsolationLevel, PolicyDecision } from '../policy/types.js';
 import { resolveToolSchema } from '../policy/resolve-schema.js';
+import { destinationsFromSchema } from '../policy/schema.js';
+import { planArgumentRedaction } from '../policy/redact.js';
 import { toolNamesMatch } from '../policy/tool-name.js';
 import { recordObservedFetchHosts } from '../policy/url-egress.js';
 import { isLegacyPreset, resolvePreset } from '../policy/defaults.js';
@@ -582,6 +584,21 @@ export function interceptToolCall(
         }
         releasedByApproval = true;
         executionArgs = hold.approvedArguments;
+        if (config.policy?.redaction?.enabled === true) {
+          const schema = resolveToolSchema(toolName, config.policy);
+          const destinations =
+            schema !== undefined ? destinationsFromSchema(executionArgs, schema) : [];
+          const plan = planArgumentRedaction({
+            toolName,
+            args: executionArgs,
+            destinations,
+            session,
+            config,
+          });
+          if (plan.redactions.length > 0) {
+            executionArgs = plan.arguments;
+          }
+        }
       } else if (
         wouldInterrupt &&
         !releasedByApproval &&

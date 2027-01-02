@@ -131,7 +131,9 @@ export function createCerberusGuardrail(
       session: guardResult.session,
       config: config.cerberus,
     });
-    const blocked = decision.effect !== 'allow' && decision.effect !== 'redact';
+    // The SDK runs the original arguments after this check. A redact decision
+    // cannot rewrite those arguments here, so the tripwire stays closed.
+    const blocked = decision.effect !== 'allow';
     return Promise.resolve({
       outputInfo: {
         turnId: 'inspect',

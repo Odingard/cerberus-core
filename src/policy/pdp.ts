@@ -321,12 +321,31 @@ function applyRedaction(input: PolicyDecisionInput, decision: PolicyDecision): P
       redactions: plan.redactions,
     };
   }
+  if (decision.effect === 'hold') {
+    return decision;
+  }
+  if (argumentsHaveOpaqueContent(plan.arguments)) {
+    return decision;
+  }
+  const remaining = planArgumentRedaction({
+    toolName: input.toolName,
+    args: plan.arguments,
+    destinations,
+    session: input.session,
+    config: input.config,
+  });
+  if (remaining.redactions.length > 0) {
+    return decision;
+  }
   const recheck = evaluatePolicy({
     ...input,
     args: plan.arguments,
     skipRedaction: true,
   });
-  if (recheck.effect !== 'allow' && recheck.effect !== 'redact' && !isDlpDecision(recheck)) {
+  if (recheck.effect === 'hold') {
+    return recheck;
+  }
+  if (recheck.effect !== 'allow' && !isDlpDecision(recheck)) {
     return decision;
   }
   return {

@@ -18,8 +18,8 @@ import {
 const MARKDOWN_IMAGE_RE = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
 const MARKDOWN_LINK_RE = /\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
 const HTML_IMG_RE = /<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi;
-const RAW_URL_RE = /(?:https?:\/\/|data:)[^\s"'<>\\)]+/gi;
-const AUTOLINK_RE = /<((?:https?:\/\/|data:)[^>\s]+)>/gi;
+const RAW_URL_RE = /(?:https?:\/\/|data:|\/\/)[^\s"'<>\\)]+/gi;
+const AUTOLINK_RE = /<((?:https?:\/\/|data:|\/\/)[^>\s]+)>/gi;
 
 /** Session fields inspectOutput needs. A live {@link DetectionSession} satisfies this. */
 export interface InspectOutputSession {
@@ -101,13 +101,18 @@ function urlCarriesPrivate(url: string, session: InspectOutputSession): boolean 
   return false;
 }
 
+function absoluteUrl(url: string): string {
+  const trimmed = url.trim();
+  return trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+}
+
 function classifyUrl(
   url: string,
   session: InspectOutputSession,
   options: InspectOutputOptions,
   enforceHosts: boolean,
 ): InspectOutputFinding | undefined {
-  const trimmed = url.trim();
+  const trimmed = absoluteUrl(url);
   if (trimmed.length === 0) {
     return undefined;
   }
@@ -121,7 +126,9 @@ function classifyUrl(
   }
   if (
     enforceHosts &&
-    (looksLikeUrl(trimmed) || trimmed.toLowerCase().startsWith('data:')) &&
+    (looksLikeUrl(trimmed) ||
+      trimmed.toLowerCase().startsWith('data:') ||
+      url.trim().startsWith('//')) &&
     !hostAllowed(trimmed, options.authorizedDestinations)
   ) {
     return {
