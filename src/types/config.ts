@@ -255,6 +255,14 @@ export interface CerberusConfig {
   readonly trustOverrides?: readonly TrustOverride[];
 
   /**
+   * Deny outbound tools once injection has been seen in this session.
+   * Applies only when `alertMode` is `'interrupt'` (the default). Off by
+   * default so authorized, inspectable sends after a detected injection
+   * keep the 4.0 protect decision unless the host opts in.
+   */
+  readonly blockOutboundAfterInjection?: boolean;
+
+  /**
    * Policy for wrapped tools with no `trustOverrides` entry.
    * Default: `'untrusted'`. Unlabeled non-outbound tools then arm L2
    * (`UNTRUSTED_TOKENS_IN_CONTEXT`). Explicit `'trusted'` and `'untrusted'`

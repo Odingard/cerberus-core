@@ -16,7 +16,7 @@
   },
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && cp src/execution/sandbox_launch.py dist/execution/sandbox_launch.py",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-sandbox.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -31,7 +31,7 @@
     "test:docs": "vitest run tests/docs/snippets.test.ts",
     "demo:capture": "tsx examples/demo-capture.ts",
     "dsa-peas:validate": "tsx spec/dsa-peas/cli.ts",
-    "clean": "rm -rf dist",
+    "clean": "node scripts/clean-dist.mjs",
     "prebuild": "npm run clean"
   },
   "keywords": [

@@ -13,6 +13,21 @@ follows [Semantic Versioning](https://semver.org/).
   the PDP blocks.
 - CI executes every TypeScript snippet in `README.md` and
   `docs/MIGRATION-POLICY.md`.
+- `sanitizeHandoff(state)`: removes hidden characters and injected
+  instructions, and redacts secrets, SSNs and card numbers, in state
+  passed between agents.
+- `createRogueAgentHook({ revoke })`: calls the host revoke function once
+  after repeated blocked or drifting turns.
+- `blockOutboundAfterInjection` (off by default, interrupt mode only):
+  after injection is seen, outbound tools are denied before they run.
+  The check sits after the existing 4.0 identity, permission, schema,
+  and destination decisions.
+
+### Changed
+
+- Injection detection reads text as a model would (invisible, tag and
+  full-width characters) and covers more phrasings.
+- CI runs on Linux, macOS, and Windows.
 
 ## [4.0.0]
 

@@ -570,6 +570,10 @@ Omitted on purpose: the memory trace recorder, coverage, the process-local graph
 
 `guard().setTurnOrigin()` records evidence about what triggered the next turn. Origin does not change the verdict. Origins travel in session snapshots.
 
+## Inter-agent handoff and rogue agents
+
+`sanitizeHandoff(state)` cleans JSON handed from one agent to another: hidden characters, injected instructions, secrets, SSNs, and card numbers. `createRogueAgentHook({ revoke })` calls the host revoke function once after repeated blocked or drifting turns. `blockOutboundAfterInjection` is off by default; when enabled in interrupt mode, an outbound call is denied after injection has been seen, after the existing identity, permission, schema, and destination checks.
+
 ## OWASP Agentic Top 10 benchmark
 
 ```bash

@@ -179,6 +179,14 @@ export type {
 // Multi-agent delegation graph
 export { guardMultiAgent } from './middleware/multi-agent.js';
 export type { MultiAgentGuardResult, SpawnAgentResult } from './middleware/multi-agent.js';
+export { sanitizeHandoff } from './middleware/handoff.js';
+export type { HandoffFinding, HandoffOptions, HandoffResult } from './middleware/handoff.js';
+export { createRogueAgentHook } from './middleware/rogue-agent.js';
+export type {
+  RogueAgentEvent,
+  RogueAgentOptions,
+  RogueAgentHook,
+} from './middleware/rogue-agent.js';
 export {
   createDelegationGraph,
   addAgent,

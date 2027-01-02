@@ -331,7 +331,21 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     return urlEgressDecision;
   }
 
+  const outboundCallEarly =
+    capability === 'outbound' ||
+    input.outboundTools.some((name) => toolNamesMatch(name, input.toolName));
+  const injectionOutboundHold =
+    input.config.blockOutboundAfterInjection === true &&
+    (input.config.alertMode ?? 'interrupt') === 'interrupt' &&
+    outboundCallEarly &&
+    input.session.injectionPatternsFound.size > 0;
+
   if (isLegacyPreset(preset)) {
+    if (injectionOutboundHold) {
+      const reasons = ['Outbound call blocked after injection was detected in this session.'];
+      const facts = buildFacts({ ...factsBase, reasons });
+      return decide('deny', reasons, ['POLICY_DENIED'], capability, true, isolation, facts);
+    }
     const facts = buildFacts({ ...factsBase, reasons: ['legacy-trifecta preset'] });
     return decide('allow', ['legacy-trifecta preset'], [], capability, false, isolation, facts);
   }
@@ -685,6 +699,15 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     signals.push('POLICY_HOLD');
     const facts = buildFacts({ ...factsBase, reasons });
     return decide('hold', reasons, signals, capability, true, isolation, facts);
+  }
+
+  // Opt-in deny after injection. Runs after the existing protect checks so
+  // identity, permission, schema, and destination denials keep their order.
+  if (injectionOutboundHold) {
+    reasons.push('Outbound call blocked after injection was detected in this session.');
+    signals.push('POLICY_DENIED');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
   }
 
   if (holdEnabled && highImpact) {
