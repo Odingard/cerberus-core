@@ -467,8 +467,54 @@ function publicSuffixTld(
   return knownDestinationTld(tld);
 }
 
+const SENTENCE_PUNCTUATION = new Set([
+  '.',
+  ',',
+  ';',
+  '!',
+  '?',
+  ')',
+  ']',
+  "'",
+  '"',
+  '\u2019',
+  '\u201D',
+]);
+
+function slashLookalike(ch: string): boolean {
+  if (ch.length === 0) {
+    return false;
+  }
+  const folded = ch.normalize('NFKC');
+  if (folded === '/' || folded === '\\') {
+    return true;
+  }
+  return /^\p{Sm}$/u.test(ch) || /^\p{Sm}$/u.test(folded);
+}
+
+function proseBoundaryAllowsExemption(text: string, index: number, host: string): boolean {
+  const after = text.slice(index + host.length);
+  let cursor = 0;
+  if (after.length > 0 && !/^\s/u.test(after)) {
+    const first = after[0] ?? '';
+    const jsonStringEnd =
+      first === '"' &&
+      (after.length === 1 || after[1] === ',' || after[1] === '}' || after[1] === ']');
+    if (!SENTENCE_PUNCTUATION.has(first) && !jsonStringEnd) {
+      return false;
+    }
+    cursor = 1;
+    if (!jsonStringEnd && after.length > cursor && !/^\s/u.test(after.slice(cursor))) {
+      return false;
+    }
+  }
+  const nextToken = after.slice(cursor).trimStart().split(/\s/u)[0] ?? '';
+  const first = [...nextToken][0] ?? '';
+  return !slashLookalike(first);
+}
+
 function proseWordHost(text: string, host: string, index: number): boolean {
-  if (networkSuffixFollows(text, index, host) || urlContextPresent(text)) {
+  if (urlContextPresent(text) || !proseBoundaryAllowsExemption(text, index, host)) {
     return false;
   }
   const trimmed = text.trim();
