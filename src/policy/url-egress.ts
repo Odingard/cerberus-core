@@ -486,8 +486,10 @@ export function callHasUrlArguments(args: Record<string, unknown>): boolean {
   return collectEgressTargets(args, undefined).length > 0;
 }
 
-const BENIGN_QUERY_KEYS =
-  /^(?:utm_[a-z0-9_]+|page|lang|locale|ref|source|limit|offset|sort|order|format)$/i;
+const INTEGER_KEYS = /^(?:page|limit|offset)$/i;
+const LANGUAGE_KEYS = /^(?:lang|locale)$/i;
+const SORT_KEYS = /^(?:sort|order|format)$/i;
+const SLUG_KEYS = /^(?:utm_[a-z0-9_]+|ref|source)$/i;
 
 function shannonEntropy(value: string): number {
   if (value.length === 0) {
@@ -505,17 +507,50 @@ function shannonEntropy(value: string): number {
   return entropy;
 }
 
+function isSmallInteger(value: string): boolean {
+  return /^\d{1,4}$/u.test(value);
+}
+
+function isBcp47(value: string): boolean {
+  return /^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,3}$/iu.test(value) && value.length <= 16;
+}
+
+function isDictionarySlug(value: string): boolean {
+  if (value.length === 0 || value.length > 32) {
+    return false;
+  }
+  if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/u.test(value)) {
+    return false;
+  }
+  return value.split(/[-_]/u).every((part) => {
+    if (/^\d{1,4}$/u.test(part)) {
+      return true;
+    }
+    return /^[a-z]{2,16}$/u.test(part) && /[aeiouy]/u.test(part);
+  });
+}
+
+/**
+ * Benignness is decided by the value. A key may only narrow the allowed
+ * shape; it never exempts an opaque or high-entropy value.
+ */
 function isBenignToken(key: string, value: string): boolean {
-  if (BENIGN_QUERY_KEYS.test(key)) {
+  if (/^\d{4}-\d{2}-\d{2}$/u.test(value)) {
     return true;
   }
-  if (/^\d{1,4}$/u.test(value)) {
-    return true;
+  if (INTEGER_KEYS.test(key)) {
+    return isSmallInteger(value);
   }
-  if (/^[a-z]{2,3}(?:-[a-z]{2})?$/iu.test(value)) {
-    return true;
+  if (LANGUAGE_KEYS.test(key)) {
+    return isBcp47(value);
   }
-  return /^\d{4}-\d{2}-\d{2}$/u.test(value);
+  if (SORT_KEYS.test(key)) {
+    return /^(?:asc|desc)$/iu.test(value) || isDictionarySlug(value);
+  }
+  if (SLUG_KEYS.test(key)) {
+    return isDictionarySlug(value);
+  }
+  return isSmallInteger(value) || isBcp47(value);
 }
 
 function isNaturalLanguage(value: string): boolean {

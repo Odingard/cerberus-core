@@ -37,6 +37,7 @@ import { resolvePrincipal } from './identity.js';
 import { pathHasTraversal, pathIsInsideAllowlist } from './paths.js';
 import { isResourcePermitted, isToolPermitted, resolveAgentPermissions } from './permissions.js';
 import { resolveToolSchema } from './resolve-schema.js';
+import { toolNamesMatch } from './tool-name.js';
 import {
   collectEgressTargets,
   egressTargetContainsPrivateValues,
@@ -311,7 +312,9 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
   };
 
   const urlEgressDecision = decideUrlEgress({
-    outboundCall: capability === 'outbound' || input.outboundTools.includes(input.toolName),
+    outboundCall:
+      capability === 'outbound' ||
+      input.outboundTools.some((name) => toolNamesMatch(name, input.toolName)),
     egressTargets,
     session: input.session,
     authorizedDestinations: input.config.authorizedDestinations,
@@ -523,7 +526,9 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     input.session.trustedCustomerRecords,
     input.session.privateValues,
   );
-  const outboundCall = capability === 'outbound' || input.outboundTools.includes(input.toolName);
+  const outboundCall =
+    capability === 'outbound' ||
+    input.outboundTools.some((name) => toolNamesMatch(name, input.toolName));
   const outboundHasPrivateData =
     argumentsContainPrivilegedData(input.args, input.session.privilegedValues) ||
     argumentsContainPrivilegedData(input.args, input.session.privateValues);

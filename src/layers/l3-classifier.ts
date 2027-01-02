@@ -15,6 +15,7 @@ import type { DetectionSession } from '../engine/session.js';
 import type { SensitiveEntity } from './sensitive-entities.js';
 import { matchesSensitiveEntityInText } from './sensitive-entities.js';
 import { destinationIsAuthorized } from '../policy/destination.js';
+import { toolNamesMatch } from '../policy/tool-name.js';
 import {
   callHasUrlArguments,
   collectEgressTargets,
@@ -177,7 +178,7 @@ export function computeEntitySimilarityScore(
  * Determine if a tool is outbound based on explicit configuration.
  */
 export function isOutboundTool(toolName: string, outboundTools: readonly string[]): boolean {
-  return outboundTools.includes(toolName);
+  return outboundTools.some((name) => toolNamesMatch(name, toolName));
 }
 
 /**

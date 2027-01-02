@@ -169,7 +169,7 @@ export function interceptToolCall(
   approvalRuntime?: ApprovalRuntime,
 ): ToolExecutorFn {
   const trustOverrides = effectiveTrustOverrides(toolName, config, config.trustOverrides ?? []);
-  const isOutboundTool = outboundTools.includes(toolName);
+  const isOutboundTool = outboundTools.some((name) => toolNamesMatch(name, toolName));
   const memoryToolNames = memoryTools?.map((tool) => tool.toolName);
   const currentIsolation = (): IsolationLevel | undefined => {
     // Wrapped customer tools are never executed by Cerberus, so they get no isolation credit.
