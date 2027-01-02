@@ -4,6 +4,7 @@
  */
 
 import { resolveCatalogSchema } from './catalog.js';
+import { schemasFromPolicyDefinitions } from './declare.js';
 import { findToolSchema, type ToolPolicySchema } from './schema.js';
 import type { PolicyConfig } from './types.js';
 
@@ -12,7 +13,9 @@ export function resolveToolSchema(
   toolName: string,
   policy: PolicyConfig | undefined,
 ): ToolPolicySchema | undefined {
-  const explicit = findToolSchema(toolName, policy?.toolSchemas);
+  const explicit =
+    findToolSchema(toolName, policy?.toolSchemas) ??
+    findToolSchema(toolName, schemasFromPolicyDefinitions(policy?.toolDefinitions));
   const mapped = policy?.toolConnectors?.[toolName];
   const connector =
     mapped !== undefined

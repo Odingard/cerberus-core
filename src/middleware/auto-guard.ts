@@ -27,6 +27,8 @@ import {
   toOutboundTools,
   formatClassificationTable,
 } from './auto-classify.js';
+import type { ToolDefinitionInput } from '../policy/declare.js';
+import { resolveCapabilityClass } from '../policy/classify.js';
 
 /** Options for {@link autoGuard}. */
 export interface AutoGuardOptions {
@@ -51,6 +53,14 @@ export interface AutoGuardOptions {
   readonly print?: boolean;
   /** L4 memory options, forwarded verbatim to `guard()`. */
   readonly memoryOptions?: MemoryGuardOptions;
+  /**
+   * Tool parameter definitions used to declare trusted schemas. Capability
+   * may be omitted; autoGuard fills it from the inferred class. Without
+   * definitions or explicit `policy.toolSchemas`, protect still fail-closes.
+   */
+  readonly toolDefinitions?: readonly (Omit<ToolDefinitionInput, 'capability'> & {
+    readonly capability?: ToolDefinitionInput['capability'];
+  })[];
 }
 
 /** Result of {@link autoGuard}: a normal {@link GuardResult} + what was inferred. */
@@ -105,6 +115,18 @@ export function autoGuard(
     ...new Set([...inferredOutbound, ...(options.outboundTools ?? [])]),
   ];
 
+  const inferredDefinitions =
+    options.toolDefinitions?.map((definition) => {
+      const capability =
+        definition.capability ??
+        resolveCapabilityClass({
+          toolName: definition.toolName,
+          outboundTools: effectiveOutboundTools,
+          trustOverrides,
+        });
+      return { ...definition, capability };
+    }) ?? [];
+
   const effectiveConfig: CerberusConfig = {
     alertMode: 'interrupt',
     threshold: 3,
@@ -113,6 +135,14 @@ export function autoGuard(
     policy: {
       preset: 'protect',
       ...options.config?.policy,
+      ...(inferredDefinitions.length > 0
+        ? {
+            toolDefinitions: [
+              ...(options.config?.policy?.toolDefinitions ?? []),
+              ...inferredDefinitions,
+            ],
+          }
+        : {}),
     },
   };
 

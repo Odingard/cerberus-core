@@ -22,6 +22,8 @@ jobs:
         run: npm run lint
       - name: Test
         run: npm test
+      - name: Documentation snippets
+        run: npm run test:docs
       - name: Build
         run: npm run build
       - name: OWASP Agentic Top 10 benchmark

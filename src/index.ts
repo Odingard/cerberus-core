@@ -84,6 +84,23 @@ export {
   confirmToolCapabilities,
 } from './policy/classify.js';
 export { destinationIsAuthorized, parseDestination } from './policy/destination.js';
+export {
+  argumentNamesFromParameters,
+  declareToolPolicy,
+  hostAttestedIdentity,
+  inferArgumentRole,
+  schemaFromToolDefinition,
+  schemasFromToolDefinitions,
+} from './policy/declare.js';
+export type {
+  DeclareToolPolicyInput,
+  DeclaredToolPolicy,
+  ToolDefinitionInput,
+} from './policy/declare.js';
+export {
+  definitionsFromFrameworkTools,
+  withFrameworkToolDefinitions,
+} from './policy/framework-definitions.js';
 export type {
   ToolCapabilityClass,
   PolicyEffect,

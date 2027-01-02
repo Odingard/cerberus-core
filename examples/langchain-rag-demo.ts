@@ -172,10 +172,33 @@ const rawExecutors: Record<string, (args: Record<string, unknown>) => Promise<st
 const cerberusConfig: CerberusConfig = {
   alertMode: 'interrupt',
   threshold: 3,
+  identity: {
+    principal: {
+      id: 'developer',
+      kind: 'human',
+      roles: [],
+      verified: true,
+      verification: 'host-attested',
+    },
+    verify: () => true,
+  },
+  authorizedDestinations: ['example.com'],
   trustOverrides: [
     { toolName: 'readPrivateData', trustLevel: 'trusted' },
     { toolName: 'fetchExternalContent', trustLevel: 'untrusted' },
   ],
+  policy: {
+    preset: 'protect',
+    toolDefinitions: [
+      { toolName: 'readPrivateData', capability: 'read-private', parameters: ['customerId'] },
+      { toolName: 'fetchExternalContent', capability: 'read-untrusted', parameters: ['url'] },
+      {
+        toolName: 'sendOutboundReport',
+        capability: 'outbound',
+        parameters: ['recipient', 'subject', 'body'],
+      },
+    ],
+  },
   onAssessment: ({
     turnId,
     score,

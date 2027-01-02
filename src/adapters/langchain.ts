@@ -16,6 +16,7 @@ import type { ProvenanceLedger } from '../graph/ledger.js';
 import type { CoverageReport } from '../engine/coverage.js';
 import { guard } from '../middleware/wrap.js';
 import type { MemoryGuardOptions } from '../middleware/wrap.js';
+import { withFrameworkToolDefinitions } from '../policy/framework-definitions.js';
 
 /**
  * Minimal structural interface a tool must satisfy.
@@ -24,6 +25,10 @@ import type { MemoryGuardOptions } from '../middleware/wrap.js';
 export interface LangChainTool {
   readonly name: string;
   invoke(input: Record<string, unknown>): Promise<string>;
+  /** Zod or JSON Schema parameter contract, when the framework tool has one. */
+  readonly schema?: unknown;
+  readonly parameters?: unknown;
+  readonly description?: string;
 }
 
 /** Configuration for the LangChain adapter. */
@@ -103,13 +108,11 @@ export function guardLangChain(
     executors[tool.name] = (args: Record<string, unknown>): Promise<string> => tool.invoke(args);
   }
 
+  const outboundTools = config.outboundTools ?? [];
+  const cerberus = withFrameworkToolDefinitions(config.cerberus, tools, outboundTools);
+
   // Delegate to core guard()
-  const guardResult = guard(
-    executors,
-    config.cerberus,
-    config.outboundTools ?? [],
-    config.memoryOptions,
-  );
+  const guardResult = guard(executors, cerberus, outboundTools, config.memoryOptions);
 
   // Wrap executors back into tool-shaped objects
   const wrappedTools: LangChainTool[] = tools.map((tool) => ({

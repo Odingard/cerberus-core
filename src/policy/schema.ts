@@ -88,7 +88,7 @@ export function bindArgumentsToSchema(
 ): SchemaBinding {
   const schema = findToolSchema(toolName, schemas);
   if (schema === undefined) {
-    return { schema: undefined, undeclared: Object.keys(args), ambiguous: [] };
+    return { schema: undefined, undeclared: Object.keys(args ?? {}), ambiguous: [] };
   }
   const roles = new Map<string, ArgumentRole[]>();
   for (const argument of schema.arguments) {

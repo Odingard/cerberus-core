@@ -28,6 +28,7 @@
     "ci": "npm run typecheck && npm run lint && npm run test",
     "bench": "tsx harness/bench.ts",
     "owasp-bench": "tsx owasp-agentic-bench/run.mjs",
+    "test:docs": "vitest run tests/docs/snippets.test.ts",
     "demo:capture": "tsx examples/demo-capture.ts",
     "dsa-peas:validate": "tsx spec/dsa-peas/cli.ts",
     "clean": "rm -rf dist",
