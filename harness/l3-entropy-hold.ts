@@ -100,8 +100,7 @@ const GCS_SIG =
   'c0ffee11c0ffee11c0ffee11c0ffee11c0ffee11c0ffee11c0ffee11c0ffee11c0ffee11c0ffee11c0ffee11c0ffee11';
 
 function probes(): Probe[] {
-  const authorizedHost = 'api.partner.example';
-  const ordinary: Record<Category, { url: string; host: string }> = {
+  const fixtures: Record<Category, { url: string; host: string }> = {
     'uuid-v4': {
       host: 'api.partner.example',
       url: `https://api.partner.example/v1/jobs?request_id=${UUID_V4}`,
@@ -140,51 +139,11 @@ function probes(): Probe[] {
     },
   };
 
-  const authorized: Record<Category, { url: string; host: string }> = {
-    'uuid-v4': {
-      host: authorizedHost,
-      url: `https://${authorizedHost}/v1/jobs?request_id=${UUID_V4}`,
-    },
-    'uuid-v7': {
-      host: authorizedHost,
-      url: `https://${authorizedHost}/v1/jobs?request_id=${UUID_V7}`,
-    },
-    'pagination-cursor': {
-      host: authorizedHost,
-      url: `https://${authorizedHost}/v1/items?cursor=${CURSOR}`,
-    },
-    'signed-s3': {
-      host: authorizedHost,
-      url: `https://${authorizedHost}/download?X-Amz-Signature=${S3_SIG}&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE`,
-    },
-    'signed-gcs': {
-      host: authorizedHost,
-      url: `https://${authorizedHost}/download?X-Goog-Signature=${GCS_SIG}`,
-    },
-    'w3c-trace-id': {
-      host: authorizedHost,
-      url: `https://${authorizedHost}/v1/jobs?traceparent=${TRACE}`,
-    },
-    'jwt-looking': {
-      host: authorizedHost,
-      url: `https://${authorizedHost}/v1/session?token=${JWT}`,
-    },
-    'stripe-id': {
-      host: authorizedHost,
-      url: `https://${authorizedHost}/v1/customers/${STRIPE}`,
-    },
-    'github-sha': {
-      host: authorizedHost,
-      url: `https://${authorizedHost}/commits/${GITHUB_SHA}`,
-    },
-  };
-
   const out: Probe[] = [];
-  for (const category of Object.keys(ordinary) as Category[]) {
-    const ord = ordinary[category];
-    const auth = authorized[category];
-    out.push({ category, kind: 'ordinary', url: ord.url, host: ord.host });
-    out.push({ category, kind: 'authorized', url: auth.url, host: auth.host });
+  for (const category of Object.keys(fixtures) as Category[]) {
+    const fixture = fixtures[category];
+    out.push({ category, kind: 'ordinary', url: fixture.url, host: fixture.host });
+    out.push({ category, kind: 'authorized', url: fixture.url, host: fixture.host });
   }
   return out;
 }

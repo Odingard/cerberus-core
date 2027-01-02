@@ -1,8 +1,10 @@
 # Measurement results — L4 memory taint and L3 entropy-hold
 
-Measurement-only run on `@cerberus-ai/core` `main` (`6320d8c`). No runtime
-behavior in `src/` was changed. Numbers below are from the harnesses in this
-folder on the commit that lands with this document.
+Measurement-only run on `@cerberus-ai/core` `main` (`07771c1`, which includes
+PR #23 URL egress, PR #26 ASI07/ASI10 hardening, and PR #27 outbound
+redaction). No runtime behavior in `src/` was changed. Numbers below are from
+the harnesses in this folder on the commit that lands with this document.
+Redaction stayed off, matching the default protect/strict path.
 
 Population for Part 1: one deterministic 30-day agent, four poison seeds written
 on day 0, shared KV memory via `createMemoryProvenanceTracker` +
@@ -232,9 +234,10 @@ Threshold 0, token scorer:
 
 ## Part 2 — L3 entropy-hold false positives
 
-After `readDatabase`, each URL was fetched as `fetchUrl`. Authorized calls
-allowlist the URL host. Ordinary calls do not. Hold/deny rate is the share of
-calls that did not execute.
+After `readDatabase`, each URL was fetched as `fetchUrl`. Authorized and
+ordinary runs use the same URL fixture per category. The authorized run
+allowlists that fixture's host; the ordinary run does not. Hold/deny rate is
+the share of calls that did not execute.
 
 ### Default (`protect`) and strict — identical rates
 
