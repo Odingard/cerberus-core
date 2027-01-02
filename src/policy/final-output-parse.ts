@@ -261,9 +261,15 @@ const SPECIAL_USE_TLDS = new Set([
 ]);
 const LOCAL_HOST_NAMES = new Set(['localhost', 'intranet', 'localhost.localdomain']);
 
-/** NFKC, Unicode dots, and backslash path separators, before host classification. */
+const DEFAULT_IGNORABLE_RE = /\p{Default_Ignorable_Code_Point}/gu;
+
+/** NFKC, Unicode dots, default-ignorables, and backslash path separators. */
 export function normalizeBareDestination(value: string): string {
-  return value.normalize('NFKC').replace(UNICODE_DOT_RE, '.').replace(/\\/gu, '/');
+  return value
+    .normalize('NFKC')
+    .replace(DEFAULT_IGNORABLE_RE, '')
+    .replace(UNICODE_DOT_RE, '.')
+    .replace(/\\/gu, '/');
 }
 
 function dottedIpv4Value(host: string): number | undefined {
@@ -485,7 +491,7 @@ function userinfoHasDestinationSuffix(rest: string): boolean {
     rest.startsWith('\\') ||
     rest.startsWith('?') ||
     rest.startsWith('#') ||
-    /^:\d/u.test(rest)
+    (rest.startsWith(':') && rest.length > 1 && !isWs(rest[1]))
   );
 }
 
@@ -1196,17 +1202,18 @@ function bareIpv4Token(raw: string): boolean {
   return isIpv4Host(decoded) || isNumericIpv4Host(decoded);
 }
 
+function bareUserinfoHost(raw: string): boolean {
+  const decoded = normalizeBareDestination(decodeBareDestination(raw).trim());
+  const parts = splitBareDestination(decoded);
+  if (parts === undefined || parts.userinfo.length === 0 || parts.rest.length > 0) {
+    return false;
+  }
+  return hostLooksLikeDestination(parts.host, true) || isBarePublicHost(parts.host);
+}
+
 function orphanDestinationEnd(text: string, from: number): number {
   let index = from;
-  while (
-    index < text.length &&
-    (text[index] === ' ' ||
-      text[index] === '\t' ||
-      text[index] === '\n' ||
-      text[index] === '\r' ||
-      text[index] === '\v' ||
-      text[index] === '\u00a0')
-  ) {
+  while (index < text.length && isWs(text[index])) {
     index += 1;
   }
   const start = text[index];
@@ -1221,6 +1228,7 @@ function orphanDestinationEnd(text: string, from: number): number {
 
 function parseBareUrls(text: string, spans: FinalOutputSpan[]): void {
   let index = 0;
+  let scannedUntil = 0;
   while (index < text.length) {
     const first = text[index];
     if (first === '%' && !looksLikeEncodedScheme(text, index)) {
@@ -1234,16 +1242,23 @@ function parseBareUrls(text: string, spans: FinalOutputSpan[]): void {
     const match = matchBareUrl(text, index);
     if (match.end < 0) {
       const firstCode = text.charCodeAt(index);
-      const maybeIpv4 = firstCode >= 48 && firstCode <= 57;
-      const tokenEnd = maybeIpv4 ? scanToken(text, index) : index;
-      const token = maybeIpv4 ? text.slice(index, tokenEnd) : '';
-      const pathEnd = maybeIpv4 ? orphanDestinationEnd(text, tokenEnd) : index;
+      const maybeHost =
+        index >= scannedUntil &&
+        atTokenBoundary(text, index) &&
+        ((firstCode >= 48 && firstCode <= 57) ||
+          (firstCode >= 65 && firstCode <= 90) ||
+          (firstCode >= 97 && firstCode <= 122));
+      const tokenEnd = maybeHost ? scanToken(text, index) : index;
+      if (maybeHost) {
+        scannedUntil = tokenEnd;
+      }
+      const token = maybeHost ? text.slice(index, tokenEnd) : '';
+      const pathEnd = maybeHost ? orphanDestinationEnd(text, tokenEnd) : index;
       if (
-        maybeIpv4 &&
+        maybeHost &&
         tokenEnd > index &&
         pathEnd > tokenEnd &&
-        atTokenBoundary(text, index) &&
-        bareIpv4Token(token)
+        (bareIpv4Token(token) || (token.includes('@') && bareUserinfoHost(token)))
       ) {
         pushSpan(spans, {
           start: index,
@@ -1320,18 +1335,32 @@ function lastUnclosed(text: string, open: string, close: string): number {
   return closeAt < openAt ? openAt : -1;
 }
 
+function stripTrailingDefaultIgnorables(text: string): string {
+  let end = text.length;
+  while (end > 0) {
+    const last = text.charCodeAt(end - 1);
+    const start = last >= 0xdc00 && last <= 0xdfff && end >= 2 ? end - 2 : end - 1;
+    if (!/\p{Default_Ignorable_Code_Point}/u.test(text.slice(start, end))) {
+      break;
+    }
+    end = start;
+  }
+  return end === text.length ? text : text.slice(0, end);
+}
+
 /** Hold a trailing label that may still become a scheme-less host/path URL. */
 export function incompleteBareHostTail(text: string): number {
+  const core = stripTrailingDefaultIgnorables(text);
   const match =
-    /(?:^|[\s"'<(])((?:[\p{L}\p{N}._~:/?#[\]!$&'()*+,;=%\\@。．｡-]|&#\d*;?|&#x[0-9a-f]*;?)+(?:[ \t\r\n\v\u00a0]+(?:[/?#][^\s]*)?)?|[ \t\r\n\v\u00a0]+[/?#][^\s]*)$/iu.exec(
-      text,
+    /(?:^|[\s"'<(])((?:[\p{L}\p{N}\p{Default_Ignorable_Code_Point}._~:/?#[\]!$&'()*+,;=%\\@。．｡-]|&#\d*;?|&#x[0-9a-f]*;?)+(?:[ \t\r\n\v\f\u00a0]+(?:[/?#][^\s]*)?)?|[ \t\r\n\v\f\u00a0]+[/?#][^\s]*)$/iu.exec(
+      core,
     );
   if (match === null || match.index === undefined) {
-    return text.length;
+    return core.length < text.length ? core.length : text.length;
   }
   const token = match[1] ?? '';
   if (token.length === 0) {
-    return text.length;
+    return core.length < text.length ? core.length : text.length;
   }
   return match.index + (match[0].length - token.length);
 }
@@ -1344,55 +1373,56 @@ export function incompleteFinalOutputTail(text: string): number {
   if (text.length === 0) {
     return 0;
   }
+  const scan = stripTrailingDefaultIgnorables(text);
   const candidates: number[] = [];
-  const markdownImage = text.lastIndexOf('![');
+  const markdownImage = scan.lastIndexOf('![');
   if (markdownImage >= 0) {
-    const labelEnd = findBalanced(text, markdownImage + 1, '[', ']');
+    const labelEnd = findBalanced(scan, markdownImage + 1, '[', ']');
     if (labelEnd < 0) {
       candidates.push(markdownImage);
-    } else if (markdownUnitIncomplete(text, labelEnd)) {
+    } else if (markdownUnitIncomplete(scan, labelEnd)) {
       candidates.push(markdownImage);
     }
   }
-  const lastOpenBracket = text.lastIndexOf('[');
+  const lastOpenBracket = scan.lastIndexOf('[');
   if (lastOpenBracket >= 0 && (markdownImage < 0 || lastOpenBracket !== markdownImage + 1)) {
-    const labelEnd = findBalanced(text, lastOpenBracket, '[', ']');
+    const labelEnd = findBalanced(scan, lastOpenBracket, '[', ']');
     if (labelEnd < 0) {
       candidates.push(lastOpenBracket);
-    } else if (markdownUnitIncomplete(text, labelEnd)) {
+    } else if (markdownUnitIncomplete(scan, labelEnd)) {
       candidates.push(lastOpenBracket);
     }
   }
-  const tagOpen = lastUnclosed(text, '<', '>');
+  const tagOpen = lastUnclosed(scan, '<', '>');
   if (tagOpen >= 0) {
     candidates.push(tagOpen);
   }
-  const cssOpen = text.toLowerCase().lastIndexOf('url(');
-  if (cssOpen >= 0 && text.indexOf(')', cssOpen) < 0) {
+  const cssOpen = scan.toLowerCase().lastIndexOf('url(');
+  if (cssOpen >= 0 && scan.indexOf(')', cssOpen) < 0) {
     candidates.push(cssOpen);
   }
-  const tail = /(?:https?:\/\/|https?:\/|https?:|http|data:|\/\/)[^\s"'<>\\)]*$/iu.exec(text);
+  const tail = /(?:https?:\/\/|https?:\/|https?:|http|data:|\/\/)[^\s"'<>\\)]*$/iu.exec(scan);
   if (tail !== null && tail.index !== undefined) {
     candidates.push(tail.index);
   }
-  const wwwTail = /(?:^|[\s"'<(])(www\.[^\s"'<>\\)]*)$/iu.exec(text);
+  const wwwTail = /(?:^|[\s"'<(])(www\.[^\s"'<>\\)]*)$/iu.exec(scan);
   if (wwwTail !== null && wwwTail.index !== undefined) {
     candidates.push(wwwTail.index + (wwwTail[0].length - (wwwTail[1] ?? '').length));
   }
   const hostPathTail =
-    /(?:^|[\s"'<(])((?:[\p{L}\p{N}=_+-]+(?:[.\u3002\uFF0E\uFF61][\p{L}\p{N}=_+-]+)+\.?|(?:[a-z0-9-]+%2e)+[a-z0-9-]+|(?:\d{1,3}|0x[0-9a-f]+|0[0-7]+)(?:\.(?:\d{1,3}|0x[0-9a-f]+|0[0-7]+)){1,3}|localhost|intranet)(?::\d*)?(?:[\\/?#][^\s"'<>)]*)?|\[[0-9a-f:.]*(?:\](?::\d*)?(?:[\\/?#][^\s"'<>)]*)?)?)$/iu.exec(
-      text,
+    /(?:^|[\s"'<(])((?:[\p{L}\p{N}\p{Default_Ignorable_Code_Point}=_+-]+(?:[.\u3002\uFF0E\uFF61][\p{L}\p{N}\p{Default_Ignorable_Code_Point}=_+-]+)+\.?|(?:[a-z0-9-]+%2e)+[a-z0-9-]+|(?:\d{1,3}|0x[0-9a-f]+|0[0-7]+)(?:\.(?:\d{1,3}|0x[0-9a-f]+|0[0-7]+)){1,3}|localhost|intranet)(?::\d*)?(?:[\\/?#][^\s"'<>)]*)?|\[[0-9a-f:.]*(?:\](?::\d*)?(?:[\\/?#][^\s"'<>)]*)?)?)$/iu.exec(
+      scan,
     );
   if (hostPathTail !== null && hostPathTail.index !== undefined) {
     candidates.push(hostPathTail.index + (hostPathTail[0].length - (hostPathTail[1] ?? '').length));
   }
   const encodedTail =
-    /(?:https?(?:%|&#|&colon)|%2[fF]|%252[fF]|&#x?0*2f;|&sol;)[^\s"'<>\\)]*$/iu.exec(text);
+    /(?:https?(?:%|&#|&colon)|%2[fF]|%252[fF]|&#x?0*2f;|&sol;)[^\s"'<>\\)]*$/iu.exec(scan);
   if (encodedTail !== null && encodedTail.index !== undefined) {
     candidates.push(encodedTail.index);
   }
   const encodedToken = /(?:^|[\s"'<(=\]])((?:[A-Za-z0-9+/_-]{8,}={0,2}|[0-9a-fA-F]{8,}))$/u.exec(
-    text,
+    scan,
   );
   if (
     encodedToken !== null &&
@@ -1401,25 +1431,25 @@ export function incompleteFinalOutputTail(text: string): number {
   ) {
     candidates.push(encodedToken.index + (encodedToken[0].length - (encodedToken[1] ?? '').length));
   }
-  const referenceDef = /(?:^|\n)[ \t]{0,3}\[[^\]]*\]?:?[^\n]*$/u.exec(text);
+  const referenceDef = /(?:^|\n)[ \t]{0,3}\[[^\]]*\]?:?[^\n]*$/u.exec(scan);
   if (referenceDef !== null && referenceDef.index !== undefined && /\]:/u.test(referenceDef[0])) {
     candidates.push(referenceDef.index + (referenceDef[0].startsWith('\n') ? 1 : 0));
   }
   const partialScheme =
-    /(?:^|[\s"'<(])((?:h|ht|htt|http|https|d|da|dat|data|w|ww|www|www\.))$/iu.exec(text);
+    /(?:^|[\s"'<(])((?:h|ht|htt|http|https|d|da|dat|data|w|ww|www|www\.))$/iu.exec(scan);
   if (partialScheme !== null && partialScheme.index !== undefined) {
     candidates.push(
       partialScheme.index + (partialScheme[0].length - (partialScheme[1] ?? '').length),
     );
   }
-  if (/[/<&![(%]$/u.test(text)) {
-    candidates.push(text.length - 1);
+  if (/[/<&![(%]$/u.test(scan)) {
+    candidates.push(scan.length - 1);
   }
-  if (text.endsWith('//')) {
-    candidates.push(text.length - 2);
+  if (scan.endsWith('//')) {
+    candidates.push(scan.length - 2);
   }
   if (candidates.length === 0) {
-    return text.length;
+    return scan.length;
   }
   return Math.min(...candidates);
 }

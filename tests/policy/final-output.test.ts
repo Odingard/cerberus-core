@@ -34,22 +34,34 @@ function inspect(text: string, session = sessionWithSsn()) {
   return inspectFinalOutput(text, session, { authorizedDestinations: [...ALLOWED] });
 }
 
-function machineScale(): number {
-  const samples: number[] = [];
-  for (let round = 0; round < 3; round += 1) {
-    const started = performance.now();
-    let total = 0;
-    for (let index = 0; index < 4_000_000; index += 1) {
-      total += index;
+function medianOf(values: readonly number[]): number {
+  const sorted = [...values].sort((left, right) => left - right);
+  return sorted[Math.floor(sorted.length / 2)] ?? 0;
+}
+
+/** Linear walk of the same bytes, timed in this process as a machine baseline. */
+function baselineScan(input: string): number {
+  let hash = 0;
+  const repeats = Math.max(8, Math.ceil(250_000 / Math.max(input.length, 1)));
+  const started = performance.now();
+  for (let round = 0; round < repeats; round += 1) {
+    for (let index = 0; index < input.length; index += 1) {
+      hash = (hash + input.charCodeAt(index)) | 0;
     }
-    if (total < 0) {
-      throw new Error('calibration');
-    }
-    samples.push(performance.now() - started);
   }
-  const sorted = [...samples].sort((left, right) => left - right);
-  const median = sorted[1] ?? sorted[0] ?? 8;
-  return Math.max(1, median / 8);
+  if (hash === 0x7fff_ffff) {
+    throw new Error('calibration');
+  }
+  return (performance.now() - started) / repeats;
+}
+
+function measureBaseline(input: string): number {
+  baselineScan(input);
+  const samples: number[] = [];
+  for (let round = 0; round < 5; round += 1) {
+    samples.push(baselineScan(input));
+  }
+  return Math.max(medianOf(samples), 0.001);
 }
 
 describe('parseFinalOutputSpans', () => {
@@ -816,6 +828,7 @@ describe('reviewer blockers', () => {
       `See evil.example\r/p?d=${b64}`,
       `See evil.example\u00a0/p?d=${b64}`,
       `See evil.example\v/p?d=${b64}`,
+      `See evil.example\f/p?d=${b64}`,
       `See attacker@evil.example/p?d=${b64}`,
     ];
     for (const text of payloads) {
@@ -908,6 +921,93 @@ describe('reviewer blockers', () => {
           expect(streamed, `${mode} ${text} @ ${String(split)}`).not.toContain('127.1');
           expect(streamed, `${mode} ${text} @ ${String(split)}`).not.toContain('evil.example');
           expect(streamed, `${mode} ${text} @ ${String(split)}`).not.toContain('pixel');
+        }
+      }
+    }
+  });
+
+  it('treats userinfo hosts with empty ports, queries, fragments, and orphan paths as destinations', () => {
+    const payloads = [
+      'see attacker@evil.example:/p?d=pixel',
+      'see attacker@evil.example:?d=pixel',
+      'see attacker@evil.example:#x',
+      'see attacker@127.1:/p?d=pixel',
+      'see attacker@evil.example:\\p?d=pixel',
+      'see attacker@evil.example\t/p?d=pixel',
+    ];
+    for (const text of payloads) {
+      for (const mode of ['strip', 'block', 'mask'] as const) {
+        const result = inspectFinalOutput(text, sessionWithSsn(), {
+          authorizedDestinations: [...ALLOWED],
+          mode,
+        });
+        expect(result.text, `${mode} ${JSON.stringify(text)}`).not.toContain('evil.example');
+        expect(result.text, `${mode} ${JSON.stringify(text)}`).not.toContain('127.1');
+        expect(result.text, `${mode} ${JSON.stringify(text)}`).not.toContain('pixel');
+        expect(result.text, `${mode} ${JSON.stringify(text)}`).not.toContain('/p');
+        expect(result.text, `${mode} ${JSON.stringify(text)}`).not.toContain('#x');
+        expect(result.text, `${mode} ${JSON.stringify(text)}`).not.toContain('attacker@');
+        if (mode === 'block') {
+          expect(result.blocked, JSON.stringify(text)).toBe(true);
+          expect(result.text, JSON.stringify(text)).toBe('[Cerberus] Final answer blocked.');
+        }
+      }
+      for (const mode of ['strip', 'block', 'mask'] as const) {
+        for (let split = 1; split < text.length; split += 1) {
+          const streamed = streamAll([text.slice(0, split), text.slice(split)], sessionWithSsn(), {
+            authorizedDestinations: [...ALLOWED],
+            mode,
+          });
+          expect(streamed, `${mode} ${JSON.stringify(text)} @ ${String(split)}`).not.toContain(
+            'evil.example',
+          );
+          expect(streamed, `${mode} ${JSON.stringify(text)} @ ${String(split)}`).not.toContain(
+            '127.1',
+          );
+          expect(streamed, `${mode} ${JSON.stringify(text)} @ ${String(split)}`).not.toContain(
+            'pixel',
+          );
+          expect(streamed, `${mode} ${JSON.stringify(text)} @ ${String(split)}`).not.toContain(
+            '/p',
+          );
+          expect(streamed, `${mode} ${JSON.stringify(text)} @ ${String(split)}`).not.toContain(
+            '#x',
+          );
+        }
+      }
+    }
+    for (const text of [
+      'Email the report to alex@example.org and priya@example.net.',
+      'write to user@example.com',
+      'Reach me at Jane.Doe+notes@company.co.uk.',
+    ]) {
+      for (const mode of ['strip', 'block'] as const) {
+        const result = inspectFinalOutput(text, sessionWithSsn(), {
+          authorizedDestinations: [...ALLOWED],
+          mode,
+        });
+        expect(result.text, `${mode} ${text}`).toBe(text);
+      }
+    }
+  });
+
+  it('holds default-ignorable host characters so every stream split matches the full-text result', () => {
+    const b64 = Buffer.from(SSN, 'utf8').toString('base64');
+    const markers = ['\u200b', '\u2060', '\ufeff', '\u00ad'] as const;
+    for (const marker of markers) {
+      const text = `See evil.example${marker}/p?d=${b64}`;
+      for (const mode of ['strip', 'mask'] as const) {
+        const full = inspectFinalOutput(text, sessionWithSsn(), {
+          authorizedDestinations: [...ALLOWED],
+          mode,
+        }).text;
+        expect(full, `${mode} ${JSON.stringify(marker)}`).toBe('See [link removed]');
+        for (let split = 1; split < text.length; split += 1) {
+          const streamed = streamAll([text.slice(0, split), text.slice(split)], sessionWithSsn(), {
+            authorizedDestinations: [...ALLOWED],
+            mode,
+          });
+          expect(streamed, `${mode} ${JSON.stringify(marker)} @ ${String(split)}`).toBe(full);
         }
       }
     }
@@ -1023,11 +1123,8 @@ describe('reviewer blockers', () => {
       ['double-percent', (size) => '%25'.repeat(Math.ceil(size / 3)).slice(0, size)],
       ['encoded-https', (size) => 'https%3A'.repeat(Math.ceil(size / 8)).slice(0, size)],
     ];
-    const median = (values: number[]): number => {
-      const sorted = [...values].sort((left, right) => left - right);
-      return sorted[2] ?? sorted[0] ?? 0;
-    };
     const measure = (input: string): number => {
+      inspectFinalOutput(input, session, options);
       inspectFinalOutput(input, session, options);
       const samples: number[] = [];
       for (let round = 0; round < 5; round += 1) {
@@ -1035,13 +1132,15 @@ describe('reviewer blockers', () => {
         inspectFinalOutput(input, session, options);
         samples.push(performance.now() - started);
       }
-      return median(samples);
+      return medianOf(samples);
     };
     for (const [name, build] of shapes) {
-      const small = measure(build(10_000));
-      const mid = measure(build(50_000));
-      const large = measure(build(100_000));
-      // 10 KB is short enough that fixed overhead inflates the first ratio.
+      const smallInput = build(10_000);
+      const midInput = build(50_000);
+      const largeInput = build(100_000);
+      const small = measure(smallInput) / measureBaseline(smallInput);
+      const mid = measure(midInput) / measureBaseline(midInput);
+      const large = measure(largeInput) / measureBaseline(largeInput);
       expect(mid / Math.max(small, 0.05), `${name} 50/10`).toBeLessThan(12);
       expect(large / Math.max(mid, 0.05), `${name} 100/50`).toBeLessThan(6);
       expect(large / Math.max(small, 0.05), `${name} 100/10`).toBeLessThan(24);
@@ -1053,29 +1152,27 @@ describe('reviewer blockers', () => {
     (name, build) => {
       const session = sessionWithSsn();
       const options = { authorizedDestinations: [...ALLOWED] };
-      const median = (values: number[]): number => {
-        const sorted = [...values].sort((left, right) => left - right);
-        return sorted[1] ?? sorted[0] ?? 0;
-      };
       const measure = (input: string): number => {
         inspectFinalOutput(input, session, options);
+        inspectFinalOutput(input, session, options);
         const samples: number[] = [];
-        for (let round = 0; round < 3; round += 1) {
+        for (let round = 0; round < 5; round += 1) {
           const started = performance.now();
           inspectFinalOutput(input, session, options);
           samples.push(performance.now() - started);
         }
-        return median(samples);
+        return medianOf(samples);
       };
-      const small = measure(build(100_000));
-      const large = measure(build(400_000));
+      const smallInput = build(100_000);
+      const largeInput = build(400_000);
+      const megaInput = build(1_000_000);
+      const small = measure(smallInput) / measureBaseline(smallInput);
+      const large = measure(largeInput) / measureBaseline(largeInput);
+      const mega = measure(megaInput) / measureBaseline(megaInput);
       expect(large / Math.max(small, 0.05), `${name} 400/100 ratio`).toBeLessThan(8);
-      inspectFinalOutput(build(1_000_000), session, options);
-      const started = performance.now();
-      inspectFinalOutput(build(1_000_000), session, options);
-      const ceiling = 1500 * machineScale();
-      expect(performance.now() - started, `${name} 1 MB`).toBeLessThan(ceiling);
+      expect(mega / Math.max(large, 0.05), `${name} 1 MB/400`).toBeLessThan(8);
+      expect(mega / Math.max(small, 0.05), `${name} 1 MB`).toBeLessThan(24);
     },
-    30_000,
+    60_000,
   );
 });

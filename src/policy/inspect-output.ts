@@ -467,6 +467,7 @@ function isOrphanGap(char: string | undefined): boolean {
     char === '\n' ||
     char === '\r' ||
     char === '\v' ||
+    char === '\f' ||
     char === '\u00a0'
   );
 }
