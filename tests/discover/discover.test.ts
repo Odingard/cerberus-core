@@ -26,6 +26,18 @@ function cliDiscover(root: string): string {
   return result.stdout;
 }
 
+function runNpm(args: readonly string[], cwd: string) {
+  const npmCli = process.env['npm_execpath'];
+  if (npmCli !== undefined && npmCli.length > 0) {
+    return spawnSync(process.execPath, [npmCli, ...args], { cwd, encoding: 'utf8' });
+  }
+  return spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', [...args], {
+    cwd,
+    encoding: 'utf8',
+    shell: process.platform === 'win32',
+  });
+}
+
 describe('discoverProject', () => {
   it('finds LangChain, LangGraph, CrewAI, and OpenAI call sites in the unguarded fixture', () => {
     const report = discoverProject(join(FIXTURES, 'unguarded'));
@@ -768,15 +780,11 @@ describe('MCP arg redaction', () => {
 
   it('redacts reviewer flag-name secrets from an installed npm pack', () => {
     const repo = join(dirname(fileURLToPath(import.meta.url)), '../..');
-    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
     const packDir = mkdtempSync(join(tmpdir(), 'cerberus-pack-'));
-    const build = spawnSync(npm, ['run', 'build'], { cwd: repo, encoding: 'utf8' });
-    expect(build.status).toBe(0);
-    const packed = spawnSync(npm, ['pack', '--pack-destination', packDir], {
-      cwd: repo,
-      encoding: 'utf8',
-    });
-    expect(packed.status).toBe(0);
+    const build = runNpm(['run', 'build'], repo);
+    expect(build.status, build.stderr).toBe(0);
+    const packed = runNpm(['pack', '--pack-destination', packDir], repo);
+    expect(packed.status, packed.stderr).toBe(0);
     const tarball = readdirSync(packDir).find((name) => name.endsWith('.tgz'));
     expect(tarball).toBeDefined();
     const installDir = mkdtempSync(join(tmpdir(), 'cerberus-pack-install-'));
@@ -784,11 +792,8 @@ describe('MCP arg redaction', () => {
       join(installDir, 'package.json'),
       JSON.stringify({ name: 'pack-consumer', private: true }),
     );
-    const installed = spawnSync(npm, ['install', join(packDir, tarball ?? '')], {
-      cwd: installDir,
-      encoding: 'utf8',
-    });
-    expect(installed.status).toBe(0);
+    const installed = runNpm(['install', join(packDir, tarball ?? '')], installDir);
+    expect(installed.status, installed.stderr).toBe(0);
     const project = mkdtempSync(join(tmpdir(), 'cerberus-pack-project-'));
     const secrets = [
       'ghp_eattached99',
@@ -817,14 +822,11 @@ describe('MCP arg redaction', () => {
         },
       }),
     );
-    const bin = join(
-      installDir,
-      'node_modules',
-      '.bin',
-      process.platform === 'win32' ? 'cerberus.cmd' : 'cerberus',
-    );
-    const proc = spawnSync(bin, ['discover', '--root', project], { encoding: 'utf8' });
-    expect(proc.status).toBe(0);
+    const cliBin = join(installDir, 'node_modules', '@cerberus-ai', 'core', 'dist', 'cli-bin.js');
+    const proc = spawnSync(process.execPath, [cliBin, 'discover', '--root', project], {
+      encoding: 'utf8',
+    });
+    expect(proc.status, proc.stderr).toBe(0);
     for (const secret of secrets) {
       expect(proc.stdout).not.toContain(secret);
     }
