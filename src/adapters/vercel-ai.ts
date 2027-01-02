@@ -10,6 +10,7 @@
  * Depends on: src/middleware/wrap.ts
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { CerberusConfig } from '../types/config.js';
 import type { RiskAssessment } from '../types/signals.js';
 import type { ToolExecutorResult } from '../engine/interceptor.js';
@@ -21,6 +22,7 @@ import { guard } from '../middleware/wrap.js';
 import type { MemoryGuardOptions } from '../middleware/wrap.js';
 import { withFrameworkToolDefinitions } from '../policy/framework-definitions.js';
 import type { InspectOutputResult } from '../policy/inspect-output.js';
+import { shouldInterruptOutcome } from './block.js';
 
 /**
  * Minimal structural interface for a Vercel AI SDK tool.
@@ -103,11 +105,20 @@ export function guardVercelAI(
   config: VercelAIGuardConfig,
 ): VercelAIGuardResult {
   // Build executor map from tools that have execute functions
+  const live = new AsyncLocalStorage<{ raw?: ToolExecutorResult }>();
   const executors: Record<string, (args: Record<string, unknown>) => Promise<ToolExecutorResult>> =
     {};
   for (const [name, tool] of Object.entries(tools)) {
     if (tool.execute) {
-      executors[name] = tool.execute;
+      const execute = tool.execute;
+      executors[name] = async (args): Promise<ToolExecutorResult> => {
+        const raw = await execute(args);
+        const store = live.getStore();
+        if (store !== undefined) {
+          store.raw = raw;
+        }
+        return raw;
+      };
     }
   }
 
@@ -133,7 +144,23 @@ export function guardVercelAI(
         ...(tool.description !== undefined ? { description: tool.description } : {}),
         ...(tool.parameters !== undefined ? { parameters: tool.parameters } : {}),
         execute: (args: Record<string, unknown>): Promise<ToolExecutorResult> =>
-          guardResult.executors[name](args),
+          live.run({}, () =>
+            guardResult.runCall(async () => {
+              const executor = guardResult.executors[name];
+              if (executor === undefined) {
+                throw new Error(`[Cerberus] missing Vercel executor for ${name}`);
+              }
+              const result = await executor(args);
+              const outcome = guardResult.getCallOutcome();
+              if (
+                outcome?.blocked === true &&
+                !shouldInterruptOutcome(outcome, outboundTools.includes(name))
+              ) {
+                return live.getStore()?.raw ?? result;
+              }
+              return result;
+            }),
+          ),
       };
     } else {
       // Tools without execute are passed through unchanged

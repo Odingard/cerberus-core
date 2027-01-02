@@ -17,8 +17,9 @@ import { withFrameworkToolDefinitions } from '../policy/framework-definitions.js
 import { sanitizeHandoff } from '../middleware/handoff.js';
 import type { HandoffResult } from '../middleware/handoff.js';
 import type { InspectOutputResult } from '../policy/inspect-output.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { RawToolExecutorFn, ToolExecutorResult } from '../engine/interceptor.js';
-import { throwIfBlocked } from './block.js';
+import { shouldInterruptOutcome, throwIfCallBlocked } from './block.js';
 import { loadCrewAIPeer } from './optional-peer.js';
 import { serializeToolResult } from './serialize.js';
 
@@ -124,28 +125,43 @@ function mergeCerberus(config: CrewAIGuardConfig): CerberusConfig {
   };
 }
 
+interface LiveToolCall {
+  raw?: ToolExecutorResult;
+}
+
 function wrapTools(
   tools: Readonly<Record<string, CrewAITool>>,
   guarded: ReturnType<typeof guard>,
   agentName: string,
+  outboundTools: readonly string[],
+  live: AsyncLocalStorage<LiveToolCall>,
 ): Record<string, CrewAIToolFn> {
   const wrappedTools: Record<string, CrewAIToolFn> = {};
   for (const name of Object.keys(tools)) {
-    wrappedTools[name] = async (input): Promise<unknown> => {
-      const executor = guarded.executors[name];
-      if (executor === undefined) {
-        throw new Error(`[Cerberus] missing CrewAI executor for ${name}`);
-      }
-      const result = await executor(input);
-      throwIfBlocked(
-        result,
-        name,
-        `blocked CrewAI tool ${name} for agent ${agentName}`,
-        guarded.getLastOutcome(),
-        guarded.assessments,
+    wrappedTools[name] = async (input): Promise<unknown> =>
+      live.run({}, () =>
+        guarded.runCall(async () => {
+          const executor = guarded.executors[name];
+          if (executor === undefined) {
+            throw new Error(`[Cerberus] missing CrewAI executor for ${name}`);
+          }
+          const result = await executor(input);
+          const outcome = guarded.getCallOutcome();
+          const outbound = outboundTools.includes(name);
+          throwIfCallBlocked(
+            outcome,
+            outbound,
+            name,
+            `blocked CrewAI tool ${name} for agent ${agentName}`,
+            guarded.assessments,
+          );
+          if (!shouldInterruptOutcome(outcome, outbound) && outcome?.blocked === true) {
+            const raw = live.getStore()?.raw;
+            return typeof raw === 'string' ? raw : result;
+          }
+          return result;
+        }),
       );
-      return result;
-    };
   }
   return wrappedTools;
 }
@@ -178,15 +194,23 @@ export function guardCrewAI(
     definitionSources(tools),
     config.outboundTools ?? [],
   );
+  const live = new AsyncLocalStorage<LiveToolCall>();
   const executors: Record<string, RawToolExecutorFn> = {};
   for (const [name, tool] of Object.entries(tools)) {
     const executor = resolveExecutor(tool);
-    executors[name] = async (input): Promise<ToolExecutorResult> =>
-      asGuardResult(await executor(input));
+    executors[name] = async (input): Promise<ToolExecutorResult> => {
+      const raw = await asGuardResult(await executor(input));
+      const store = live.getStore();
+      if (store !== undefined) {
+        store.raw = raw;
+      }
+      return raw;
+    };
   }
-  const guarded = guard(executors, cerberus, config.outboundTools ?? [], config.memoryOptions);
+  const outboundTools = config.outboundTools ?? [];
+  const guarded = guard(executors, cerberus, outboundTools, config.memoryOptions);
   return {
-    tools: wrapTools(tools, guarded, config.agentName),
+    tools: wrapTools(tools, guarded, config.agentName, outboundTools, live),
     agentName: config.agentName,
     role: config.role,
     session: guarded.session,
@@ -299,11 +323,18 @@ export function guardCrewAICrew(
     outboundTools,
   );
 
+  const live = new AsyncLocalStorage<LiveToolCall>();
   const executors: Record<string, RawToolExecutorFn> = {};
   for (const [name, tool] of Object.entries(namespaced)) {
     const executor = resolveExecutor(tool);
-    executors[name] = async (input): Promise<ToolExecutorResult> =>
-      asGuardResult(await executor(input));
+    executors[name] = async (input): Promise<ToolExecutorResult> => {
+      const raw = await asGuardResult(await executor(input));
+      const store = live.getStore();
+      if (store !== undefined) {
+        store.raw = raw;
+      }
+      return raw;
+    };
   }
 
   const guarded = guard(executors, cerberus, outboundTools, config.memoryOptions);
@@ -312,21 +343,30 @@ export function guardCrewAICrew(
     const agentTools: Record<string, CrewAIToolFn> = {};
     for (const toolName of Object.keys(agent.tools)) {
       const key = `${agent.agentName}::${toolName}`;
-      agentTools[toolName] = async (input): Promise<unknown> => {
-        const executor = guarded.executors[key];
-        if (executor === undefined) {
-          throw new Error(`[Cerberus] missing CrewAI executor for ${key}`);
-        }
-        const result = await executor(input);
-        throwIfBlocked(
-          result,
-          key,
-          `blocked CrewAI tool ${toolName} for agent ${agent.agentName}`,
-          guarded.getLastOutcome(),
-          guarded.assessments,
+      agentTools[toolName] = async (input): Promise<unknown> =>
+        live.run({}, () =>
+          guarded.runCall(async () => {
+            const executor = guarded.executors[key];
+            if (executor === undefined) {
+              throw new Error(`[Cerberus] missing CrewAI executor for ${key}`);
+            }
+            const result = await executor(input);
+            const outcome = guarded.getCallOutcome();
+            const outbound = outboundTools.includes(key);
+            throwIfCallBlocked(
+              outcome,
+              outbound,
+              key,
+              `blocked CrewAI tool ${toolName} for agent ${agent.agentName}`,
+              guarded.assessments,
+            );
+            if (!shouldInterruptOutcome(outcome, outbound) && outcome?.blocked === true) {
+              const raw = live.getStore()?.raw;
+              return typeof raw === 'string' ? raw : result;
+            }
+            return result;
+          }),
         );
-        return result;
-      };
     }
     wrappedAgents[agent.agentName] = {
       tools: agentTools,

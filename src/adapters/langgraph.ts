@@ -24,7 +24,7 @@ import { withFrameworkToolDefinitions } from '../policy/framework-definitions.js
 import { sanitizeHandoff } from '../middleware/handoff.js';
 import type { HandoffResult } from '../middleware/handoff.js';
 import type { InspectOutputResult } from '../policy/inspect-output.js';
-import { isBlockedToolResult, throwIfBlocked } from './block.js';
+import { shouldInterruptOutcome, throwIfCallBlocked } from './block.js';
 import { loadLangGraphPeer } from './optional-peer.js';
 
 export { loadLangGraphPeer };
@@ -200,28 +200,28 @@ export function guardLangGraph(
     wrappedNodes[name] = {
       name,
       invoke: async (state): Promise<LangGraphState> =>
-        live.run({ input: state }, async () => {
-          const executor = guarded.executors[toolName];
-          if (executor === undefined) {
-            throw new Error(`[Cerberus] missing LangGraph executor for ${toolName}`);
-          }
-          const result = await executor(policyArgs(state));
-          if (isBlockedToolResult(result)) {
+        live.run({ input: state }, () =>
+          guarded.runCall(async () => {
+            const executor = guarded.executors[toolName];
+            if (executor === undefined) {
+              throw new Error(`[Cerberus] missing LangGraph executor for ${toolName}`);
+            }
+            await executor(policyArgs(state));
+            const outcome = guarded.getCallOutcome();
             const outbound = outboundTools.includes(toolName);
-            const before = result.includes('before execution');
-            if (before || outbound) {
-              throwIfBlocked(
-                result,
-                toolName,
-                `blocked LangGraph node transition ${name}`,
-                guarded.getLastOutcome(),
-                guarded.assessments,
-              );
+            throwIfCallBlocked(
+              outcome,
+              outbound,
+              toolName,
+              `blocked LangGraph node transition ${name}`,
+              guarded.assessments,
+            );
+            if (shouldInterruptOutcome(outcome, outbound)) {
+              return live.getStore()?.output ?? state;
             }
             return live.getStore()?.output ?? state;
-          }
-          return live.getStore()?.output ?? state;
-        }),
+          }),
+        ),
     };
   }
 

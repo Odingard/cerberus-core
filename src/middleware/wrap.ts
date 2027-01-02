@@ -35,6 +35,7 @@ import { computeCoverageReport, formatCoverageWarning } from '../engine/coverage
 import type { SessionSnapshot } from '../engine/session-snapshot.js';
 import { exportSessionSnapshot, importSessionSnapshot } from '../engine/session-snapshot.js';
 import { createApprovalRuntime } from '../engine/approval.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolveCapabilityClass } from '../policy/classify.js';
@@ -107,6 +108,13 @@ export interface GuardResult {
   readonly assessments: readonly RiskAssessment[];
   /** Structured metadata for the most recent guarded tool invocation. */
   readonly getLastOutcome: () => ToolExecutionOutcome | undefined;
+  /**
+   * Outcome of the guarded call currently running in this async context.
+   * Adapters must invoke the executor inside {@link GuardResult.runCall}.
+   */
+  readonly getCallOutcome: () => ToolExecutionOutcome | undefined;
+  /** Run one guarded call and keep its outcome attached to that call. */
+  readonly runCall: <T>(fn: () => Promise<T>) => Promise<T>;
   /** Structured incident envelope for the most recent guarded invocation. */
   readonly getLastIncident: () => IntelligenceIncidentEnvelope | undefined;
   /**
@@ -241,6 +249,7 @@ export function guard(
   const session = createSession();
   const assessments: RiskAssessment[] = [];
   let lastOutcome: ToolExecutionOutcome | undefined;
+  const callOutcome = new AsyncLocalStorage<{ outcome?: ToolExecutionOutcome }>();
   let lastIncident: IntelligenceIncidentEnvelope | undefined;
 
   // Initialize L4 resources when memory tracking is enabled
@@ -297,6 +306,10 @@ export function guard(
       },
       (outcome) => {
         lastOutcome = outcome;
+        const store = callOutcome.getStore();
+        if (store !== undefined) {
+          store.outcome = outcome;
+        }
         const latestAssessment = assessments[assessments.length - 1];
         if (latestAssessment) {
           lastIncident = buildIntelligenceIncidentEnvelope(session, latestAssessment, outcome);
@@ -418,6 +431,8 @@ export function guard(
     session,
     assessments,
     getLastOutcome: () => lastOutcome,
+    getCallOutcome: () => callOutcome.getStore()?.outcome,
+    runCall: (fn) => callOutcome.run({}, fn),
     getLastIncident: () => lastIncident,
     reset,
     checkpoint,

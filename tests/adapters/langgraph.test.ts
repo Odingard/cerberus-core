@@ -306,6 +306,15 @@ describe('guardLangGraph', () => {
     return result;
   }
 
+  it('does not interrupt a later sequential status node after a blocked send', async () => {
+    const result = await primedGraph();
+    await expect(node(result.nodes, 'send').invoke({})).rejects.toBeInstanceOf(
+      CerberusInterruptError,
+    );
+    await expect(node(result.nodes, 'status').invoke({})).resolves.toMatchObject({ status: 'ok' });
+    result.destroy();
+  });
+
   it('does not interrupt a parallel benign status node when send is blocked', async () => {
     const result = await primedGraph();
     const settled = await Promise.allSettled([

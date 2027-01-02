@@ -2,42 +2,36 @@ import type { RiskAssessment } from '../types/signals.js';
 import type { ToolExecutionOutcome } from '../types/execution.js';
 import { CerberusInterruptError } from './errors.js';
 
-const BLOCK_PREFIX = '[Cerberus] Tool call blocked';
-
-/** True when this invocation's own result is a Cerberus block message. */
-export function isBlockedToolResult(result: string): boolean {
-  return result.startsWith(BLOCK_PREFIX);
+/**
+ * Interrupt only when this call's structured outcome says it was blocked
+ * for its own decision. A later or parallel non-outbound call that the
+ * engine withheld because the session score is already high is not this
+ * call's interrupt.
+ */
+export function shouldInterruptOutcome(
+  outcome: ToolExecutionOutcome | undefined,
+  outbound: boolean,
+): boolean {
+  if (outcome?.blocked !== true) {
+    return false;
+  }
+  if (!outbound && outcome.executorRan && outcome.policyEffect === 'allow') {
+    return false;
+  }
+  return true;
 }
 
-/**
- * Throw a call-local interrupt. Uses the session's last outcome only when it
- * belongs to this tool, so a parallel call cannot steal another verdict.
- */
-export function throwIfBlocked(
-  result: string,
+/** Throw using this call's structured outcome. */
+export function throwIfCallBlocked(
+  outcome: ToolExecutionOutcome | undefined,
+  outbound: boolean,
   toolName: string,
   reason: string,
-  lastOutcome: ToolExecutionOutcome | undefined,
   assessments: readonly RiskAssessment[],
 ): void {
-  if (!isBlockedToolResult(result)) {
+  if (!shouldInterruptOutcome(outcome, outbound) || outcome === undefined) {
     return;
   }
-  const outcome =
-    lastOutcome?.toolName === toolName
-      ? lastOutcome
-      : {
-          turnId: 'blocked',
-          toolName,
-          action: 'interrupt' as const,
-          score: 4,
-          blocked: true,
-          executorRan: !result.includes('before execution'),
-          phase: result.includes('before execution')
-            ? ('preflight' as const)
-            : ('post-execution' as const),
-          reason: result,
-        };
   const assessment = [...assessments]
     .reverse()
     .find((entry) =>

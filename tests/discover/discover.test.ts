@@ -230,6 +230,47 @@ describe('MCP arg redaction', () => {
     expect(report.mcpServers[0]?.args).toContain('@modelcontextprotocol/server-filesystem');
   });
 
+  it('redacts positional passwords, base64 tokens, and short bearer values', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cerberus-allowlist-'));
+    writeFileSync(
+      join(dir, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          leaky: {
+            command: '/usr/local/bin/npx',
+            args: [
+              '--user',
+              'alice',
+              'hunter2',
+              'c2VjcmV0LXRva2VuLXZhbHVl',
+              'Bearer',
+              'shortbearertok',
+              'correct-horse-battery-staple-99',
+            ],
+          },
+        },
+      }),
+    );
+    const report = discoverProject(dir);
+    const serialized = JSON.stringify(report);
+    expect(serialized).not.toContain('alice');
+    expect(serialized).not.toContain('hunter2');
+    expect(serialized).not.toContain('c2VjcmV0LXRva2VuLXZhbHVl');
+    expect(serialized).not.toContain('shortbearertok');
+    expect(serialized).not.toContain('correct-horse-battery-staple-99');
+    expect(report.mcpServers[0]?.command).toBe('npx');
+    expect(report.mcpServers[0]?.args).toEqual([
+      '--user',
+      '[REDACTED]',
+      '[REDACTED]',
+      '[REDACTED]',
+      '[REDACTED]',
+      '[REDACTED]',
+      '[REDACTED]',
+    ]);
+    expect(report.mcpServers[0]?.name).toBe('leaky');
+  });
+
   it('copies MCP args verbatim only when showArgs is set', () => {
     const dir = mkdtempSync(join(tmpdir(), 'cerberus-show-args-'));
     writeFileSync(
@@ -278,6 +319,18 @@ describe('source symlink containment', () => {
     symlinkSync(join(root, 'a'), join(root, 'a', 'loop'));
     const report = discoverProject(root);
     expect(report.errors.filter((error) => error.includes('outside the scan root'))).toEqual([]);
+  });
+});
+
+describe('contained file read', () => {
+  it('refuses to read a source path that is a symlink', async () => {
+    const { readContainedFile } = await import('../../src/discover/read-contained.js');
+    const outside = mkdtempSync(join(tmpdir(), 'cerberus-nofollow-out-'));
+    writeFileSync(join(outside, 'secret.ts'), 'export const leaked = 1;\n');
+    const root = mkdtempSync(join(tmpdir(), 'cerberus-nofollow-root-'));
+    const link = join(root, 'secret.ts');
+    symlinkSync(join(outside, 'secret.ts'), link);
+    expect(() => readContainedFile(root, link)).toThrow();
   });
 });
 
