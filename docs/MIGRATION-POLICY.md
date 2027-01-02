@@ -69,7 +69,7 @@ published 4.0.0 tarball yet.
 - Session snapshots are HMAC-signed (`SESSION_SNAPSHOT_VERSION = 2`).
   Importing an older snapshot into an active session is rejected.
 - Authorized destinations are parsed hosts, not substrings.
-- Under `protect` and `strict`, URL-bearing tool arguments that target
+- Under `protect`, `strict`, and `starter`, URL-bearing tool arguments that target
   private, loopback, link-local, CGNAT, multicast, or metadata addresses
   are denied. Allow legitimate internal hosts with `policy.ssrf.allowlist`
   (exact match unless the entry is `*.example` or `.example`).

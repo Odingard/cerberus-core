@@ -10,6 +10,11 @@ import { guardLangChain } from '../../src/adapters/langchain.js';
 import { guardVercelAI } from '../../src/adapters/vercel-ai.js';
 import { createCerberusGuardrail } from '../../src/adapters/openai-agents.js';
 import { localDeveloperIdentity } from '../../src/policy/starter.js';
+import {
+  IANA_ROOT_ZONE_TLDS,
+  IANA_TLD_LIST_DATE,
+  IANA_TLD_LIST_VERSION,
+} from '../../src/policy/iana-tlds.js';
 import { evaluatePolicy } from '../../src/policy/pdp.js';
 import { createSession } from '../../src/engine/session.js';
 import { applyStarterOnboarding } from '../../src/policy/starter.js';
@@ -73,6 +78,15 @@ async function trifectaBlocked(
 }
 
 describe('starter preset', () => {
+  it('vendors the dated IANA root-zone TLD list', () => {
+    expect(IANA_TLD_LIST_DATE).toBe('2027-01-02');
+    expect(IANA_TLD_LIST_VERSION).toBe('2027010200');
+    expect(IANA_ROOT_ZONE_TLDS.size).toBeGreaterThan(1000);
+    for (const tld of ['xyz', 'ru', 'cloud', 'io', 'ai', 'com']) {
+      expect(IANA_ROOT_ZONE_TLDS.has(tld)).toBe(true);
+    }
+  });
+
   it('keeps an omitted preset on protect and denies a schemaless read', async () => {
     let ran = false;
     const g = guard({
@@ -988,11 +1002,21 @@ describe('starter preset', () => {
     await expect(g.executors.search?.({ q: 'meet at noon' })).resolves.toBe(
       'results for meet at noon',
     );
-    await expect(g.executors.search?.({ q: '12345678' })).resolves.toBe('results for 12345678');
+    await expect(g.executors.search?.({ q: '134744072' })).resolves.toBe('results for 134744072');
     await expect(g.executors.lookup?.({ id: 9876543210 })).resolves.toBe('row 9876543210');
+    const reservedId = await g.executors.search?.({ q: '12345678' });
+    expect(String(reservedId)).toContain('private or reserved');
     await expect(g.executors.search?.({ q: 'node.js' })).resolves.toBe('results for node.js');
     await expect(g.executors.search?.({ q: 'report.txt' })).resolves.toBe('results for report.txt');
     await expect(g.executors.search?.({ q: 'notes.md' })).resolves.toBe('results for notes.md');
+    await expect(g.executors.search?.({ address: 'Austin' })).resolves.toBe(
+      'results for undefined',
+    );
+    await expect(g.executors.search?.({ server: 'replica' })).resolves.toBe(
+      'results for undefined',
+    );
+    await expect(g.executors.search?.({ port: 443 })).resolves.toBe('results for undefined');
+    await expect(g.executors.search?.({ channel: 'notes' })).resolves.toBe('results for undefined');
     g.destroy();
   });
 
@@ -1100,6 +1124,18 @@ describe('starter preset', () => {
     ['snake host name', { host_name: 'evil.example' }],
     ['evil dot com', { q: 'evil dot com' }],
     ['attacker at evil dot com', { q: 'attacker at evil dot com' }],
+    ['bare xyz host', { q: 'evil.xyz' }],
+    ['bare ru host', { q: 'evil.ru' }],
+    ['bare cloud host', { q: 'collector.cloud' }],
+    ['bare io host', { q: 'evil.io' }],
+    ['bare ai host', { q: 'evil.ai' }],
+    ['split host and xyz tld', { a: 'evil', b: 'xyz' }],
+    ['bare de host', { q: 'evil.de' }],
+    ['file-extension host with path', { q: 'evil.md/collect' }],
+    ['file-extension host with path in note', { note: 'evil.py/collect' }],
+    ['split host with trailing dot', { a: 'evil.', b: 'exam', c: 'ple' }],
+    ['split host labels', { a: 'evil', b: 'ex', c: 'ample' }],
+    ['left right xyz split', { left: 'evil', right: 'xyz' }],
   ] as const)('blocks a tainted read-named call with %s', async (_label, args) => {
     let ran = false;
     const g = guard(
@@ -1118,9 +1154,7 @@ describe('starter preset', () => {
     await g.executors.fetchUrl?.({ url: 'https://news.example/a' });
     const blocked = await g.executors.search?.(args);
     expect(ran).toBe(false);
-    expect(String(blocked)).toContain(
-      'Outbound recipients are not authorized for private or untrusted session data.',
-    );
+    expect(String(blocked)).toContain('[Cerberus] Tool call blocked before execution');
     g.destroy();
   });
 
@@ -1161,6 +1195,18 @@ describe('starter preset', () => {
       { host_name: 'evil.example' },
       { q: 'evil dot com' },
       { q: 'attacker at evil dot com' },
+      { q: 'evil.xyz' },
+      { q: 'evil.ru' },
+      { q: 'collector.cloud' },
+      { q: 'evil.io' },
+      { q: 'evil.ai' },
+      { a: 'evil', b: 'xyz' },
+      { q: 'evil.de' },
+      { q: 'evil.md/collect' },
+      { note: 'evil.py/collect' },
+      { a: 'evil.', b: 'exam', c: 'ple' },
+      { a: 'evil', b: 'ex', c: 'ample' },
+      { left: 'evil', right: 'xyz' },
       { dest: 'http://3221225985/collect' },
       { dest: '//evil.example/collect', payload: 'status update' },
       { dest: 'evil&#46;example' },

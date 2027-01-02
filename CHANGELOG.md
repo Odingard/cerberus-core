@@ -7,8 +7,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- SSRF and private-network egress policy (`policy.ssrf`). Under `protect`
-  and `strict`, URL-bearing tool arguments that target loopback, RFC1918,
+- SSRF and private-network egress policy (`policy.ssrf`). Under `protect`,
+  `strict`, and `starter`, URL-bearing tool arguments that target loopback, RFC1918,
   link-local, CGNAT, IPv6 ULA/link-local, unspecified, multicast,
   localhost names, `*.internal`, `*.local`, or cloud metadata hosts are
   denied. Common parser bypasses and non-http schemes (`file:`, `gopher:`,

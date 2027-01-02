@@ -22,6 +22,7 @@ import { hostAttestedIdentity } from './declare.js';
 import { isStarterPreset, resolvePreset } from './defaults.js';
 import type { IdentityConfig, ToolCapabilityClass } from './types.js';
 import { decodeArgumentText } from './decode.js';
+import { IANA_ROOT_ZONE_TLDS } from './iana-tlds.js';
 import { collectEgressTargets, hostFromHttpUrl } from './url-egress.js';
 import { inspectArguments, walkArguments } from './walk.js';
 
@@ -348,50 +349,8 @@ const FILE_EXTENSION_TLDS = new Set([
   'map',
   'lock',
 ]);
-const PUBLIC_SUFFIX_TLDS = new Set([
-  'com',
-  'org',
-  'net',
-  'edu',
-  'gov',
-  'mil',
-  'int',
-  'io',
-  'co',
-  'ai',
-  'app',
-  'dev',
-  'info',
-  'biz',
-  'me',
-  'us',
-  'uk',
-  'example',
-  'test',
-  'invalid',
-  'md',
-  'py',
-]);
-const DESTINATION_KEY_NAMES = new Set([
-  'host',
-  'hostname',
-  'domain',
-  'tld',
-  'server',
-  'url',
-  'uri',
-  'endpoint',
-  'to',
-  'recipient',
-  'email',
-  'address',
-  'dest',
-  'destination',
-  'webhook',
-  'channel',
-  'port',
-  'ip',
-]);
+const RESERVED_HOST_TLDS = new Set(['example', 'test', 'invalid']);
+const MAX_SIBLING_STRINGS = 16;
 const ORDINARY_ENGLISH_RE = /\b(?:the|a|an|check|look|meet|see|use|word|product|matrix|noon)\b/i;
 
 function decodeHtmlEntities(text: string): string {
@@ -423,19 +382,29 @@ function urlContextPresent(text: string): boolean {
   return /(?:[a-z][a-z0-9+.-]*:\/\/|\/\/|@)/i.test(text);
 }
 
-function publicSuffixTld(host: string, text: string): boolean {
+function networkSuffixFollows(text: string, index: number, host: string): boolean {
+  const next = text[index + host.length] ?? '';
+  return next === '/' || next === '?' || next === '#' || next === ':' || next === '@';
+}
+
+function publicSuffixTld(host: string, text: string, index: number): boolean {
   const labels = host.toLowerCase().split('.');
   const tld = labels[labels.length - 1] ?? '';
-  if (FILE_EXTENSION_TLDS.has(tld) && !urlContextPresent(text)) {
+  if (
+    FILE_EXTENSION_TLDS.has(tld) &&
+    !urlContextPresent(text) &&
+    !networkSuffixFollows(text, index, host)
+  ) {
     return false;
   }
-  return PUBLIC_SUFFIX_TLDS.has(tld) || tld.startsWith('xn--');
+  return IANA_ROOT_ZONE_TLDS.has(tld) || RESERVED_HOST_TLDS.has(tld) || tld.startsWith('xn--');
 }
 
 function hostShapePresent(text: string): boolean {
   HOST_VALUE_RE.lastIndex = 0;
   for (const match of text.matchAll(HOST_VALUE_RE)) {
-    if (!hostTokenIsPathSegment(text, match.index ?? 0) && publicSuffixTld(match[0] ?? '', text)) {
+    const index = match.index ?? 0;
+    if (!hostTokenIsPathSegment(text, index) && publicSuffixTld(match[0] ?? '', text, index)) {
       return true;
     }
   }
@@ -444,8 +413,9 @@ function hostShapePresent(text: string): boolean {
 
 function plausibleEmailOrHost(text: string): boolean {
   if (EMAIL_VALUE_RE.test(text)) {
-    const host = text.slice(text.lastIndexOf('@') + 1);
-    return publicSuffixTld(host, text);
+    const at = text.lastIndexOf('@');
+    const host = text.slice(at + 1);
+    return publicSuffixTld(host, text, at + 1);
   }
   return hostShapePresent(text);
 }
@@ -471,38 +441,26 @@ function applyWordSeparators(text: string): string {
   return rewritten;
 }
 
-function normalizeDestinationKey(name: string): string {
-  return leafArgumentName(name)
-    .replace(/[^A-Za-z0-9]/g, '')
-    .toLowerCase();
-}
-
-function valueIsNonEmpty(value: unknown): boolean {
-  if (typeof value === 'string') {
-    return value.trim().length > 0;
-  }
-  if (typeof value === 'number' || typeof value === 'boolean') {
-    return true;
-  }
-  if (Array.isArray(value)) {
-    return value.some((entry) => valueIsNonEmpty(entry));
-  }
-  if (value !== null && typeof value === 'object') {
-    return Object.values(value as Record<string, unknown>).some((entry) => valueIsNonEmpty(entry));
-  }
-  return false;
-}
-
-function argsHaveDestinationKey(args: Record<string, unknown>): boolean {
-  for (const entry of walkArguments(args)) {
-    if (
-      DESTINATION_KEY_NAMES.has(normalizeDestinationKey(entry.key)) &&
-      valueIsNonEmpty(entry.value)
-    ) {
-      return true;
+function siblingStringsInKeyOrder(record: Record<string, unknown>): string[] {
+  const strings: string[] = [];
+  for (const key of Object.keys(record)) {
+    const entry = record[key];
+    if (typeof entry === 'string' && entry.trim().length > 0) {
+      strings.push(entry);
+      if (strings.length >= MAX_SIBLING_STRINGS) {
+        break;
+      }
     }
   }
-  return false;
+  return strings;
+}
+
+function joinSiblingRun(run: readonly string[], mask: number): string {
+  let joined = run[0] ?? '';
+  for (let i = 0; i < run.length - 1; i += 1) {
+    joined += ((mask & (1 << i)) !== 0 ? '.' : '') + (run[i + 1] ?? '');
+  }
+  return joined;
 }
 
 function siblingHostForms(value: unknown): string[] {
@@ -513,14 +471,15 @@ function siblingHostForms(value: unknown): string[] {
     return value.flatMap((entry) => siblingHostForms(entry));
   }
   const record = value as Record<string, unknown>;
-  const strings = Object.values(record).filter(
-    (entry): entry is string => typeof entry === 'string' && entry.trim().length > 0,
-  );
+  const strings = siblingStringsInKeyOrder(record);
   const joined: string[] = [];
-  for (let i = 0; i < strings.length; i += 1) {
-    for (let j = 0; j < strings.length; j += 1) {
-      if (i !== j) {
-        joined.push(`${strings[i]}.${strings[j]}`);
+  for (let start = 0; start < strings.length; start += 1) {
+    for (let end = start + 2; end <= strings.length; end += 1) {
+      const run = strings.slice(start, end);
+      const boundaries = run.length - 1;
+      const patterns = 1 << boundaries;
+      for (let mask = 0; mask < patterns; mask += 1) {
+        joined.push(joinSiblingRun(run, mask));
       }
     }
   }
@@ -594,7 +553,7 @@ function valueHasDestinationShape(value: unknown): boolean {
  * channels, and IPs count wherever they appear.
  */
 export function starterArgsHaveDestinationShape(args: Record<string, unknown>): boolean {
-  if (argsHaveDestinationKey(args) || valueHasDestinationShape(args)) {
+  if (valueHasDestinationShape(args)) {
     return true;
   }
   if (siblingHostForms(args).some((entry) => textHasDestinationShape(entry))) {

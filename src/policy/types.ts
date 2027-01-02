@@ -50,12 +50,12 @@ export type SsrfHostResolver = (hostname: string) => readonly string[] | Promise
 export type SsrfResolvedHosts = Readonly<Record<string, readonly string[]>>;
 
 /**
- * SSRF / private-network egress policy. Under `protect` and `strict` the
- * check is on unless `enabled` is false. DNS resolution is off unless
- * `dnsCheck` is true and the host supplies {@link SsrfHostResolver}.
+ * SSRF / private-network egress policy. Under `protect`, `strict`, and
+ * `starter` the check is on unless `enabled` is false. DNS resolution is
+ * off unless `dnsCheck` is true and the host supplies {@link SsrfHostResolver}.
  */
 export interface SsrfConfig {
-  /** Override the preset default. `protect` and `strict` default to true. */
+  /** Override the preset default. `protect`, `strict`, and `starter` default to true. */
   readonly enabled?: boolean;
   /** Hosts or IPs that may be contacted even when they are private. */
   readonly allowlist?: readonly string[];

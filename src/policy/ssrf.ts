@@ -60,7 +60,7 @@ export function ssrfProtectionEnabled(
   if (policy?.ssrf?.enabled !== undefined) {
     return policy.ssrf.enabled;
   }
-  return preset === 'protect' || preset === 'strict';
+  return preset === 'protect' || preset === 'strict' || preset === 'starter';
 }
 
 function dnsCheckEnabled(config: CerberusConfig): boolean {
