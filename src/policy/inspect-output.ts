@@ -84,13 +84,21 @@ function hostAllowed(url: string, authorized: readonly string[] | undefined): bo
   );
 }
 
-function urlCarriesPrivate(url: string, session: InspectOutputSession): boolean {
+function urlCarriesPrivate(
+  url: string,
+  session: InspectOutputSession,
+  authorizedDestinations?: readonly string[],
+): boolean {
   const sets = privateValueSets(session);
   if (sets.privileged.size === 0 && sets.priv.size === 0) {
     return false;
   }
   const inspection = inspectEgressTargetForPrivateValues(url, sets.privileged, sets.priv);
-  if (inspection.carriesPrivate || inspection.overLimit) {
+  if (inspection.carriesPrivate) {
+    return true;
+  }
+  // Fail closed on an unfinished scan unless the host is already allowlisted.
+  if (inspection.overLimit && !hostAllowed(url, authorizedDestinations)) {
     return true;
   }
   if (egressTargetContainsPrivateValues(url, sets.privileged, sets.priv)) {
@@ -129,7 +137,7 @@ function classifyUrl(
     return undefined;
   }
   const host = hostFromHttpUrl(trimmed);
-  if (urlCarriesPrivate(trimmed, session)) {
+  if (urlCarriesPrivate(trimmed, session, options.authorizedDestinations)) {
     return {
       kind: 'private-value',
       ...(host !== undefined ? { host } : {}),

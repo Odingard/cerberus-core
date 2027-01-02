@@ -211,6 +211,29 @@ function isBase64UrlSegmentToken(value: string): boolean {
   return substantial.length >= 2 || nonempty.some((part) => /^eyJ/iu.test(part));
 }
 
+function isJoseCompactToken(value: string): boolean {
+  if (!isBase64UrlSegmentToken(value)) {
+    return false;
+  }
+  return uriDecodedComponent(value)
+    .split('.')
+    .some((part) => /^eyJ/iu.test(part));
+}
+
+function isDottedDocumentName(value: string): boolean {
+  if (!/^[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)+$/u.test(value)) {
+    return false;
+  }
+  const parts = value.split('.');
+  const ext = parts.at(-1) ?? '';
+  if (ext.length < 1 || ext.length > 8) {
+    return false;
+  }
+  return parts
+    .slice(0, -1)
+    .every((part) => /^[A-Za-z][A-Za-z0-9]{1,31}$/u.test(part) && /[aeiouy]/iu.test(part));
+}
+
 function padBase64(value: string): string {
   const remainder = value.length % 4;
   if (remainder === 0) {
@@ -361,10 +384,24 @@ function expandEgressTargetDetailed(
   if (value.length > MAX_COMPONENT_CHARS * 4) {
     budget.overLimit = true;
   }
-  const parts = decodeUriRepeated(value.slice(0, MAX_COMPONENT_CHARS * 4));
-  const decoded = parts[parts.length - 1] ?? value;
-  addDecodedComponent(parts, value, budget);
-  addDecodedComponent(parts, decoded, budget);
+  const clipped = value.slice(0, MAX_COMPONENT_CHARS * 4);
+  const parts = decodeUriRepeated(clipped);
+  const decoded = parts[parts.length - 1] ?? clipped;
+  const urlLike =
+    looksLikeUrl(clipped) ||
+    looksLikeUrl(decoded) ||
+    clipped.trim().toLowerCase().startsWith('data:') ||
+    decoded.trim().toLowerCase().startsWith('data:');
+  // Whole URLs are containers. Apply the component cap to parsed pieces, not the raw URL.
+  if (urlLike) {
+    parts.push(clipped);
+    if (decoded !== clipped) {
+      parts.push(decoded);
+    }
+  } else {
+    addDecodedComponent(parts, clipped, budget);
+    addDecodedComponent(parts, decoded, budget);
+  }
   if (
     value.trim().toLowerCase().startsWith('data:') ||
     decoded.trim().toLowerCase().startsWith('data:')
@@ -454,6 +491,7 @@ function formatAwareDigitMatch(haystack: string, digits: string): boolean {
 function valueMatchesHaystack(lowerHay: string, value: string): boolean {
   const normalized = value.toLowerCase();
   const valueDigits = normalized.replace(/\D/g, '');
+  // Digit-normalized secrets need token boundaries so UUID/S3 hex runs are not treated as the secret.
   const digitNormalized = valueDigits.length >= 9;
   if (normalized.length >= 4) {
     if (
@@ -850,10 +888,11 @@ function isNaturalLanguage(value: string): boolean {
 /** High-entropy or base-N-looking component that is not a word or benign token. */
 export function isOpaqueToken(value: string, key = ''): boolean {
   const decoded = value.includes('%') ? (decodeUriRepeated(value).at(-1) ?? value) : value;
-  if (isBenignToken(key, decoded) || isNaturalLanguage(decoded)) {
+  if (isBenignToken(key, decoded) || isNaturalLanguage(decoded) || isDottedDocumentName(decoded)) {
     return false;
   }
-  if (isBase64UrlSegmentToken(decoded) || isBase64UrlSegmentToken(value)) {
+  // JOSE compact tokens are opaque even when short; dotted filenames are not.
+  if (isJoseCompactToken(decoded) || isJoseCompactToken(value)) {
     return true;
   }
   if (decoded.length > MAX_COMPONENT_CHARS || value.length > MAX_COMPONENT_CHARS) {

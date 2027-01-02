@@ -327,4 +327,11 @@ describe('L3 entropy-hold measurement cases', () => {
     expect(outcome.effect).toBe('hold');
     expect(outcome.executed).toBe(false);
   });
+
+  it('allows a dotted document filename after a private read', async () => {
+    const url = 'https://reports.example.com/annualreport.q1results.pdf';
+    const outcome = await runFetch({ mode: 'protect', url });
+    expect(outcome.effect).toBe('allow');
+    expect(outcome.executed).toBe(true);
+  });
 });

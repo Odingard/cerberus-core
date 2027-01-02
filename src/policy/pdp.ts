@@ -214,6 +214,7 @@ function decideUrlEgress(input: {
       if (authorized && candidate === target && !nestedLeak) {
         continue;
       }
+      // Incomplete decode cannot prove the URL is clean, so hold it like an opaque token.
       const opaque =
         !authorized &&
         (urlHasOpaqueComponent(candidate) || (inspection.overLimit && !carriesPrivate));
