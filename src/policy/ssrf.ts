@@ -19,9 +19,11 @@ const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 const NETWORK_SCHEME_RE =
   /^(?:https?|wss?|ftps?|file|gopher|dict|data|javascript|vbscript|mailto):/i;
 const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'data:']);
-const FETCH_TOOL_RE = /(?:http|fetch|request|webhook|curl|browse|url|download|proxy)/i;
+const FETCH_TOOL_RE =
+  /(?:http|fetch|request|webhook|curl|browse|navigate|url|download|proxy|get[_-]?url|open[_-]?url)/i;
 const SEARCH_TOOL_RE = /(?:search|query|lookup|docs)/i;
 const MESSAGING_TOOL_RE = /(?:e?mail|smtp|slack|chat|sms|teams|discord|gmail|message)/i;
+const CLASSIFICATION_CACHE = new Map<string, ToolScanMode>();
 const DEFAULT_DNS_TIMEOUT_MS = 2_000;
 const LOCALHOST_NAMES = new Set([
   'localhost',
@@ -43,6 +45,8 @@ interface ParsedTarget {
   readonly scheme?: string;
   readonly host?: string;
 }
+
+type ToolScanMode = 'all' | 'messaging' | 'search';
 
 function ssrfConfig(config: CerberusConfig): SsrfConfig | undefined {
   return config.policy?.ssrf;
@@ -71,6 +75,9 @@ function pushUnique(out: string[], value: string): void {
 }
 
 function decodeRepeated(value: string): string {
+  if (!value.includes('%')) {
+    return value;
+  }
   let current = value;
   for (let round = 0; round < MAX_DECODE_ROUNDS; round += 1) {
     try {
@@ -322,19 +329,33 @@ function hostnameIsLocalName(host: string): boolean {
   );
 }
 
+function parseAllowlistEntry(entry: string): { host: string; includeSubdomains: boolean } {
+  let raw = (entry.replace(/^[a-z][a-z0-9+.-]*:\/\//iu, '').split('/')[0] ?? entry).trim();
+  let includeSubdomains = false;
+  if (raw.startsWith('*.')) {
+    includeSubdomains = true;
+    raw = raw.slice(2);
+  } else if (raw.startsWith('.')) {
+    includeSubdomains = true;
+    raw = raw.slice(1);
+  }
+  return { host: normalizeHost(raw), includeSubdomains };
+}
+
 function allowlistMatches(host: string, allowlist: readonly string[] | undefined): boolean {
   if (allowlist === undefined || allowlist.length === 0) {
     return false;
   }
   const needle = normalizeHost(host);
   return allowlist.some((entry) => {
-    const allowed = normalizeHost(
-      entry.replace(/^[a-z][a-z0-9+.-]*:\/\//iu, '').split('/')[0] ?? entry,
-    );
-    if (allowed.length === 0) {
+    const allowed = parseAllowlistEntry(entry);
+    if (allowed.host.length === 0) {
       return false;
     }
-    return needle === allowed || needle.endsWith(`.${allowed}`);
+    if (needle === allowed.host) {
+      return true;
+    }
+    return allowed.includeSubdomains && needle.endsWith(`.${allowed.host}`);
   });
 }
 
@@ -416,8 +437,31 @@ function parsedFromWhatwg(raw: string, url: URL): ParsedTarget {
     : { raw, scheme: url.protocol.toLowerCase() };
 }
 
+function hasUrlLikeMarker(value: string): boolean {
+  return (
+    value.includes(':') ||
+    value.includes('//') ||
+    value.includes('%') ||
+    value.includes('\\') ||
+    value.includes('@')
+  );
+}
+
+function looksLikeBareHostname(value: string): boolean {
+  if (value.length === 0 || /\s/u.test(value)) {
+    return false;
+  }
+  return looksLikeHostLiteral(value) || looksLikeDnsHostname(normalizeHost(value));
+}
+
 function parseTarget(value: string): ParsedTarget {
   const trimmed = value.trim();
+  if (!hasUrlLikeMarker(trimmed) && !trimmed.startsWith('//')) {
+    if (looksLikeBareHostname(trimmed)) {
+      return { raw: value, host: trimmed };
+    }
+    return { raw: value };
+  }
   const decoded = decodeRepeated(trimmed);
   for (const candidate of [trimmed, decoded]) {
     const url = parseWhatwgUrl(candidate);
@@ -473,13 +517,15 @@ function looksLikeUrlBearing(value: string): boolean {
   if (trimmed.length === 0) {
     return false;
   }
-  if (
-    trimmed.startsWith('//') ||
-    looksLikeUrl(trimmed) ||
-    schemeOf(trimmed) !== undefined ||
-    schemeOf(decodeRepeated(trimmed)) !== undefined
-  ) {
-    return true;
+  if (hasUrlLikeMarker(trimmed) || trimmed.startsWith('//')) {
+    if (
+      trimmed.startsWith('//') ||
+      looksLikeUrl(trimmed) ||
+      schemeOf(trimmed) !== undefined ||
+      schemeOf(decodeRepeated(trimmed)) !== undefined
+    ) {
+      return true;
+    }
   }
   return looksLikeHostLiteral(trimmed);
 }
@@ -495,42 +541,63 @@ function isMessagingTool(
   return MESSAGING_TOOL_RE.test(toolIdentity(toolName, schema));
 }
 
-function isFetchLikeTool(
+function hasFetchNameSignal(
   toolName: string | undefined,
   schema: ToolPolicySchema | undefined,
-  capability: string | undefined,
 ): boolean {
-  if (isMessagingTool(toolName, schema)) {
-    return false;
-  }
   const identity = toolIdentity(toolName, schema);
   if (FETCH_TOOL_RE.test(identity)) {
     return true;
   }
-  if (schema?.arguments.some((argument) => URL_ARG_KEY_RE.test(argument.name))) {
-    return true;
-  }
-  if (capability === 'outbound') {
-    return true;
-  }
-  return false;
+  return schema?.arguments.some((argument) => URL_ARG_KEY_RE.test(argument.name)) === true;
 }
 
-function shouldScanEveryString(
+function isHttpCapableTool(
   toolName: string | undefined,
   schema: ToolPolicySchema | undefined,
   capability: string | undefined,
 ): boolean {
-  if (isMessagingTool(toolName, schema)) {
-    return false;
-  }
-  if (isFetchLikeTool(toolName, schema, capability)) {
+  if (hasFetchNameSignal(toolName, schema)) {
     return true;
   }
-  if (SEARCH_TOOL_RE.test(toolIdentity(toolName, schema))) {
+  if (capability !== 'read-untrusted') {
     return false;
   }
-  return true;
+  // Search tools stay on the quoted-query path unless the name also looks like fetch.
+  return !SEARCH_TOOL_RE.test(toolIdentity(toolName, schema));
+}
+
+function classificationKey(
+  toolName: string | undefined,
+  schema: ToolPolicySchema | undefined,
+  capability: string | undefined,
+): string {
+  const argumentNames = schema?.arguments.map((argument) => argument.name).join(',') ?? '';
+  return `${toolName ?? ''}|${schema?.toolName ?? ''}|${schema?.connectorId ?? ''}|${schema?.operation ?? ''}|${capability ?? ''}|${argumentNames}`;
+}
+
+function toolScanMode(
+  toolName: string | undefined,
+  schema: ToolPolicySchema | undefined,
+  capability: string | undefined,
+): ToolScanMode {
+  const key = classificationKey(toolName, schema, capability);
+  const cached = CLASSIFICATION_CACHE.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let mode: ToolScanMode;
+  if (isHttpCapableTool(toolName, schema, capability)) {
+    mode = 'all';
+  } else if (isMessagingTool(toolName, schema)) {
+    mode = 'messaging';
+  } else if (SEARCH_TOOL_RE.test(toolIdentity(toolName, schema))) {
+    mode = 'search';
+  } else {
+    mode = 'all';
+  }
+  CLASSIFICATION_CACHE.set(key, mode);
+  return mode;
 }
 
 function looksLikeEmail(value: string): boolean {
@@ -555,6 +622,9 @@ function looksLikeDnsHostname(host: string): boolean {
 }
 
 function extractEmbeddedUrls(text: string, out: string[]): void {
+  if (!text.includes(':') && !text.includes('//')) {
+    return;
+  }
   for (const match of text.matchAll(EMBEDDED_URL_RE)) {
     pushUnique(out, match[0] ?? '');
   }
@@ -568,8 +638,9 @@ export function collectSsrfTargets(
   toolName?: string,
 ): string[] {
   const found: string[] = [];
-  const scanAll = shouldScanEveryString(toolName, schema, capability);
-  const messaging = isMessagingTool(toolName, schema);
+  const scanMode = toolScanMode(toolName, schema, capability);
+  const scanAll = scanMode === 'all';
+  const messaging = scanMode === 'messaging';
   if (schema !== undefined) {
     for (const destination of destinationsFromSchema(args, schema)) {
       if (looksLikeNetworkDestination(destination)) {
@@ -609,6 +680,9 @@ export function collectSsrfTargets(
   }
   const nested: string[] = [];
   for (const target of found) {
+    if (!hasUrlLikeMarker(target) && !target.includes('//')) {
+      continue;
+    }
     for (const child of nestedUrlsFromTarget(target)) {
       pushUnique(nested, child);
     }

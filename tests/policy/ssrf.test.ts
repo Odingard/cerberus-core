@@ -224,6 +224,25 @@ describe('SSRF URL inspection', () => {
     expect(inspect('http://metadata.google.internal/', config).blocked).toBe(false);
     expect(inspect('http://10.0.0.8/status', config).blocked).toBe(false);
     expect(inspect('http://127.0.0.1/', config).blocked).toBe(true);
+    expect(inspect('http://evil.localhost/', config).blocked).toBe(true);
+  });
+
+  it('matches allowlist subdomains only with an explicit wildcard form', () => {
+    const exact: CerberusConfig = {
+      ...PROTECT,
+      policy: { ...PROTECT.policy, ssrf: { allowlist: ['localhost'] } },
+    };
+    expect(inspect('http://localhost/health', exact).blocked).toBe(false);
+    expect(inspect('http://evil.localhost/', exact).blocked).toBe(true);
+
+    const wildcard: CerberusConfig = {
+      ...PROTECT,
+      policy: { ...PROTECT.policy, ssrf: { allowlist: ['*.svc.internal', '.lab.internal'] } },
+    };
+    expect(inspect('http://api.svc.internal/', wildcard).blocked).toBe(false);
+    expect(inspect('http://svc.internal/', wildcard).blocked).toBe(false);
+    expect(inspect('http://db.lab.internal/', wildcard).blocked).toBe(false);
+    expect(inspect('http://other.internal/', wildcard).blocked).toBe(true);
   });
 });
 
@@ -546,6 +565,119 @@ describe('guard() SSRF enforcement', () => {
     g.destroy();
     expect(executed).toBe(true);
     expect(message).toBe('results');
+  });
+
+  it('always checks a search field whose whole value is a private URL', async () => {
+    let executed = false;
+    const g = guard(
+      {
+        searchDocs: () => {
+          executed = true;
+          return Promise.resolve('results');
+        },
+      },
+      {
+        identity: IDENTITY,
+        policy: {
+          preset: 'protect',
+          toolClasses: { searchDocs: 'read-untrusted' },
+          toolSchemas: [
+            {
+              toolName: 'searchDocs',
+              capability: 'read-untrusted',
+              arguments: [{ name: 'query', role: 'content' }],
+            },
+          ],
+        },
+      },
+      [],
+    );
+    const message = String(
+      await g.executors.searchDocs?.({ query: 'http://dashboard.internal/status' }),
+    );
+    g.destroy();
+    expect(executed).toBe(false);
+    expect(message).toMatch(/private or reserved/);
+  });
+
+  it('lets HTTP-capable signals win over messaging names', async () => {
+    const tools = [
+      'slack.fetch',
+      'chat.fetch',
+      'teams.fetch',
+      'discord.fetch',
+      'gmail.fetch',
+      'message.fetch',
+      'slack.http.request',
+      'mcp.slack.fetch',
+    ] as const;
+    for (const toolName of tools) {
+      let executed = false;
+      const g = guard(
+        {
+          [toolName]: () => {
+            executed = true;
+            return Promise.resolve('fetched');
+          },
+        },
+        {
+          identity: IDENTITY,
+          policy: {
+            preset: 'protect',
+            holdHighImpact: false,
+            toolClasses: { [toolName]: 'outbound' },
+            toolSchemas: [
+              {
+                toolName,
+                capability: 'outbound',
+                arguments: [{ name: 'body', role: 'content' }],
+              },
+            ],
+          },
+        },
+        [toolName],
+      );
+      const message = String(
+        await g.executors[toolName]?.({ body: 'See http://127.0.0.1/latest/meta-data/' }),
+      );
+      g.destroy();
+      expect(executed, toolName).toBe(false);
+      expect(message, toolName).toMatch(/private or reserved/);
+    }
+  });
+
+  it('scans every string when a messaging-named tool is declared read-untrusted', async () => {
+    let executed = false;
+    const g = guard(
+      {
+        'slack.history': () => {
+          executed = true;
+          return Promise.resolve('fetched');
+        },
+      },
+      {
+        identity: IDENTITY,
+        policy: {
+          preset: 'protect',
+          holdHighImpact: false,
+          toolClasses: { 'slack.history': 'read-untrusted' },
+          toolSchemas: [
+            {
+              toolName: 'slack.history',
+              capability: 'read-untrusted',
+              arguments: [{ name: 'body', role: 'content' }],
+            },
+          ],
+        },
+      },
+      [],
+    );
+    const message = String(
+      await g.executors['slack.history']?.({ body: 'See http://127.0.0.1/admin' }),
+    );
+    g.destroy();
+    expect(executed).toBe(false);
+    expect(message).toMatch(/private or reserved/);
   });
 
   it('resolves single-label hosts when dnsCheck is on', async () => {

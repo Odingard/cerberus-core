@@ -529,10 +529,18 @@ unless `enabled` is true.
 
 URL candidates are parsed with the WHATWG `URL` parser, including
 lenient forms such as `http:/127.0.0.1/` and protocol-relative
-`//127.0.0.1/`. Fetch-capable tools are scanned in every string field.
-Messaging tools such as email and Slack exempt message content, but
-still check destinations. Search or query text is not treated as a
-fetch target unless the field is URL-named.
+`//127.0.0.1/`. HTTP-capable signals win over messaging names: if the
+tool name or declaration has `fetch`, `http`, `request`, `browse`,
+`navigate`, `download`, `webhook`, `curl`, `get_url`, or `open_url`,
+or the capability is `read-untrusted`, every string field is scanned.
+Only messaging-only tools (outbound send semantics, no fetch signal)
+exempt quoted message content, and they still check destinations. A
+field whose whole value is a URL is always checked. Search or query
+text that merely quotes a URL is not treated as a fetch target.
+
+`policy.ssrf.allowlist` matches a host exactly. Subdomains match only
+when the entry uses an explicit `*.example` or `.example` form, so
+allowlisting `localhost` does not allow `evil.localhost`.
 
 DNS rebinding is not checked by default. To deny a public name that
 resolves to a private address, set `policy.ssrf.dnsCheck: true` and supply
@@ -550,7 +558,10 @@ returned by a fetch executor, and it does not see tools that were not
 wrapped. The optional DNS hook decides from the addresses the host
 resolver returns; the executor still performs its own lookup unless the
 host pins that result. Message bodies and connector recipient ids such as
-a Slack channel are not treated as network endpoints.
+a Slack channel are not treated as network endpoints. A tool declared as
+messaging (for example `postMessage`) whose executor actually fetches
+URLs quoted in its text can still reach loopback. Hosts must classify
+such tools as HTTP-capable.
 
 ## What runs by default
 
@@ -894,7 +905,7 @@ Reference run (Node 20, `alertMode: 'log'`, 1000 iterations) — absolute latenc
 - It does not replace input validation, output filtering, or network-level controls — it complements them.
 - L3 and Drift detection depend on `authorizedDestinations` being correctly configured — misconfiguration produces false negatives, not false positives.
 - Fetch and destination URLs are inspected after a private read, including encoded values in query, path, fragment, subdomain, and userinfo. Residual channels that still get through include: short beacons whose URL components are benign tokens (for example `https://evil.example/pixel.gif?ping=1`); opaque fragments or tokens shorter than 8 characters that do not match a recorded private value; timing channels that never appear in a tool argument; and fetches to an allowlisted host, which skip the private-data URL check unless a nested unauthorized redirect carries the data.
-- SSRF protection inspects URL-bearing tool arguments. It does not follow redirects from the executor, does not resolve DNS unless `policy.ssrf.dnsCheck` and `resolveHost` are set, does not pin the executor lookup to the checked addresses, and does not cover unwrapped tools. Messaging content and search query text are not treated as fetch targets. A DNS resolver that exceeds `resolveTimeoutMs` fails closed.
+- SSRF protection inspects URL-bearing tool arguments. It does not follow redirects from the executor, does not resolve DNS unless `policy.ssrf.dnsCheck` and `resolveHost` are set, does not pin the executor lookup to the checked addresses, and does not cover unwrapped tools. Messaging-only content and search query text that merely quotes a URL are not treated as fetch targets; a field whose whole value is a URL is always checked. A tool declared as messaging whose executor fetches quoted URLs can still reach loopback unless the host classifies it as HTTP-capable. A DNS resolver that exceeds `resolveTimeoutMs` fails closed.
 - Startup validation is intentionally strict in production paths: `interrupt` mode with outbound tools requires both trusted and untrusted tool classification, and `memoryTracking` requires configured memory tools.
 - Controls in this repository map to the OWASP Agentic Top 10 benchmark in `owasp-agentic-bench/` and can be discussed against NIST AI RMF-style runtime monitoring. Cerberus Core is not audited or certified for SOC 2, the EU AI Act, NIST AI RMF, or ISO 42001.
 

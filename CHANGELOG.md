@@ -13,8 +13,11 @@ follows [Semantic Versioning](https://semver.org/).
   localhost names, `*.internal`, `*.local`, or cloud metadata hosts are
   denied. Common parser bypasses and non-http schemes (`file:`, `gopher:`,
   `dict:`, `ftp:`) are denied. An allowlist permits legitimate internal
-  hosts. An optional DNS check (`dnsCheck` + host `resolveHost`) catches
-  public names that resolve to private addresses; it is off by default.
+  hosts and matches exactly unless the entry uses `*.example` or
+  `.example`. HTTP-capable tool names win over messaging names, so a
+  `slack.fetch` body is scanned. An optional DNS check (`dnsCheck` +
+  host `resolveHost`) catches public names that resolve to private
+  addresses; it is off by default.
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
   Destination rules can redact one sink and allow another. Audit records keep
