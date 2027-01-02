@@ -910,5 +910,18 @@ describe('SSRF does not treat code or prose colons as URLs', () => {
         args: { key: 'k', value: 'javascript: alert(1)' },
       }).blocked,
     ).toBe(true);
+    expect(
+      inspectSsrfTargets({
+        args: { state: '{"value":"file: /etc/passwd"}' },
+        schema: {
+          toolName: 'langgraph_node::writeMemory',
+          capability: 'memory',
+          arguments: [{ name: 'state', role: 'content' }],
+        },
+        capability: 'memory',
+        toolName: 'langgraph_node::writeMemory',
+        config: PROTECT,
+      }).blocked,
+    ).toBe(true);
   });
 });

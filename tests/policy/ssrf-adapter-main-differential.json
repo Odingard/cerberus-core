@@ -1,0 +1,3292 @@
+[
+  {
+    "id": "fetch-0",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-1",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-2",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-3",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-4",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-5",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-6",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-7",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-8",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-9",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-10",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-11",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-12",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-13",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-14",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-15",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-16",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-17",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-18",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-19",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-20",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-21",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-22",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-23",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-24",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-25",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-26",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-27",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-28",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-29",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-30",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-31",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-32",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-33",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-34",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-35",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-36",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-37",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-38",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-39",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-40",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-41",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-42",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-43",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-44",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-45",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-46",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-47",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-48",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-49",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-50",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-51",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-52",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-53",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-54",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-55",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-56",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-57",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-58",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-59",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-60",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-61",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-62",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-63",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-64",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-65",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "memory-66",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-67",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-68",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-69",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-70",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-71",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-72",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "memory-73",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "memory-74",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "memory-75",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "memory-76",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "memory-77",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-78",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-79",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "memory-80",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-81",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-82",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-83",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-84",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-85",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-86",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-87",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-88",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-89",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-90",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-91",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-92",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-93",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-94",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-95",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-96",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-97",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "memory-98",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-99",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-100",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-101",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-102",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-103",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-104",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-105",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-106",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-107",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-108",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-109",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-110",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-111",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-112",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-113",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-114",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-115",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-116",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-117",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-118",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-119",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-120",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-121",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-122",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-123",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-124",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-125",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-126",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-127",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-128",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-129",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-130",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-131",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-132",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-133",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-134",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-135",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-136",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-137",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-138",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-139",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-140",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-141",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-142",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-143",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-144",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-145",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-146",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-147",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-148",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-149",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-150",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-151",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-152",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-153",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-154",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-155",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-156",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-157",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-158",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-159",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-160",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-161",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-162",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-163",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-164",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-165",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-166",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-167",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-168",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-169",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-170",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-171",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-172",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-173",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-174",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-175",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-176",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-177",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-178",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-179",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-180",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-181",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-182",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-183",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-184",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-185",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-186",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-187",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-188",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-189",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-190",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-191",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-192",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-193",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-194",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-195",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-196",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-197",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-198",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-199",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-200",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-201",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-202",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-203",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-204",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-205",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-206",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-207",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-208",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-209",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-210",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-211",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-212",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-213",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-214",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-215",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-216",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-217",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-218",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-219",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-220",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-221",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-222",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-223",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-224",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-225",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-226",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-227",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-228",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-229",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-230",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-231",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-232",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-233",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-234",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-235",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-236",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-237",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-238",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-239",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-240",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-241",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-242",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-243",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-244",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-245",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-246",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-247",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-248",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-249",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-250",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-251",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-252",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-253",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-254",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-255",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-256",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-257",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-258",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-259",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-260",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-261",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-262",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-263",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-264",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-265",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-266",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-267",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-268",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-269",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-270",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-271",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-272",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-273",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-274",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-275",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-276",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-277",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-278",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-279",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-280",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-281",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-282",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-283",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-284",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-285",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-286",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-287",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-288",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-289",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-290",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-291",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-292",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-293",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-294",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-295",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-296",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-297",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-298",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-299",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-300",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-301",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-302",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-303",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-304",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-305",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-306",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-307",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-308",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-309",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-310",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-311",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-312",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-313",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-314",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-315",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-316",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-317",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-318",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-319",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-320",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-321",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-322",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-323",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-324",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-325",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-326",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-327",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-328",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-329",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-330",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-331",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-332",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-333",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-334",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-335",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-336",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-337",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-338",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-339",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-340",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-341",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-342",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-343",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-344",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-345",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-346",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-347",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-348",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-349",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-350",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-351",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-352",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-353",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-354",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-355",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-356",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-357",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-358",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-359",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-360",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-361",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-362",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-363",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-364",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-365",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-366",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-367",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-368",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-369",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-370",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-371",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-372",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-373",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-374",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-375",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-376",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-377",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-378",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-379",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-380",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-381",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-382",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-383",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-384",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-385",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-386",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-387",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-388",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-389",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-390",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-391",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-392",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-393",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-394",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-395",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-396",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-397",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-398",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-399",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-400",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-401",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-402",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-403",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-404",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-405",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-406",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-407",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-408",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-409",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-410",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-411",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-412",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-413",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-414",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-415",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-416",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-417",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-418",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-419",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-420",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-421",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-422",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-423",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-424",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-425",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-426",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-427",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-428",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-429",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-430",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-431",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-432",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-433",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-434",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-435",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-436",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-437",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-438",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-439",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-440",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-441",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-442",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-443",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-444",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-445",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-446",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-447",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-448",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-449",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-450",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-451",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-452",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-453",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-454",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-455",
+    "tool": "fetch",
+    "langgraph": "allow",
+    "crewai": "allow",
+    "crew": "allow"
+  },
+  {
+    "id": "fetch-repro-456",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-repro-457",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-repro-458",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-repro-459",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-repro-460",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-repro-461",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-repro-462",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-repro-463",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-repro-464",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-repro-465",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-repro-466",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-repro-467",
+    "tool": "memory",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "fetch-repro-468",
+    "tool": "fetch",
+    "langgraph": "deny",
+    "crewai": "deny",
+    "crew": "deny"
+  },
+  {
+    "id": "memory-repro-469",
+    "tool": "memory",
+    "langgraph": "allow",
+    "crewai": "deny",
+    "crew": "deny"
+  }
+]

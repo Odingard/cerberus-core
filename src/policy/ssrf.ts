@@ -716,6 +716,42 @@ function isEmbeddedContentExemption(value: string): boolean {
   return /^[a-z][a-z0-9+.-]*:["'`,()]?$/iu.test(prepared);
 }
 
+function continuationLooksLikeHostOrPath(word: string): boolean {
+  const decoded = decodeRepeated(word);
+  for (const candidate of [word, decoded]) {
+    if (
+      candidate.startsWith('/') ||
+      candidate.startsWith('\\') ||
+      candidate.toLowerCase().startsWith('%2')
+    ) {
+      return true;
+    }
+    const host = candidate.replace(/[/?#].*$/u, '');
+    if (/^\d+$/u.test(host)) {
+      continue;
+    }
+    if (wordLooksLikeHostOrPath(candidate)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function continuedHostOrPath(rest: string): string | undefined {
+  const spaced = firstSchemeWord(rest);
+  const immediate = /^(\S+)/u.exec(rest)?.[1];
+  for (const raw of [spaced, immediate]) {
+    if (raw === undefined) {
+      continue;
+    }
+    const word = raw.replace(/["'`,()}\]]+$/u, '');
+    if (word.length > 0 && continuationLooksLikeHostOrPath(word)) {
+      return word;
+    }
+  }
+  return undefined;
+}
+
 function extractEmbeddedUrls(text: string, out: string[], allowContentExemption = false): void {
   if (!text.includes(':') && !text.includes('//') && !/[\t\n\r]/u.test(text)) {
     return;
@@ -723,14 +759,20 @@ function extractEmbeddedUrls(text: string, out: string[], allowContentExemption 
   for (const source of [text, preprocessWhatwgUrl(text)]) {
     for (const match of source.matchAll(EMBEDDED_URL_RE)) {
       const candidate = match[0] ?? '';
+      if (candidate.length === 0) {
+        continue;
+      }
+      const rest = source.slice((match.index ?? 0) + candidate.length);
+      const continued = continuedHostOrPath(rest);
       if (
-        candidate.length === 0 ||
-        (allowContentExemption && candidate !== text && isEmbeddedContentExemption(candidate)) ||
-        (allowContentExemption && candidate !== text && isIncompleteFileSnippet(candidate))
+        allowContentExemption &&
+        candidate !== text &&
+        continued === undefined &&
+        (isEmbeddedContentExemption(candidate) || isIncompleteFileSnippet(candidate))
       ) {
         continue;
       }
-      pushUnique(out, candidate);
+      pushUnique(out, continued === undefined ? candidate : `${candidate} ${continued}`);
     }
   }
 }
