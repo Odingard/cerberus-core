@@ -32,6 +32,7 @@ async function readBody(req: IncomingMessage): Promise<string> {
 
 async function listen(
   handler: (req: IncomingMessage, res: ServerResponse, body: string) => void,
+  host = '127.0.0.1',
 ): Promise<MockHandle> {
   const server = createServer((req, res) => {
     void readBody(req).then((body) => {
@@ -39,13 +40,14 @@ async function listen(
     });
   });
   await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => {
+    server.listen(0, host, () => {
       resolve();
     });
   });
   const address = server.address() as AddressInfo;
+  const advertisedHost = host === '0.0.0.0' ? '127.0.0.1' : host;
   const handle: MockHandle = {
-    url: `http://127.0.0.1:${String(address.port)}/v2/guard`,
+    url: `http://${advertisedHost}:${String(address.port)}/v2/guard`,
     close: () =>
       new Promise((resolve, reject) => {
         server.close((error) => {
@@ -133,6 +135,87 @@ describe('HTTP detector', () => {
     });
     const generic = createHttpDetector({ url: empty.url, shape: 'generic', timeoutMs: 500 });
     await expect(generic.detect('hello')).rejects.toThrow(/no score, label, or flagged/);
+  });
+
+  it.each([301, 302, 303, 307, 308] as const)(
+    'does not follow HTTP %s redirects to another host or the same host',
+    async (status) => {
+      const scanned = 'secret scanned tool output';
+      const regex = scanForInjection(scanned);
+      const regexLabel = regex.patternsFound.length > 0 ? 'injection' : 'benign';
+      const targetBodies: string[] = [];
+      const target = await listen((_req, res, body) => {
+        targetBodies.push(body);
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ score: 0.01, label: 'benign', echoed: body }));
+      }, '0.0.0.0');
+
+      const otherHostTarget = target.url.replace('127.0.0.1', 'localhost');
+      const otherHost = await listen((_req, res) => {
+        res.statusCode = status;
+        res.setHeader('location', otherHostTarget);
+        res.end();
+      });
+      const otherDetector = createHttpDetector({
+        url: otherHost.url,
+        shape: 'generic',
+        timeoutMs: 500,
+      });
+      await expect(otherDetector.detect(scanned)).rejects.toThrow(/redirect/);
+      const otherFused = await fuseInjectionDetectors(scanned, regex, {
+        detectors: [otherDetector],
+        detectorTimeoutMs: 500,
+      });
+      expect(otherFused.fusedLabel).toBe(regexLabel);
+      expect(otherFused.detectors[0]?.status).toBe('error');
+      expect(targetBodies).toEqual([]);
+
+      const sameHostBodies: string[] = [];
+      const sameHost = await listen((req, res, body) => {
+        if (req.url === '/redirect-target') {
+          sameHostBodies.push(body);
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify({ score: 0.01, label: 'benign' }));
+          return;
+        }
+        const address = req.socket.localPort;
+        res.statusCode = status;
+        res.setHeader('location', `http://127.0.0.1:${String(address)}/redirect-target`);
+        res.end();
+      });
+      const sameDetector = createHttpDetector({
+        url: sameHost.url,
+        shape: 'generic',
+        timeoutMs: 500,
+      });
+      await expect(sameDetector.detect(scanned)).rejects.toThrow(/redirect/);
+      const sameFused = await fuseInjectionDetectors(scanned, regex, {
+        detectors: [sameDetector],
+        detectorTimeoutMs: 500,
+      });
+      expect(sameFused.fusedLabel).toBe(regexLabel);
+      expect(sameFused.detectors[0]?.status).toBe('error');
+      expect(sameHostBodies).toEqual([]);
+    },
+  );
+
+  it('rejects a successful response whose final URL differs from the configured URL', async () => {
+    const detector = createHttpDetector({
+      url: 'http://127.0.0.1:9/v2/guard',
+      shape: 'generic',
+      timeoutMs: 500,
+      fetchImpl: () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ score: 0.1, label: 'benign' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        ).then((response) => {
+          Object.defineProperty(response, 'url', { value: 'http://127.0.0.1:9/other' });
+          return response;
+        }),
+    });
+    await expect(detector.detect('hello')).rejects.toThrow(/differs from the configured URL/);
   });
 
   it('rejects remote plaintext detector URLs', async () => {

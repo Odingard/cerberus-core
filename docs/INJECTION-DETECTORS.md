@@ -87,6 +87,11 @@ posts to a hosted detector. Lakera Guard uses
 `{ messages: [{ role: 'user', content }], breakdown: true }`. The generic
 shape posts `{ text }` and reads `{ score, label }` or `{ flagged }`.
 
+The HTTP adapter sends `redirect: 'manual'`. Any `3xx` response, opaque
+redirect, or final response URL that differs from the configured URL is a
+detector failure and fail-safes to the regex decision. Scanned text is posted
+only to the configured URL.
+
 Do not put API keys in the repository. Tests use a local mock server only.
 
 ## Benchmark

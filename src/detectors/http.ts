@@ -124,6 +124,14 @@ function assertSafeDetectorUrl(url: string): void {
   throw new DetectorError('error', 'hosted detectors require HTTPS except on localhost');
 }
 
+function urlsMatch(left: string, right: string): boolean {
+  try {
+    return new URL(left).href === new URL(right).href;
+  } catch {
+    return false;
+  }
+}
+
 function requestBody(shape: HttpDetectorShape, text: string): string {
   if (shape === 'lakera') {
     return JSON.stringify({
@@ -164,7 +172,20 @@ export function createHttpDetector(options: HttpDetectorOptions): InjectionDetec
           headers,
           body: requestBody(shape, text),
           signal: controller.signal,
+          redirect: 'manual',
         });
+        if (
+          response.type === 'opaqueredirect' ||
+          (response.status >= 300 && response.status < 400)
+        ) {
+          throw new DetectorError(
+            'error',
+            `detector HTTP redirect ${String(response.status)} is not followed`,
+          );
+        }
+        if (response.url.length > 0 && !urlsMatch(response.url, options.url)) {
+          throw new DetectorError('error', 'detector response URL differs from the configured URL');
+        }
         if (!response.ok) {
           throw new DetectorError('error', `detector HTTP ${String(response.status)}`);
         }
