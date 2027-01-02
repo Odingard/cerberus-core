@@ -87,16 +87,17 @@ export function loadWordPieceTokenizer(vocabPath: string, maxLength = 512): Word
   }
   return {
     encode(text: string): { inputIds: number[]; attentionMask: number[] } {
+      const limit = Math.max(2, maxLength);
       const ids = [CLS];
       for (const token of basicTokens(text)) {
-        ids.push(...wordpiece(token, vocab));
-        if (ids.length >= maxLength - 1) {
+        const pieces = wordpiece(token, vocab);
+        if (ids.length + pieces.length > limit - 1) {
           break;
         }
+        ids.push(...pieces);
       }
       ids.push(SEP);
-      const clipped = ids.slice(0, maxLength);
-      return { inputIds: clipped, attentionMask: clipped.map(() => 1) };
+      return { inputIds: ids, attentionMask: ids.map(() => 1) };
     },
   };
 }

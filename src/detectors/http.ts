@@ -5,7 +5,7 @@
  */
 
 import type { DetectorCallOptions, DetectorResult, InjectionDetector } from './types.js';
-import { errorMessage, withTimeout } from './timeout.js';
+import { errorMessage } from './timeout.js';
 
 export type HttpDetectorShape = 'lakera' | 'generic';
 
@@ -103,19 +103,21 @@ export function createHttpDetector(options: HttpDetectorOptions): InjectionDetec
     name,
     ...(options.threshold !== undefined ? { threshold: options.threshold } : {}),
     async detect(text: string, call?: DetectorCallOptions): Promise<DetectorResult> {
-      const cap = call?.timeoutMs ?? timeoutMs;
+      const cap = call?.timeoutMs !== undefined ? Math.min(timeoutMs, call.timeoutMs) : timeoutMs;
+      const controller = new AbortController();
+      const timer = setTimeout(() => {
+        controller.abort();
+      }, cap);
       try {
-        const response = await withTimeout(
-          fetchImpl(options.url, {
-            method: 'POST',
-            headers: {
-              'content-type': 'application/json',
-              ...(options.headers ?? {}),
-            },
-            body: requestBody(shape, text),
-          }),
-          cap,
-        );
+        const response = await fetchImpl(options.url, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(options.headers ?? {}),
+          },
+          body: requestBody(shape, text),
+          signal: controller.signal,
+        });
         if (!response.ok) {
           return {
             score: 0,
@@ -128,13 +130,18 @@ export function createHttpDetector(options: HttpDetectorOptions): InjectionDetec
         return shape === 'lakera' ? parseLakera(body) : parseGeneric(body);
       } catch (error) {
         const message = errorMessage(error);
-        const timedOut = message.includes('timed out');
+        const timedOut =
+          message.includes('timed out') ||
+          message.includes('aborted') ||
+          (error instanceof Error && error.name === 'AbortError');
         return {
           score: 0,
           label: 'unavailable',
           failSafe: true,
           reason: timedOut ? `timeout: ${message}` : `http_error: ${message}`,
         };
+      } finally {
+        clearTimeout(timer);
       }
     },
   };

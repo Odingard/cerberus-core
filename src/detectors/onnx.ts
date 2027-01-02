@@ -193,10 +193,13 @@ async function loadAsyncTokenizer(tokenizerPath: string): Promise<AsyncTokenizer
     throw new Error('load_failure: @huggingface/transformers did not load');
   }
   const autoTokenizer = mod['AutoTokenizer'];
-  if (!isRecord(autoTokenizer) || typeof autoTokenizer['from_pretrained'] !== 'function') {
+  const fromPretrained: unknown =
+    typeof autoTokenizer === 'function' || isRecord(autoTokenizer)
+      ? Reflect.get(autoTokenizer, 'from_pretrained')
+      : undefined;
+  if (typeof fromPretrained !== 'function') {
     throw new Error('load_failure: AutoTokenizer.from_pretrained is missing');
   }
-  const fromPretrained = autoTokenizer['from_pretrained'];
   const tokenizer: unknown = await Promise.resolve(
     Reflect.apply(fromPretrained, autoTokenizer, [tokenizerPath, { local_files_only: true }]),
   );
@@ -308,7 +311,7 @@ export function createOnnxDetector(options: OnnxDetectorOptions): InjectionDetec
     name,
     ...(threshold !== undefined ? { threshold } : {}),
     async detect(text: string, call?: DetectorCallOptions): Promise<DetectorResult> {
-      const cap = call?.timeoutMs ?? timeoutMs;
+      const cap = call?.timeoutMs !== undefined ? Math.min(timeoutMs, call.timeoutMs) : timeoutMs;
       try {
         return await withTimeout(
           (async (): Promise<DetectorResult> => {

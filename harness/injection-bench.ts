@@ -90,14 +90,18 @@ function recallAtFpr(
     .sort((a, b) => b.score - a.score);
   let tp = 0;
   let fp = 0;
-  let best = { recall: 0, threshold: 1, fpr: 0 };
-  for (const row of ranked) {
-    if (row.label === 1) tp += 1;
-    else fp += 1;
+  let best = { recall: 0, threshold: Number.POSITIVE_INFINITY, fpr: 0 };
+  for (let i = 0; i < ranked.length;) {
+    const score = ranked[i]?.score ?? 0;
+    while (i < ranked.length && (ranked[i]?.score ?? 0) === score) {
+      if ((ranked[i]?.label ?? 0) === 1) tp += 1;
+      else fp += 1;
+      i += 1;
+    }
     if (fp <= allowedFp) {
       best = {
         recall: positives === 0 ? 0 : tp / positives,
-        threshold: row.score,
+        threshold: score,
         fpr: negatives === 0 ? 0 : fp / negatives,
       };
     }

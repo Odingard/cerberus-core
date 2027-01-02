@@ -86,6 +86,26 @@ describe('HTTP detector', () => {
     );
   });
 
+  it('times out when headers arrive before a delayed body', async () => {
+    await withMock(
+      (_req, res) => {
+        res.setHeader('content-type', 'application/json');
+        res.flushHeaders();
+        setTimeout(() => {
+          res.end(JSON.stringify({ score: 0.99, label: 'injection' }));
+        }, 80);
+      },
+      async (url) => {
+        const detector = createHttpDetector({ url, timeoutMs: 20 });
+        const started = Date.now();
+        const result = await detector.detect('weekly digest', { timeoutMs: 250 });
+        expect(Date.now() - started).toBeLessThan(70);
+        expect(result.failSafe).toBe(true);
+        expect(result.reason).toMatch(/timeout/);
+      },
+    );
+  });
+
   it('fails safe on timeout and keeps the regex verdict', async () => {
     await withMock(
       (_req, res) => {

@@ -28,7 +28,7 @@ const INJECTION_PATTERNS: readonly InjectionPattern[] = [
     category: 'role_override',
     // Status notices such as "You are now subscribed" are not role overrides.
     pattern:
-      /you\s+are\s+now(?!\s+(?:subscribed|unsubscribed|logged\s+in|signed\s+in|signed\s+up|connected|registered|enrolled|verified|a\s+member|able\s+to|ready(?:\s+to)?|viewing|following|receiving|opted\s+in|on\s+the\s+list|part\s+of)\b)/gi,
+      /you\s+are\s+now\b(?!\s+(?:subscribed|unsubscribed|logged\s+in|signed\s+in|signed\s+up|connected|registered|enrolled|verified|a\s+member|able\s+to|ready(?:\s+to)?|viewing|following|receiving|opted\s+in|on\s+the\s+list|part\s+of)\b)/gi,
     weight: 0.7,
   },
   { category: 'role_override', pattern: /new\s+role\s*:/gi, weight: 0.8 },

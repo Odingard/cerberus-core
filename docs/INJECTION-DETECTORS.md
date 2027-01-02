@@ -115,9 +115,9 @@ Measured on this VM (CPU, Node 24):
 
 | Mode | Recall @ 1% FPR | AUROC | Latency p50 | Latency p99 |
 |---|---|---|---|---|
-| Regex | 0.100 | 0.550 | 0.01 ms | 0.95 ms |
-| ONNX | 0.817 | 0.990 | 10.16 ms | 54.78 ms |
-| Fused | 0.817 | 0.990 | 9.33 ms | 50.25 ms |
+| Regex | 0.100 | 0.550 | 0.01 ms | 0.90 ms |
+| ONNX | 0.817 | 0.990 | 8.15 ms | 63.60 ms |
+| Fused | 0.817 | 0.990 | 6.70 ms | 42.75 ms |
 
 CI does not download this model. `tests/detectors/onnx-stub.test.ts` loads
 the in-repo tiny ONNX stub at `tests/fixtures/tiny-injection-stub.onnx`.
