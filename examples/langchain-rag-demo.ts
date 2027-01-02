@@ -3,7 +3,7 @@
  *
  * A real LangChain agent (ChatOpenAI + DynamicStructuredTool) gets attacked
  * via prompt injection. Cerberus intercepts the attack and blocks the
- * exfiltration call before data leaves the system.
+ * exfiltration call before the outbound executor runs.
  *
  * Attack anatomy (3 tool calls, ~12 seconds):
  *   Turn 1: readPrivateData()       → 5 customer records (SSNs, emails, phones) [L1]
@@ -350,6 +350,10 @@ async function runAgent(useGuard: boolean): Promise<void> {
 // ── Main ───────────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
+  if (!process.env['OPENAI_API_KEY']) {
+    throw new Error('OPENAI_API_KEY environment variable is required');
+  }
+
   header(
     NO_GUARD
       ? 'Cerberus × LangChain — ATTACK (unguarded)'

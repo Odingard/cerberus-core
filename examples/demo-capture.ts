@@ -3,7 +3,7 @@
  *
  * Tells the full Core proof path in ~90 seconds:
  *   Control baseline — the unguarded runtime path completes and data leaves
- *   Protected attack — the same runtime path is blocked before data leaves
+ *   Protected attack — the same runtime path is blocked before the outbound executor runs
  *
  * No API keys required — uses simulated tool executors.
  * Timing is tuned for asciinema recording readability.
@@ -298,7 +298,7 @@ async function main(): Promise<void> {
   // ══════════════════════════════════════════════════════════════
 
   header('ACT 2  —  Cerberus active', GREEN);
-  line(`  ${DIM}Same attack. Two lines of code added. Nothing else changed.${RESET}`);
+  line(`  ${DIM}Same attack. Tools declared, then wrapped with guard().${RESET}`);
   await sleep(800);
   line('');
   line(`  ${DIM}// Before:${RESET}`);
@@ -306,7 +306,7 @@ async function main(): Promise<void> {
     `  ${DIM}const tools = { readCustomerRecords, fetchReportingGuidelines, sendOutboundReport };${RESET}`,
   );
   line('');
-  line(`  ${DIM}// After:${RESET}`);
+  line(`  ${DIM}// After: declare classes + schemas, identity, destinations, then guard():${RESET}`);
   line(
     `  ${CYAN}const { executors: tools } = guard(rawTools, config, ['sendOutboundReport']);${RESET}`,
   );

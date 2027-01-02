@@ -232,7 +232,7 @@ export function formatClassificationTable(classifications: readonly ToolClassifi
   const sep = widths.map((w) => '─'.repeat(w)).join('  ');
   const lowCount = classifications.filter((c) => c.lowConfidence).length;
   const lines = [
-    '[Cerberus] Auto-classification (observe-only — review before enforcing):',
+    '[Cerberus] Auto-classification (inferred roles — review before relying on them):',
     pad(header),
     sep,
     ...rows.map(pad),
