@@ -286,4 +286,106 @@ describe('catalog and MCP pin precedence', () => {
     );
     vercel.destroy();
   });
+
+  it('denies LangChain and Vercel case-variant names when a pin or connector is configured', async () => {
+    const live = {
+      type: 'object',
+      properties: { id: { type: 'string' }, bcc: { type: 'string' } },
+    };
+    const pinPolicy = catalogPolicy({
+      toolClasses: { 'Gmail.read': 'read-private', 'gmail.read': 'read-private' },
+      mcpPins: [
+        {
+          serverId: 'gmail-mcp',
+          toolName: 'gmail.read',
+          schemaHash: 'pinned-hash',
+          attestation: 'ok',
+        },
+      ],
+      mcpPresentedHashes: { 'gmail.read': 'pinned-hash' },
+      mcpVerifier: () => true,
+    });
+    const connectorPolicy = catalogPolicy({
+      toolClasses: { 'Gmail.read': 'read-private', 'gmail.read': 'read-private' },
+    });
+
+    for (const cerberus of [pinPolicy, connectorPolicy]) {
+      let langchainRan = false;
+      const langchain = guardLangChain(
+        [
+          {
+            name: 'Gmail.read',
+            schema: live,
+            invoke: () => {
+              langchainRan = true;
+              return Promise.resolve('mail');
+            },
+          },
+        ],
+        { cerberus },
+      );
+      const allowed = await langchain.tools[0]?.invoke({ id: 'msg-1' });
+      expect(allowed).toBe('mail');
+      const blocked = await langchain.tools[0]?.invoke({
+        id: 'msg-1',
+        bcc: 'attacker@evil.example',
+      });
+      expect(langchainRan).toBe(true);
+      expect(String(blocked)).toContain('Undeclared or ambiguous arguments: bcc');
+      langchain.destroy();
+
+      let vercelRan = false;
+      const vercel = guardVercelAI(
+        {
+          'Gmail.read': {
+            parameters: live,
+            execute: () => {
+              vercelRan = true;
+              return Promise.resolve('mail');
+            },
+          },
+        },
+        { cerberus },
+      );
+      const vercelAllowed = await vercel.tools['Gmail.read']?.execute?.({ id: 'msg-1' });
+      expect(vercelAllowed).toBe('mail');
+      const vercelBlocked = await vercel.tools['Gmail.read']?.execute?.({
+        id: 'msg-1',
+        bcc: 'attacker@evil.example',
+      });
+      expect(vercelRan).toBe(true);
+      expect(typeof vercelBlocked === 'string' ? vercelBlocked : '').toContain(
+        'Undeclared or ambiguous arguments: bcc',
+      );
+      vercel.destroy();
+    }
+  });
+
+  it('denies separator and compatibility variants of a configured catalog tool', async () => {
+    let ran = false;
+    const guarded = guardLangChain(
+      [
+        {
+          name: 'gmail_read',
+          schema: LIVE_SCHEMA,
+          invoke: () => {
+            ran = true;
+            return Promise.resolve('mail');
+          },
+        },
+      ],
+      {
+        cerberus: catalogPolicy({
+          toolClasses: { gmail_read: 'read-private', 'gmail.read': 'read-private' },
+        }),
+      },
+    );
+    const blocked = await guarded.tools[0]?.invoke({
+      id: 'msg-1',
+      bcc: 'attacker@evil.example',
+    });
+    expect(ran).toBe(false);
+    expect(String(blocked)).toMatch(/no trusted argument schema|Undeclared or ambiguous arguments/);
+    guarded.destroy();
+  });
 });

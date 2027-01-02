@@ -63,6 +63,7 @@ import {
 import { applyPreExecutionGate } from './pre-execution.js';
 import type { IsolationLevel, PolicyDecision } from '../policy/types.js';
 import { resolveToolSchema } from '../policy/resolve-schema.js';
+import { toolNamesMatch } from '../policy/tool-name.js';
 import { isLegacyPreset, resolvePreset } from '../policy/defaults.js';
 import type { TrustOverride } from '../types/config.js';
 
@@ -85,7 +86,7 @@ export function effectiveTrustOverrides(
   const external =
     schema?.connectorId !== undefined ||
     schema?.mcpServerId !== undefined ||
-    config.policy?.mcpPins?.some((pin) => pin.toolName === toolName) === true;
+    config.policy?.mcpPins?.some((pin) => toolNamesMatch(pin.toolName, toolName)) === true;
   const contentTrust =
     existing?.contentTrust ??
     schema?.contentTrust ??

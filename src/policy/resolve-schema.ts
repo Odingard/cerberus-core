@@ -3,22 +3,113 @@
  * a verified signed-in connector, or a pinned MCP server and tool.
  */
 
-import { resolveCatalogSchema } from './catalog.js';
+import {
+  catalogEntryForToolName,
+  resolveCatalogSchema,
+  type ConnectorIdentity,
+} from './catalog.js';
 import { schemasFromPolicyDefinitions } from './declare.js';
 import { findToolSchema, type ToolPolicySchema } from './schema.js';
+import {
+  connectorOwnsTool,
+  lookupNormalizedKey,
+  toolNamesMatch,
+  uniqueNormalizedMatch,
+  type NormalizedLookup,
+} from './tool-name.js';
 import type { PolicyConfig } from './types.js';
 
+function declaredSchema(
+  toolName: string,
+  schemas: readonly ToolPolicySchema[] | undefined,
+): NormalizedLookup<ToolPolicySchema> {
+  const exact = findToolSchema(toolName, schemas);
+  if (exact !== undefined) {
+    return exact;
+  }
+  return uniqueNormalizedMatch(schemas ?? [], (entry) => entry.toolName, toolName);
+}
+
+function mcpPinFor(
+  toolName: string,
+  policy: PolicyConfig | undefined,
+): NormalizedLookup<NonNullable<PolicyConfig['mcpPins']>[number]> {
+  return uniqueNormalizedMatch(policy?.mcpPins ?? [], (pin) => pin.toolName, toolName);
+}
+
+function mappedConnector(
+  toolName: string,
+  policy: PolicyConfig | undefined,
+): NormalizedLookup<{ readonly connectorId: string; readonly operation: string }> {
+  return lookupNormalizedKey(policy?.toolConnectors, toolName);
+}
+
+function presentedHash(
+  toolName: string,
+  policy: PolicyConfig | undefined,
+): NormalizedLookup<string> {
+  return lookupNormalizedKey(policy?.mcpPresentedHashes, toolName);
+}
+
+function connectorFor(
+  toolName: string,
+  mapped: { readonly connectorId: string; readonly operation: string } | undefined,
+  policy: PolicyConfig | undefined,
+): ConnectorIdentity | undefined {
+  if (mapped !== undefined) {
+    return policy?.connectors?.find((entry) =>
+      toolNamesMatch(entry.connectorId, mapped.connectorId),
+    );
+  }
+  const catalog = catalogEntryForToolName(toolName);
+  if (catalog !== undefined) {
+    const byCatalog = policy?.connectors?.find((entry) =>
+      toolNamesMatch(entry.connectorId, catalog.connectorId),
+    );
+    if (byCatalog !== undefined) {
+      return byCatalog;
+    }
+  }
+  return policy?.connectors?.find((entry) => connectorOwnsTool(entry.connectorId, toolName));
+}
+
 function mcpPinRejected(toolName: string, policy: PolicyConfig | undefined): boolean {
-  const mcpPin = policy?.mcpPins?.find((pin) => pin.toolName === toolName);
+  const mcpPin = mcpPinFor(toolName, policy);
   if (mcpPin === undefined) {
     return false;
   }
-  const presented = policy?.mcpPresentedHashes?.[toolName];
+  if (mcpPin === 'ambiguous') {
+    return true;
+  }
+  const presented = presentedHash(toolName, policy);
   return (
     policy?.mcpVerifier?.(mcpPin) !== true ||
     presented === undefined ||
+    presented === 'ambiguous' ||
     presented !== mcpPin.schemaHash ||
-    mcpPin.toolName !== toolName
+    !toolNamesMatch(mcpPin.toolName, toolName)
+  );
+}
+
+function toolIsConfigured(toolName: string, policy: PolicyConfig | undefined): boolean {
+  const pin = mcpPinFor(toolName, policy);
+  const mapped = mappedConnector(toolName, policy);
+  const hash = presentedHash(toolName, policy);
+  const catalog = catalogEntryForToolName(toolName);
+  const connector = connectorFor(
+    toolName,
+    mapped !== undefined && mapped !== 'ambiguous' ? mapped : undefined,
+    policy,
+  );
+  return (
+    pin !== undefined ||
+    mapped !== undefined ||
+    hash !== undefined ||
+    connector !== undefined ||
+    (catalog !== undefined &&
+      policy?.connectors?.some((entry) =>
+        toolNamesMatch(entry.connectorId, catalog.connectorId),
+      ) === true)
   );
 }
 
@@ -30,33 +121,50 @@ export function resolveToolSchema(
   if (mcpPinRejected(toolName, policy)) {
     return undefined;
   }
-  const declared = findToolSchema(toolName, policy?.toolSchemas);
-  const mapped = policy?.toolConnectors?.[toolName];
-  const connector =
+  const declared = declaredSchema(toolName, policy?.toolSchemas);
+  if (declared === 'ambiguous') {
+    return undefined;
+  }
+  const mappedLookup = mappedConnector(toolName, policy);
+  if (mappedLookup === 'ambiguous') {
+    return undefined;
+  }
+  const mapped = mappedLookup;
+  const connector = connectorFor(toolName, mapped, policy);
+  const pinLookup = mcpPinFor(toolName, policy);
+  const mcpPin = pinLookup === 'ambiguous' ? undefined : pinLookup;
+  const hashLookup = presentedHash(toolName, policy);
+  const presentedSchemaHash = hashLookup === 'ambiguous' ? undefined : hashLookup;
+  const catalog =
+    catalogEntryForToolName(
+      mapped !== undefined ? `${mapped.connectorId}.${mapped.operation}` : toolName,
+    ) ?? catalogEntryForToolName(toolName);
+  const catalogName =
     mapped !== undefined
-      ? policy?.connectors?.find((entry) => entry.connectorId === mapped.connectorId)
-      : policy?.connectors?.find((entry) => toolName.startsWith(`${entry.connectorId}.`));
-  const mcpPin = policy?.mcpPins?.find((pin) => pin.toolName === toolName);
-  const catalogName = mapped !== undefined ? `${mapped.connectorId}.${mapped.operation}` : toolName;
+      ? `${mapped.connectorId}.${mapped.operation}`
+      : (catalog?.toolName ?? toolName);
   const resolved = resolveCatalogSchema({
     toolName: catalogName,
     ...(connector !== undefined ? { connector } : {}),
     ...(policy?.connectionVerifier !== undefined
       ? { connectionVerifier: policy.connectionVerifier }
       : {}),
-    ...(mapped?.operation !== undefined ? { operation: mapped.operation } : {}),
+    ...(mapped?.operation !== undefined
+      ? { operation: mapped.operation }
+      : catalog?.operation !== undefined
+        ? { operation: catalog.operation }
+        : {}),
     ...(mcpPin !== undefined ? { mcpPin } : {}),
-    ...(policy?.mcpPresentedHashes?.[toolName] !== undefined
-      ? { presentedSchemaHash: policy.mcpPresentedHashes[toolName] }
-      : {}),
+    ...(presentedSchemaHash !== undefined ? { presentedSchemaHash } : {}),
     ...(policy?.mcpVerifier !== undefined ? { mcpVerifier: policy.mcpVerifier } : {}),
   });
   if (declared !== undefined) {
+    const stamped = { ...declared, toolName };
     if (resolved === undefined) {
-      return declared;
+      return stamped;
     }
     return {
-      ...declared,
+      ...stamped,
       ...(declared.connectorId === undefined && resolved.connectorId !== undefined
         ? { connectorId: resolved.connectorId }
         : {}),
@@ -78,13 +186,14 @@ export function resolveToolSchema(
   if (resolved !== undefined) {
     return { ...resolved, toolName };
   }
-  const configured =
-    mcpPin !== undefined ||
-    mapped !== undefined ||
-    connector !== undefined ||
-    policy?.mcpPresentedHashes?.[toolName] !== undefined;
-  if (configured) {
+  // A pin, connector, or catalog match is a trust boundary. Do not let a
+  // live adapter schema fill in when verified allowlist resolution fails.
+  if (toolIsConfigured(toolName, policy)) {
     return undefined;
   }
-  return findToolSchema(toolName, schemasFromPolicyDefinitions(policy?.toolDefinitions));
+  const inferred = declaredSchema(toolName, schemasFromPolicyDefinitions(policy?.toolDefinitions));
+  if (inferred === undefined || inferred === 'ambiguous') {
+    return undefined;
+  }
+  return { ...inferred, toolName };
 }
