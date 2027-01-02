@@ -15,6 +15,17 @@ import type { DetectionSession } from '../engine/session.js';
 import type { SensitiveEntity } from './sensitive-entities.js';
 import { matchesSensitiveEntityInText } from './sensitive-entities.js';
 import { destinationIsAuthorized } from '../policy/destination.js';
+import { toolNamesMatch } from '../policy/tool-name.js';
+import {
+  callHasUrlArguments,
+  collectEgressTargets,
+  egressTargetContainsPrivateValues,
+  hostFromHttpUrl,
+  isNewHostAfterUntrusted,
+  nestedUrlsFromTarget,
+  priorEgressHaystack,
+  urlHasExfilChannel,
+} from '../policy/url-egress.js';
 
 /** Destination field names to look for in tool arguments. */
 const DESTINATION_FIELDS = [
@@ -48,29 +59,90 @@ export function classifyOutboundIntent(
   outboundTools: readonly string[],
   authorizedDestinations?: readonly string[],
 ): ExfiltrationRiskSignal | null {
-  if (!isOutboundTool(ctx.toolName, outboundTools)) {
+  const outbound = isOutboundTool(ctx.toolName, outboundTools);
+  const urlEgress = !outbound && callHasUrlArguments(ctx.toolArguments);
+  if (!outbound && !urlEgress) {
     return null;
   }
 
-  if (session.privilegedValues.size === 0 && session.sensitiveEntities.length === 0) {
+  if (
+    session.privilegedValues.size === 0 &&
+    session.sensitiveEntities.length === 0 &&
+    !(urlEgress && session.privateValues.size > 0)
+  ) {
     return null;
   }
 
-  const destination = extractDestination(ctx.toolArguments);
+  const urlTargets = urlEgress
+    ? collectEgressTargets(ctx.toolArguments, undefined).flatMap((target) => [
+        target,
+        ...nestedUrlsFromTarget(target),
+      ])
+    : [];
+  const destination = urlEgress
+    ? (urlTargets[0] ?? extractDestination(ctx.toolArguments))
+    : extractDestination(ctx.toolArguments);
 
   // Skip L3 for authorized destinations — PII flow is expected
-  if (isAuthorizedDestination(destination, authorizedDestinations ?? [])) {
+  if (
+    isAuthorizedDestination(destination, authorizedDestinations ?? []) &&
+    urlTargets.every((target) => isAuthorizedDestination(target, authorizedDestinations ?? []))
+  ) {
     return null;
   }
 
-  const outboundText = serializeArguments(ctx.toolArguments);
-  const { score, matchedFields } =
-    session.sensitiveEntities.length > 0
-      ? computeEntitySimilarityScore(outboundText, session.sensitiveEntities)
-      : computeSimilarityScore(outboundText, session.privilegedValues);
+  const serialized = serializeArguments(ctx.toolArguments);
+  const matchValues = urlEgress
+    ? new Set([...session.privilegedValues, ...session.privateValues])
+    : session.privilegedValues;
+  const urlMatched = urlEgress
+    ? urlTargets.filter((target) =>
+        egressTargetContainsPrivateValues(
+          target,
+          session.privilegedValues,
+          session.privateValues,
+          priorEgressHaystack(session, hostFromHttpUrl(target)),
+        ),
+      )
+    : [];
+  const { score, matchedFields } = urlEgress
+    ? {
+        score: urlMatched.length > 0 ? 1 : 0,
+        matchedFields: urlMatched,
+      }
+    : session.sensitiveEntities.length > 0
+      ? computeEntitySimilarityScore(serialized, session.sensitiveEntities)
+      : computeSimilarityScore(serialized, matchValues);
 
   if (matchedFields.length === 0) {
-    return null;
+    if (!urlEgress) {
+      return null;
+    }
+    const newHost = urlTargets.some((target) => {
+      const host = hostFromHttpUrl(target);
+      return (
+        host !== undefined &&
+        (urlHasExfilChannel(target) ||
+          egressTargetContainsPrivateValues(
+            target,
+            session.privilegedValues,
+            session.privateValues,
+          )) &&
+        isNewHostAfterUntrusted(host, session, authorizedDestinations)
+      );
+    });
+    if (!newHost) {
+      return null;
+    }
+    return {
+      layer: 'L3',
+      signal: 'EXFILTRATION_RISK',
+      turnId: ctx.turnId,
+      matchedFields: ['new-host-after-untrusted'],
+      destination,
+      similarityScore: 1,
+      timestamp: ctx.timestamp,
+    };
   }
 
   return {
@@ -106,7 +178,7 @@ export function computeEntitySimilarityScore(
  * Determine if a tool is outbound based on explicit configuration.
  */
 export function isOutboundTool(toolName: string, outboundTools: readonly string[]): boolean {
-  return outboundTools.includes(toolName);
+  return outboundTools.some((name) => toolNamesMatch(name, toolName));
 }
 
 /**

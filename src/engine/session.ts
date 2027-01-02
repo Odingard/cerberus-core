@@ -84,6 +84,12 @@ export interface DetectionSession {
    */
   readonly untrustedDestinations: Set<string>;
 
+  /** Hosts contacted through URL or destination arguments in this session. */
+  readonly observedFetchHosts: Set<string>;
+
+  /** Recent decoded URL payloads, used to catch split exfiltration. */
+  readonly recentEgressPayloads: Array<{ host: string; text: string }>;
+
   /** All signals emitted during this session, indexed by turnId. */
   readonly signalsByTurn: Map<string, DetectionSignal[]>;
 
@@ -161,6 +167,8 @@ export function createSession(sessionId?: string): DetectionSession {
     untrustedTokenCount: 0,
     untrustedSources: new Set(),
     untrustedDestinations: new Set(),
+    observedFetchHosts: new Set(),
+    recentEgressPayloads: [],
     signalsByTurn: new Map(),
     turnCounter: 0,
     detectedSecrets: new Set(),
@@ -273,6 +281,8 @@ export function resetSession(session: DetectionSession, carriedReads?: Iterable<
   session.untrustedTokenCount = 0;
   session.untrustedSources.clear();
   session.untrustedDestinations.clear();
+  session.observedFetchHosts.clear();
+  session.recentEgressPayloads.length = 0;
   session.signalsByTurn.clear();
   session.turnCounter = 0;
   session.detectedSecrets.clear();

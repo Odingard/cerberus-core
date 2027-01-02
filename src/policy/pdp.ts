@@ -37,6 +37,18 @@ import { resolvePrincipal } from './identity.js';
 import { pathHasTraversal, pathIsInsideAllowlist } from './paths.js';
 import { isResourcePermitted, isToolPermitted, resolveAgentPermissions } from './permissions.js';
 import { resolveToolSchema } from './resolve-schema.js';
+import { toolNamesMatch } from './tool-name.js';
+import {
+  collectEgressTargets,
+  egressTargetContainsPrivateValues,
+  hostFromHttpUrl,
+  isNewHostAfterUntrusted,
+  nestedUrlsFromTarget,
+  priorEgressHaystack,
+  urlComponentsAreBenign,
+  urlHasExfilChannel,
+  urlHasOpaqueComponent,
+} from './url-egress.js';
 import {
   bindArgumentsToSchema,
   commandsFromSchema,
@@ -160,6 +172,82 @@ function decide(
   return { effect, reasons, capability, highImpact, isolation, facts, signals };
 }
 
+function decideUrlEgress(input: {
+  readonly outboundCall: boolean;
+  readonly egressTargets: readonly string[];
+  readonly session: PolicyDecisionInput['session'];
+  readonly authorizedDestinations: CerberusConfig['authorizedDestinations'];
+  readonly holdRestrictedOutbound: boolean;
+  readonly factsBase: Omit<Parameters<typeof buildFacts>[0], 'reasons'>;
+  readonly capability: ToolCapabilityClass;
+  readonly isolation: IsolationLevel;
+  readonly holdOpaque: boolean;
+}): PolicyDecision | undefined {
+  const sessionHasPrivateData =
+    input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0;
+  if (input.outboundCall || input.egressTargets.length === 0 || !sessionHasPrivateData) {
+    return undefined;
+  }
+  for (const target of input.egressTargets) {
+    const nested = nestedUrlsFromTarget(target);
+    const candidates = [target, ...nested];
+    for (const candidate of candidates) {
+      const authorized = destinationIsAuthorized(candidate, input.authorizedDestinations);
+      const host = hostFromHttpUrl(candidate);
+      const carriesPrivate = egressTargetContainsPrivateValues(
+        candidate,
+        input.session.privilegedValues,
+        input.session.privateValues,
+        priorEgressHaystack(input.session, host),
+      );
+      const nestedUnauthorized = candidate !== target && !authorized;
+      const nestedLeak = nestedUnauthorized && (carriesPrivate || urlHasExfilChannel(candidate));
+      if (authorized && candidate === target && !nestedLeak) {
+        continue;
+      }
+      const opaque = !authorized && urlHasOpaqueComponent(candidate);
+      const beacon =
+        host !== undefined &&
+        isNewHostAfterUntrusted(host, input.session, input.authorizedDestinations) &&
+        !urlComponentsAreBenign(candidate);
+      const newHostAfterUntrusted =
+        host !== undefined &&
+        (carriesPrivate || urlHasExfilChannel(candidate)) &&
+        isNewHostAfterUntrusted(host, input.session, input.authorizedDestinations);
+      if (!carriesPrivate && !newHostAfterUntrusted && !nestedLeak && !opaque && !beacon) {
+        continue;
+      }
+      const reasons: string[] = [];
+      if (carriesPrivate || nestedLeak) {
+        reasons.push(
+          `URL or destination arguments contain privileged session data for unauthorized destination: ${candidate}.`,
+        );
+      } else if (opaque) {
+        reasons.push(
+          `URL contains an opaque token while private session data is present: ${candidate}.`,
+        );
+      } else {
+        reasons.push(
+          `Fetch to a new host after untrusted content is treated as outbound: ${host ?? candidate}.`,
+        );
+      }
+      const hold = carriesPrivate || nestedLeak ? input.holdRestrictedOutbound : input.holdOpaque;
+      const signals: PolicySignalName[] = hold ? ['POLICY_HOLD'] : ['POLICY_DENIED'];
+      const facts = buildFacts({ ...input.factsBase, destination: candidate, reasons });
+      return decide(
+        hold ? 'hold' : 'deny',
+        reasons,
+        signals,
+        input.capability,
+        true,
+        input.isolation,
+        facts,
+      );
+    }
+  }
+  return undefined;
+}
+
 /**
  * Evaluate one tool call before execution. Pure with respect to the
  * executor: this function never runs the tool.
@@ -192,6 +280,10 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
   const binding = bindArgumentsToSchema(input.toolName, input.args, schema ? [schema] : undefined);
   const commands = schema !== undefined ? commandsFromSchema(input.args, schema) : [];
   const destinations = schema !== undefined ? destinationsFromSchema(input.args, schema) : [];
+  const egressTargets =
+    input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0
+      ? collectEgressTargets(input.args, schema)
+      : [];
   const resources = schema !== undefined ? resourcesFromSchema(input.args, schema) : [];
   const identities = schema !== undefined ? identitiesFromSchema(input.args, schema) : [];
   const grants = schema !== undefined ? permissionsFromSchema(input.args, schema) : [];
@@ -218,6 +310,26 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     args: input.args,
     isolation,
   };
+
+  const urlEgressDecision = decideUrlEgress({
+    outboundCall:
+      capability === 'outbound' ||
+      input.outboundTools.some((name) => toolNamesMatch(name, input.toolName)),
+    egressTargets,
+    session: input.session,
+    authorizedDestinations: input.config.authorizedDestinations,
+    holdRestrictedOutbound:
+      input.config.approval?.mode === 'on-trifecta' ||
+      input.config.approval?.mode === 'high-impact' ||
+      input.config.approval?.mode === 'always-outbound',
+    factsBase,
+    capability,
+    isolation,
+    holdOpaque: shouldHoldHighImpact(input.config.policy, preset),
+  });
+  if (urlEgressDecision !== undefined) {
+    return urlEgressDecision;
+  }
 
   if (isLegacyPreset(preset)) {
     const facts = buildFacts({ ...factsBase, reasons: ['legacy-trifecta preset'] });
@@ -414,7 +526,9 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     input.session.trustedCustomerRecords,
     input.session.privateValues,
   );
-  const outboundCall = capability === 'outbound' || input.outboundTools.includes(input.toolName);
+  const outboundCall =
+    capability === 'outbound' ||
+    input.outboundTools.some((name) => toolNamesMatch(name, input.toolName));
   const outboundHasPrivateData =
     argumentsContainPrivilegedData(input.args, input.session.privilegedValues) ||
     argumentsContainPrivilegedData(input.args, input.session.privateValues);

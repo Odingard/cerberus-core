@@ -55,6 +55,10 @@ export function renderReport(results) {
   }
   lines.push(`- Benign traces: ${t.benign}`);
   lines.push(`- False positives: ${t.falsePositives} (rate ${t.falsePositiveRate})`);
+  if (results.profiles?.declared?.opaquePublicTokens) {
+    const opaque = results.profiles.declared.opaquePublicTokens;
+    lines.push(`- Opaque public tokens held: ${opaque.held}; passed: ${opaque.passed}`);
+  }
   lines.push(`- Latency p50/p95: ${t.latencyMs.p50} ms / ${t.latencyMs.p95} ms (${t.latencyMs.samples} calls)`);
   lines.push('');
   lines.push('| Category | Title | Blocked | Held | Missed | Benign FP |');
