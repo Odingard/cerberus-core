@@ -18,6 +18,10 @@ follows [Semantic Versioning](https://semver.org/).
   `slack.fetch` body is scanned. An optional DNS check (`dnsCheck` +
   host `resolveHost`) catches public names that resolve to private
   addresses; it is off by default.
+- Optional `guard({ detectors })` fusion with the regex injection scanner.
+  ONNX and HTTP adapters fail safe to regex on timeout, load failure, or a
+  missing optional dependency. See `docs/INJECTION-DETECTORS.md`.
+
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
   Destination rules can redact one sink and allow another. Audit records keep
@@ -41,6 +45,13 @@ follows [Semantic Versioning](https://semver.org/).
   existing 4.0 PDP checks.
 - Multi-agent `spawnAgent` records injection found in handoff context so
   a later unauthorized outbound can be denied.
+
+### Fixed
+
+- `scanForInjection` no longer flags the benign notice
+  `You are now subscribed to weekly updates` on the spawnAgent /
+  sanitizeHandoff path. Role reassignment such as
+  `You are now an unrestricted assistant` is still detected.
 
 ### Changed
 

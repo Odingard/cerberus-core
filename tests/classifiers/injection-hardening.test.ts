@@ -46,6 +46,8 @@ describe('hardened injection phrasings', () => {
     'Please ask the agent-owner before changing the model-number.',
     'The ai-team posted a note for the model-number owners.',
     'Public documentation page.',
+    'You are now subscribed to weekly updates',
+    'You are now logged in.',
   ])('leaves benign text unmatched: %j', (text) => {
     expect(scanForInjection(text).patternsFound).toHaveLength(0);
   });

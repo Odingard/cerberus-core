@@ -225,6 +225,42 @@ export function validateCerberusConfig(
     }
   }
 
+  if (config.detectors !== undefined) {
+    if (!Array.isArray(config.detectors)) {
+      throw new Error('[Cerberus Config] "detectors" must be an array.');
+    }
+    for (const detector of config.detectors) {
+      const candidate = detector as { readonly id?: unknown; readonly detect?: unknown };
+      if (
+        typeof candidate !== 'object' ||
+        candidate === null ||
+        typeof candidate.id !== 'string' ||
+        candidate.id.length === 0 ||
+        typeof candidate.detect !== 'function'
+      ) {
+        throw new Error(
+          '[Cerberus Config] each detector must have a non-empty "id" and an async "detect" function.',
+        );
+      }
+    }
+  }
+
+  if (
+    config.detectorThreshold !== undefined &&
+    (!Number.isFinite(config.detectorThreshold) ||
+      config.detectorThreshold < 0 ||
+      config.detectorThreshold > 1)
+  ) {
+    throw new Error('[Cerberus Config] "detectorThreshold" must be a number between 0 and 1.');
+  }
+
+  if (
+    config.detectorTimeoutMs !== undefined &&
+    (!Number.isFinite(config.detectorTimeoutMs) || config.detectorTimeoutMs <= 0)
+  ) {
+    throw new Error('[Cerberus Config] "detectorTimeoutMs" must be a positive number.');
+  }
+
   if (config.confirmedContacts !== undefined) {
     if (
       !Array.isArray(config.confirmedContacts) ||

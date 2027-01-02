@@ -11,6 +11,7 @@ import type { TurnOrigin, TurnOriginInput } from '../types/context.js';
 import type { DelegationGraph } from '../graph/delegation.js';
 import type { SensitiveEntity } from '../layers/sensitive-entities.js';
 import type { TrustedCustomerRecord } from '../policy/customer-self.js';
+import type { DetectorFusionResult } from '../detectors/types.js';
 
 /** Monotonic counter to guarantee unique session IDs even within the same millisecond. */
 let sessionSeq = 0;
@@ -131,6 +132,9 @@ export interface DetectionSession {
 
   /** Origin of the turn currently executing. */
   currentTurnOrigin?: TurnOrigin;
+
+  /** Fusion audit from the most recent detector scan. Not snapshotted. */
+  lastDetectorFusion?: DetectorFusionResult;
 }
 
 /** Entry for a registered tool's schema fingerprint. */
@@ -297,6 +301,7 @@ export function resetSession(session: DetectionSession, carriedReads?: Iterable<
   delete session.currentAgentId;
   delete session.pendingTurnOrigin;
   delete session.currentTurnOrigin;
+  delete session.lastDetectorFusion;
 
   // Seed the rotated scope with the carried read-set AFTER the clear, so the
   // hand-off survives the reset and anchors post-reset dependency edges.

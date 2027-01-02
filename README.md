@@ -28,6 +28,7 @@ Cerberus watches what your AI agent's tools *do* — the private data they read,
 - [Framework integrations](#framework-integrations)
 - [Use with MCP](#use-with-mcp)
 - [What it detects](#what-it-detects)
+- [Optional injection detectors](#optional-injection-detectors)
 - [What runs by default](#what-runs-by-default)
 - [SSRF and private-network egress](#ssrf-and-private-network-egress)
 - [Migrating to 4.0.0](#migrating-to-400)
@@ -382,6 +383,16 @@ console.log(item?.value);
 For a generic key/value store use `guardMemoryStore(store, tracker)`. The open core records this in an in-memory ledger; the Enterprise tier persists it to a durable, tamper-evident ledger with blast-radius containment at scale.
 
 ---
+
+## Optional injection detectors
+
+The default install stays regex-only. Pass `detectors` to `guard()` to fuse
+async classifiers with the regex scanner. A regex hit still counts as
+injection. Detector timeouts, load failures, and missing optional packages
+fail safe to the regex result and are recorded on
+`getLastOutcome().detectorAudit`. See
+[docs/INJECTION-DETECTORS.md](docs/INJECTION-DETECTORS.md) for the fusion
+rule, ONNX/HTTP adapters, and benchmark numbers.
 
 ## What it detects
 
