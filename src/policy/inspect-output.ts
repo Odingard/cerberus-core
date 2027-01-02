@@ -11,6 +11,7 @@ import { destinationIsAuthorized } from './destination.js';
 import {
   egressTargetContainsPrivateValues,
   expandEgressTarget,
+  inspectEgressTargetForPrivateValues,
   hostFromHttpUrl,
   looksLikeUrl,
 } from './url-egress.js';
@@ -83,10 +84,22 @@ function hostAllowed(url: string, authorized: readonly string[] | undefined): bo
   );
 }
 
-function urlCarriesPrivate(url: string, session: InspectOutputSession): boolean {
+function urlCarriesPrivate(
+  url: string,
+  session: InspectOutputSession,
+  authorizedDestinations?: readonly string[],
+): boolean {
   const sets = privateValueSets(session);
   if (sets.privileged.size === 0 && sets.priv.size === 0) {
     return false;
+  }
+  const inspection = inspectEgressTargetForPrivateValues(url, sets.privileged, sets.priv);
+  if (inspection.carriesPrivate) {
+    return true;
+  }
+  // Fail closed on an unfinished scan unless the host is already allowlisted.
+  if (inspection.overLimit && !hostAllowed(url, authorizedDestinations)) {
+    return true;
   }
   if (egressTargetContainsPrivateValues(url, sets.privileged, sets.priv)) {
     return true;
@@ -94,7 +107,14 @@ function urlCarriesPrivate(url: string, session: InspectOutputSession): boolean 
   const expanded = expandEgressTarget(url).toLowerCase();
   for (const value of [...sets.privileged, ...sets.priv]) {
     const needle = value.trim().toLowerCase();
-    if (needle.length >= 4 && expanded.includes(needle)) {
+    if (needle.length < 4) {
+      continue;
+    }
+    const digits = needle.replace(/\D/g, '');
+    if (digits.length >= 9) {
+      continue;
+    }
+    if (expanded.includes(needle)) {
       return true;
     }
   }
@@ -117,7 +137,7 @@ function classifyUrl(
     return undefined;
   }
   const host = hostFromHttpUrl(trimmed);
-  if (urlCarriesPrivate(trimmed, session)) {
+  if (urlCarriesPrivate(trimmed, session, options.authorizedDestinations)) {
     return {
       kind: 'private-value',
       ...(host !== undefined ? { host } : {}),

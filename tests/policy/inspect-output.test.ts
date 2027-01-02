@@ -98,6 +98,18 @@ describe('inspectOutput', () => {
     expect(result.findings).toEqual([]);
   });
 
+  it('keeps an allowlisted URL whose components fit even when the raw URL exceeds 4096 characters', () => {
+    const filterA = 'a'.repeat(2800);
+    const filterB = 'b'.repeat(1350);
+    const url = `https://docs.example.com/search?filter=${encodeURIComponent(filterA)}&other=${encodeURIComponent(filterB)}`;
+    expect(url.length).toBeGreaterThan(4096);
+    const result = inspectOutput(`See [docs](${url})`, sessionWithSsn(), {
+      authorizedDestinations: ['docs.example.com'],
+    });
+    expect(result.text).toContain(url);
+    expect(result.findings).toEqual([]);
+  });
+
   it('is wired through guard() and uses the live session', async () => {
     const guarded = guard(
       {

@@ -40,8 +40,8 @@ import { resolveToolSchema } from './resolve-schema.js';
 import { toolNamesMatch } from './tool-name.js';
 import {
   collectEgressTargets,
-  egressTargetContainsPrivateValues,
   hostFromHttpUrl,
+  inspectEgressTargetForPrivateValues,
   isNewHostAfterUntrusted,
   nestedUrlsFromTarget,
   priorEgressHaystack,
@@ -202,18 +202,22 @@ function decideUrlEgress(input: {
     for (const candidate of candidates) {
       const authorized = destinationIsAuthorized(candidate, input.authorizedDestinations);
       const host = hostFromHttpUrl(candidate);
-      const carriesPrivate = egressTargetContainsPrivateValues(
+      const inspection = inspectEgressTargetForPrivateValues(
         candidate,
         input.session.privilegedValues,
         input.session.privateValues,
         priorEgressHaystack(input.session, host),
       );
+      const carriesPrivate = inspection.carriesPrivate;
       const nestedUnauthorized = candidate !== target && !authorized;
       const nestedLeak = nestedUnauthorized && (carriesPrivate || urlHasExfilChannel(candidate));
       if (authorized && candidate === target && !nestedLeak) {
         continue;
       }
-      const opaque = !authorized && urlHasOpaqueComponent(candidate);
+      // Incomplete decode cannot prove the URL is clean, so hold it like an opaque token.
+      const opaque =
+        !authorized &&
+        (urlHasOpaqueComponent(candidate) || (inspection.overLimit && !carriesPrivate));
       const beacon =
         host !== undefined &&
         isNewHostAfterUntrusted(host, input.session, input.authorizedDestinations) &&
