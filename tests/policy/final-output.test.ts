@@ -541,22 +541,51 @@ describe('reviewer blockers', () => {
     }
   });
 
-  it('parses 100 KB adversarial markdown, HTML, and refs in under 50 ms', () => {
+  it('scales linearly on adversarial markdown, HTML, refs, and bare URLs', () => {
     const session = sessionWithSsn();
     const options = { authorizedDestinations: [...ALLOWED] };
-    const inputs = [
-      '![x]('.repeat(Math.ceil(100_000 / 5)).slice(0, 100_000),
-      '['.repeat(100_000),
-      '('.repeat(100_000),
-      '<img '.repeat(Math.ceil(100_000 / 5)).slice(0, 100_000),
-      '[a]: https://ops.example.com/x\n'.repeat(Math.ceil(100_000 / 30)).slice(0, 100_000),
+    const patterns: ReadonlyArray<readonly [string, (size: number) => string]> = [
+      [
+        'markdown-images',
+        (size) => '![x](https://ops.example.com/a.png)'.repeat(Math.ceil(size / 34)).slice(0, size),
+      ],
+      ['unclosed-images', (size) => '![x]('.repeat(Math.ceil(size / 5)).slice(0, size)],
+      ['brackets', (size) => '['.repeat(size)],
+      [
+        'html-img',
+        (size) =>
+          '<img src="https://ops.example.com/a.png">'.repeat(Math.ceil(size / 40)).slice(0, size),
+      ],
+      [
+        'reference-defs',
+        (size) => '[a]: https://ops.example.com/x\n'.repeat(Math.ceil(size / 30)).slice(0, size),
+      ],
+      [
+        'bare-urls',
+        (size) => 'https://ops.example.com/x '.repeat(Math.ceil(size / 26)).slice(0, size),
+      ],
     ];
-    for (const input of inputs) {
+    const median = (values: number[]): number => {
+      const sorted = [...values].sort((left, right) => left - right);
+      return sorted[1] ?? sorted[0] ?? 0;
+    };
+    const measure = (input: string): number => {
       inspectFinalOutput(input, session, options);
-      const started = performance.now();
-      inspectFinalOutput(input, session, options);
-      const budgetMs = process.env['CI'] === 'true' ? 1000 : 50;
-      expect(performance.now() - started).toBeLessThan(budgetMs);
+      const samples: number[] = [];
+      for (let round = 0; round < 3; round += 1) {
+        const started = performance.now();
+        inspectFinalOutput(input, session, options);
+        samples.push(performance.now() - started);
+      }
+      return median(samples);
+    };
+    for (const [, build] of patterns) {
+      const small = measure(build(100_000));
+      const large = measure(build(400_000));
+      expect(large / Math.max(small, 0.05)).toBeLessThan(6);
+      const ceiling = measure(build(1_000_000));
+      const budgetMs = 500;
+      expect(ceiling).toBeLessThan(budgetMs);
     }
-  });
+  }, 30_000);
 });

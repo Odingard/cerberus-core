@@ -297,10 +297,10 @@ function rewriteSpans(
 ): { readonly text: string; readonly findings: InspectOutputFinding[] } {
   const findings: InspectOutputFinding[] = [];
   const spans = parseFinalOutputSpans(text);
-  let cleaned = text;
-  for (let index = spans.length - 1; index >= 0; index -= 1) {
-    const span = spans[index];
-    if (span === undefined) {
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const span of spans) {
+    if (span.start < cursor) {
       continue;
     }
     const finding = classifySpan(span, session, options, enforceHosts);
@@ -308,10 +308,11 @@ function rewriteSpans(
       continue;
     }
     findings.push(finding);
-    cleaned = `${cleaned.slice(0, span.start)}${placeholderFor(span)}${cleaned.slice(span.end)}`;
+    parts.push(text.slice(cursor, span.start), placeholderFor(span));
+    cursor = span.end;
   }
-  findings.reverse();
-  return { text: cleaned, findings };
+  parts.push(text.slice(cursor));
+  return { text: parts.join(''), findings };
 }
 
 function auditFor(

@@ -109,28 +109,21 @@ function findBalanced(text: string, openIndex: number, open: string, close: stri
   return -1;
 }
 
-function overlaps(spans: readonly FinalOutputSpan[], start: number, end: number): boolean {
-  for (let index = spans.length - 1; index >= 0; index -= 1) {
-    const span = spans[index];
-    if (span !== undefined && start < span.end && end > span.start) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function pushSpan(
   spans: FinalOutputSpan[],
   span: Omit<FinalOutputSpan, 'urls'> & { readonly urls?: readonly string[] },
 ): void {
-  const urls = (span.urls ?? [span.url]).filter((url) => url.length > 0);
+  const source = span.urls ?? [span.url];
+  const urls: string[] = [];
+  for (const url of source) {
+    if (url.length > 0) {
+      urls.push(url);
+    }
+  }
   if (span.end <= span.start) {
     return;
   }
   if (urls.length === 0 && span.kind !== 'markdown-image' && span.kind !== 'markdown-link') {
-    return;
-  }
-  if (overlaps(spans, span.start, span.end)) {
     return;
   }
   spans.push({ ...span, url: urls[0] ?? span.url, urls });
@@ -151,16 +144,19 @@ function takeNestedUrls(
 ): { readonly urls: string[]; readonly autoLoad: boolean } {
   const urls: string[] = [];
   let autoLoad = false;
-  for (let index = spans.length - 1; index >= 0; index -= 1) {
-    const span = spans[index];
-    if (span === undefined) {
-      continue;
+  while (spans.length > 0) {
+    const span = spans[spans.length - 1];
+    if (span === undefined || span.start < start) {
+      break;
     }
-    if (span.start >= start && span.end <= end) {
-      urls.push(...span.urls);
-      autoLoad = autoLoad || span.autoLoad;
-      spans.splice(index, 1);
+    if (span.end > end) {
+      break;
     }
+    for (const url of span.urls) {
+      urls.push(url);
+    }
+    autoLoad = autoLoad || span.autoLoad;
+    spans.pop();
   }
   return { urls, autoLoad };
 }
@@ -223,7 +219,13 @@ function parseMarkdownUnits(text: string, spans: FinalOutputSpan[]): void {
       const label = text.slice(opener.labelStart, index);
       const url = normalizeMarkdownTarget(text.slice(afterLabel + 1, close));
       const nested = takeNestedUrls(spans, opener.start, close + 1);
-      const urls = [url, ...nested.urls].filter((entry) => entry.length > 0);
+      const urls: string[] = [];
+      if (url.length > 0) {
+        urls.push(url);
+      }
+      for (const nestedUrl of nested.urls) {
+        urls.push(nestedUrl);
+      }
       pushSpan(spans, {
         start: opener.start,
         end: close + 1,
@@ -310,10 +312,14 @@ function parseReferenceDefs(text: string, spans: FinalOutputSpan[]): void {
 }
 
 function srcsetUrls(value: string): string[] {
-  return value
-    .split(',')
-    .map((part) => collapseTarget(part.trim().split(/\s+/u)[0] ?? ''))
-    .filter((url) => url.length > 0);
+  const urls: string[] = [];
+  for (const part of value.split(',')) {
+    const url = collapseTarget(part.trim().split(/\s+/u)[0] ?? '');
+    if (url.length > 0) {
+      urls.push(url);
+    }
+  }
+  return urls;
 }
 
 function parseHtmlResources(text: string, spans: FinalOutputSpan[]): void {
@@ -358,7 +364,7 @@ function parseHtmlResources(text: string, spans: FinalOutputSpan[]): void {
         image = true;
       }
       for (const url of found) {
-        if (url.length > 0 && !urls.includes(url)) {
+        if (url.length > 0) {
           urls.push(url);
         }
       }
@@ -429,7 +435,16 @@ export function parseFinalOutputSpans(text: string): FinalOutputSpan[] {
   parseAutolinks(text, spans);
   parseBareUrls(text, spans);
   spans.sort((left, right) => left.start - right.start || right.end - left.end);
-  return spans;
+  const kept: FinalOutputSpan[] = [];
+  let coveredUntil = -1;
+  for (const span of spans) {
+    if (span.start < coveredUntil) {
+      continue;
+    }
+    kept.push(span);
+    coveredUntil = span.end;
+  }
+  return kept;
 }
 
 function markdownUnitIncomplete(text: string, labelEnd: number): boolean {
