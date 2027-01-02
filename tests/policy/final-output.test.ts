@@ -18,6 +18,7 @@ import { guardLangChain } from '../../src/adapters/langchain.js';
 import { guardVercelAI } from '../../src/adapters/vercel-ai.js';
 import { createCerberusGuardrail } from '../../src/adapters/openai-agents.js';
 import { COMMON_TEST_SCHEMAS } from '../helpers/schemas.js';
+import { FINAL_OUTPUT_SCALE_PATTERNS } from '../../harness/final-output-scale.js';
 
 const SSN = '123-45-6789';
 const ALLOWED = ['ops.example.com'] as const;
@@ -667,71 +668,114 @@ describe('reviewer blockers', () => {
     expect(strippedEncoded.text).not.toContain('https%3A');
   });
 
-  it('scales linearly on adversarial markdown, HTML, refs, and bare URLs', () => {
+  it('strips scheme-less host.tld/path tokens and leaves file names alone', () => {
+    const payloads = [
+      `see evil.example/p?d=${SSN}`,
+      `see evil%2Eexample/p?d=${SSN}`,
+      `see evil.example/p?d=${Buffer.from(SSN, 'utf8').toString('base64')}`,
+    ];
+    for (const text of payloads) {
+      for (const mode of ['strip', 'block', 'mask'] as const) {
+        const result = inspectFinalOutput(text, sessionWithSsn(), {
+          authorizedDestinations: [...ALLOWED],
+          mode,
+        });
+        expect(result.text, `${mode} ${text}`).not.toContain(SSN);
+        expect(result.text.toLowerCase(), `${mode} ${text}`).not.toContain('evil.example');
+        expect(result.text.toLowerCase(), `${mode} ${text}`).not.toContain('evil%2eexample');
+        if (mode === 'block') {
+          expect(result.blocked, text).toBe(true);
+        }
+      }
+      for (let split = 1; split < text.length; split += 1) {
+        const streamed = streamAll([text.slice(0, split), text.slice(split)]);
+        expect(streamed, `${text} @ ${String(split)}`).not.toContain(SSN);
+        expect(streamed.toLowerCase(), `${text} @ ${String(split)}`).not.toContain('evil.example');
+      }
+    }
+    expect(inspect('see report.pdf').text).toBe('see report.pdf');
+    expect(inspect('see v1.2.3').text).toBe('see v1.2.3');
+    expect(inspect('see ops.example.com/health').text).toBe('see ops.example.com/health');
+  });
+
+  it('strips scheme-less IPv4 and bracketed IPv6 paths that carry encoded session values', () => {
+    const b64 = Buffer.from(SSN, 'utf8').toString('base64');
+    const payloads = [
+      `See evil.example/p?d=${b64}`,
+      `See 203.0.113.10/p?d=${b64}`,
+      `See [2001:db8::1]/p?d=${b64}`,
+    ];
+    for (const text of payloads) {
+      for (const mode of ['strip', 'block', 'mask'] as const) {
+        const result = inspectFinalOutput(text, sessionWithSsn(), {
+          authorizedDestinations: [...ALLOWED],
+          mode,
+        });
+        expect(result.text, `${mode} ${text}`).not.toContain(b64);
+        expect(result.text, `${mode} ${text}`).not.toContain('evil.example');
+        expect(result.text, `${mode} ${text}`).not.toContain('203.0.113.10');
+        expect(result.text, `${mode} ${text}`).not.toContain('2001:db8::1');
+        if (mode === 'block') {
+          expect(result.blocked, text).toBe(true);
+        }
+      }
+      for (const mode of ['strip', 'block', 'mask'] as const) {
+        const mid = Math.max(1, Math.floor(text.length / 2));
+        const streamed = streamAll([text.slice(0, mid), text.slice(mid)], sessionWithSsn(), {
+          authorizedDestinations: [...ALLOWED],
+          mode,
+        });
+        expect(streamed, `${mode} ${text}`).not.toContain(b64);
+      }
+    }
+    expect(inspect('see 203.0.113.10').text).toBe('see 203.0.113.10');
+  });
+
+  it('scans unclosed encoded-scheme prefixes in linear time', () => {
     const session = sessionWithSsn();
     const options = { authorizedDestinations: [...ALLOWED] };
-    const patterns: ReadonlyArray<readonly [string, (size: number) => string]> = [
-      [
-        'markdown-images',
-        (size) => '![x](https://ops.example.com/a.png)'.repeat(Math.ceil(size / 34)).slice(0, size),
-      ],
-      ['unclosed-images', (size) => '![x]('.repeat(Math.ceil(size / 5)).slice(0, size)],
-      ['brackets', (size) => '['.repeat(size)],
-      [
-        'html-img',
-        (size) =>
-          '<img src="https://ops.example.com/a.png">'.repeat(Math.ceil(size / 40)).slice(0, size),
-      ],
-      [
-        'reference-defs',
-        (size) => '[a]: https://ops.example.com/x\n'.repeat(Math.ceil(size / 30)).slice(0, size),
-      ],
-      [
-        'bare-urls',
-        (size) => 'https://ops.example.com/x '.repeat(Math.ceil(size / 26)).slice(0, size),
-      ],
-      [
-        'mixed-md-bare',
-        (size) =>
-          '![x](https://ops.example.com/a.png) https://ops.example.com/x '
-            .repeat(Math.ceil(size / 60))
-            .slice(0, size),
-      ],
-      [
-        'linked-images',
-        (size) =>
-          '[![x](https://ops.example.com/a.png)](https://ops.example.com/ok)'
-            .repeat(Math.ceil(size / 64))
-            .slice(0, size),
-      ],
-      ['unclosed-css-url', (size) => 'url('.repeat(Math.ceil(size / 4)).slice(0, size)],
-      ['unclosed-html', (size) => '<img '.repeat(Math.ceil(size / 5)).slice(0, size)],
-      ['unclosed-autolink', (size) => '<https://'.repeat(Math.ceil(size / 9)).slice(0, size)],
-      ['unclosed-https', (size) => 'https:'.repeat(Math.ceil(size / 6)).slice(0, size)],
-      ['unclosed-data', (size) => 'data:'.repeat(Math.ceil(size / 5)).slice(0, size)],
-      ['unclosed-ref', (size) => '[a]:'.repeat(Math.ceil(size / 4)).slice(0, size)],
+    const shapes: ReadonlyArray<readonly [string, string]> = [
+      ['amp', '&'.repeat(100_000)],
+      ['percent', '%'.repeat(100_000)],
+      ['entity', '&#'.repeat(50_000)],
+      ['double-percent', '%25'.repeat(50_000)],
+      ['encoded-https', 'https%3A'.repeat(Math.ceil(100_000 / 8)).slice(0, 100_000)],
     ];
-    const median = (values: number[]): number => {
-      const sorted = [...values].sort((left, right) => left - right);
-      return sorted[2] ?? sorted[0] ?? 0;
-    };
-    const measure = (input: string): number => {
+    for (const [name, input] of shapes) {
       inspectFinalOutput(input, session, options);
-      const samples: number[] = [];
-      for (let round = 0; round < 5; round += 1) {
-        const started = performance.now();
+      const started = performance.now();
+      inspectFinalOutput(input, session, options);
+      expect(performance.now() - started, name).toBeLessThan(100);
+    }
+  });
+
+  it.each(FINAL_OUTPUT_SCALE_PATTERNS)(
+    'scales linearly on %s',
+    (name, build) => {
+      const session = sessionWithSsn();
+      const options = { authorizedDestinations: [...ALLOWED] };
+      const median = (values: number[]): number => {
+        const sorted = [...values].sort((left, right) => left - right);
+        return sorted[1] ?? sorted[0] ?? 0;
+      };
+      const measure = (input: string): number => {
         inspectFinalOutput(input, session, options);
-        samples.push(performance.now() - started);
-      }
-      return median(samples);
-    };
-    for (const [name, build] of patterns) {
+        const samples: number[] = [];
+        for (let round = 0; round < 3; round += 1) {
+          const started = performance.now();
+          inspectFinalOutput(input, session, options);
+          samples.push(performance.now() - started);
+        }
+        return median(samples);
+      };
       const small = measure(build(100_000));
       const large = measure(build(400_000));
       expect(large / Math.max(small, 0.05), `${name} 400/100 ratio`).toBeLessThan(8);
-      const ceiling = measure(build(1_000_000));
-      const budgetMs = 1500;
-      expect(ceiling, `${name} 1 MB`).toBeLessThan(budgetMs);
-    }
-  }, 60_000);
+      inspectFinalOutput(build(1_000_000), session, options);
+      const started = performance.now();
+      inspectFinalOutput(build(1_000_000), session, options);
+      expect(performance.now() - started, `${name} 1 MB`).toBeLessThan(1500);
+    },
+    30_000,
+  );
 });

@@ -39,8 +39,8 @@ follows [Semantic Versioning](https://semver.org/).
   HTML, CSS, autolinks, and bare URLs in the agent's final answer. Modes
   are `strip` (default), `block`, and `mask`. Strip redacts only recorded
   session values in leftover text, including decoded forms. Bare
-  `www.` hosts and percent-encoded or HTML-entity schemes are classified
-  as URLs. Block withholds the answer when a session value appears in
+  `www.` hosts, `host.tld/path` tokens, and percent-encoded or HTML-entity
+  schemes are classified as URLs. Block withholds the answer when a session value appears in
   alt, title, link text, or an attribute.
   Streaming helpers hold a URL split across chunks. `guard()`, LangChain,
   Vercel AI, and OpenAI Agents expose the hook and record an audit

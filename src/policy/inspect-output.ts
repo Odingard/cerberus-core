@@ -10,6 +10,7 @@ import type { DetectionSession } from '../engine/session.js';
 import { destinationIsAuthorized } from './destination.js';
 import {
   decodeBareDestination,
+  looksLikeBareHostPath,
   parseFinalOutputSpans,
   type FinalOutputSpan,
 } from './final-output-parse.js';
@@ -165,7 +166,7 @@ function urlCarriesPrivate(
 
 function absoluteUrl(url: string): string {
   let trimmed = decodeBareDestination(url.replace(/\s+/g, ''));
-  if (trimmed.toLowerCase().startsWith('www.')) {
+  if (trimmed.toLowerCase().startsWith('www.') || looksLikeBareHostPath(trimmed)) {
     trimmed = `https://${trimmed}`;
   }
   return trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
@@ -211,7 +212,8 @@ function classifyUrl(
       trimmed.toLowerCase().startsWith('data:') ||
       trimmed.toLowerCase().startsWith('https://') ||
       url.replace(/\s+/g, '').startsWith('//') ||
-      url.replace(/\s+/g, '').toLowerCase().startsWith('www.')) &&
+      url.replace(/\s+/g, '').toLowerCase().startsWith('www.') ||
+      looksLikeBareHostPath(url)) &&
     !hostAllowed(trimmed, options.authorizedDestinations)
   ) {
     return {
