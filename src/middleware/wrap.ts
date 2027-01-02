@@ -427,6 +427,12 @@ export function guard(
       ? { authorizedDestinations: config.authorizedDestinations }
       : {}),
     ...(config.finalOutputMode !== undefined ? { mode: config.finalOutputMode } : {}),
+    ...(config.finalOutputStreamMaxBytes !== undefined
+      ? { maxStreamBufferBytes: config.finalOutputStreamMaxBytes }
+      : {}),
+    ...(config.finalOutputStreamMaxMs !== undefined
+      ? { maxStreamBufferMs: config.finalOutputStreamMaxMs }
+      : {}),
     ...options,
   });
 

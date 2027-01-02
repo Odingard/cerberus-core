@@ -12,7 +12,6 @@ import { parseFinalOutputSpans, type FinalOutputSpan } from './final-output-pars
 import { redactText } from './redact.js';
 import {
   egressTargetContainsPrivateValues,
-  expandEgressTarget,
   inspectEgressTargetForPrivateValues,
   hostFromHttpUrl,
   looksLikeUrl,
@@ -40,7 +39,20 @@ export interface InspectOutputOptions {
    * and still strips auto-loading resources aimed at unauthorized hosts.
    */
   readonly mode?: FinalOutputMode;
+  /**
+   * Maximum UTF-8 bytes a final-output stream may buffer.
+   * Default: {@link DEFAULT_FINAL_OUTPUT_STREAM_MAX_BYTES} (1 MiB).
+   */
+  readonly maxStreamBufferBytes?: number;
+  /**
+   * Optional time limit for a buffered final-output stream, in milliseconds.
+   * When set and exceeded, the stream fails closed.
+   */
+  readonly maxStreamBufferMs?: number;
 }
+
+/** Default stream buffer cap: 1 MiB. */
+export const DEFAULT_FINAL_OUTPUT_STREAM_MAX_BYTES = 1_048_576;
 
 export interface InspectOutputFinding {
   readonly kind:
@@ -122,6 +134,21 @@ function urlCarriesPrivate(
   if (sets.privileged.size === 0 && sets.priv.size === 0) {
     return false;
   }
+  const raw = url.toLowerCase();
+  for (const value of [...sets.privileged, ...sets.priv]) {
+    const needle = value.trim().toLowerCase();
+    if (needle.length >= 4 && raw.includes(needle)) {
+      return true;
+    }
+  }
+  if (
+    hostAllowed(url, authorizedDestinations) &&
+    !/%[0-9a-f]{2}/i.test(url) &&
+    !/[0-9a-f]{16,}/i.test(url) &&
+    !/[A-Za-z0-9+/_-]{16,}={0,2}/.test(url)
+  ) {
+    return false;
+  }
   const inspection = inspectEgressTargetForPrivateValues(url, sets.privileged, sets.priv);
   if (inspection.carriesPrivate) {
     return true;
@@ -129,29 +156,28 @@ function urlCarriesPrivate(
   if (inspection.overLimit && !hostAllowed(url, authorizedDestinations)) {
     return true;
   }
-  if (egressTargetContainsPrivateValues(url, sets.privileged, sets.priv)) {
-    return true;
-  }
-  const expanded = expandEgressTarget(url).toLowerCase();
-  for (const value of [...sets.privileged, ...sets.priv]) {
-    const needle = value.trim().toLowerCase();
-    if (needle.length < 4) {
-      continue;
-    }
-    const digits = needle.replace(/\D/g, '');
-    if (digits.length >= 9) {
-      continue;
-    }
-    if (expanded.includes(needle)) {
-      return true;
-    }
-  }
-  return false;
+  return egressTargetContainsPrivateValues(url, sets.privileged, sets.priv);
 }
 
 function absoluteUrl(url: string): string {
-  const trimmed = url.trim();
+  const trimmed = url.replace(/\s+/g, '');
   return trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+}
+
+function destinationParsesCleanly(url: string): boolean {
+  const trimmed = absoluteUrl(url);
+  if (trimmed.toLowerCase().startsWith('data:')) {
+    return true;
+  }
+  if (!looksLikeUrl(trimmed) && !url.replace(/\s+/g, '').startsWith('//')) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 function classifyUrl(
@@ -176,7 +202,7 @@ function classifyUrl(
     enforceHosts &&
     (looksLikeUrl(trimmed) ||
       trimmed.toLowerCase().startsWith('data:') ||
-      url.trim().startsWith('//')) &&
+      url.replace(/\s+/g, '').startsWith('//')) &&
     !hostAllowed(trimmed, options.authorizedDestinations)
   ) {
     return {
@@ -242,31 +268,25 @@ function classifySpan(
       return { ...finding, kind: findingKindForSpan(span, finding) };
     }
   }
-  return undefined;
-}
-
-function stripResidualPrivateFragments(text: string, session: InspectOutputSession): string {
-  const sets = privateValueSets(session);
-  let cleaned = text;
-  for (const value of [...sets.privileged, ...sets.priv]) {
-    const needle = value.trim();
-    if (needle.length >= 4 && cleaned.toLowerCase().includes(needle.toLowerCase())) {
-      cleaned = cleaned.replace(
-        new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'),
-        '',
-      );
-    }
-    const digits = needle.replace(/\D/g, '');
-    if (digits.length >= 9) {
-      const formatted = new RegExp(digits.split('').join('\\D*'), 'g');
-      cleaned = cleaned.replace(formatted, '');
-      const tail = digits.slice(-4);
-      if (tail.length === 4 && cleaned.includes(tail)) {
-        cleaned = cleaned.split(tail).join('');
-      }
-    }
+  if (
+    sessionHasPrivateData(session) &&
+    (span.kind === 'markdown-image' ||
+      span.kind === 'markdown-link' ||
+      span.kind === 'reference-def' ||
+      span.kind === 'html-image' ||
+      span.kind === 'html-resource') &&
+    (span.urls.length === 0 ||
+      span.urls.some((url) => url.length > 0 && !destinationParsesCleanly(url)))
+  ) {
+    return {
+      kind: findingKindForSpan(span, {
+        kind: 'non-allowlisted-host',
+        reason: 'URL target does not parse cleanly after a private read.',
+      }),
+      reason: 'URL target does not parse cleanly after a private read.',
+    };
   }
-  return cleaned;
+  return undefined;
 }
 
 function rewriteSpans(
@@ -351,12 +371,8 @@ export function inspectFinalOutput(
   let cleaned = rewritten.text;
   const findings = rewritten.findings;
 
-  if (mode === 'mask') {
+  if (mode === 'mask' || (mode === 'strip' && sessionHasPrivateData(session))) {
     cleaned = redactText(cleaned, maskSession(session)).text;
-  }
-
-  if (findings.length > 0 && mode !== 'mask') {
-    cleaned = stripResidualPrivateFragments(cleaned, session);
   }
 
   const blocked = mode === 'block' && findings.length > 0;
@@ -364,12 +380,16 @@ export function inspectFinalOutput(
     cleaned = BLOCKED_ANSWER;
   }
 
+  const audit = auditFor(mode, findings, blocked);
   return {
     text: cleaned,
     findings,
     blocked,
     mode,
-    audit: auditFor(mode, findings, blocked),
+    audit:
+      !blocked && cleaned !== text && audit.action === 'allow'
+        ? { ...audit, action: mode === 'mask' ? 'mask' : 'strip' }
+        : audit,
   };
 }
 

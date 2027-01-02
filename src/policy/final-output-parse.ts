@@ -26,14 +26,14 @@ export interface FinalOutputSpan {
   readonly label?: string;
 }
 
-const BARE_URL_RE = /(?:https?:\/\/|data:|\/\/)[^\s"'<>\\)]+/gi;
+const BARE_URL_RE = /(?:https?:[\s]*\/\/|data:[\s]*|\/\/)[^\s"'<>\\)]+/gi;
 const AUTOLINK_RE = /<((?:https?:\/\/|data:|\/\/)[^>\s]+)>/gi;
 const CSS_URL_RE = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
-const HTML_TAG_RE = /<([a-zA-Z][\w:-]*)\b([^>]*)>/g;
 const ATTR_RE =
   /\b(src|srcset|href|poster|data|cite|background)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
-const REFERENCE_DEF_RE =
-  /^[ \t]{0,3}\[([^\]]+)\]:[ \t]*([\s\S]*?)(?=\n[ \t]*\n|\n[ \t]{0,3}\[|$)/gm;
+const MAX_MARKDOWN_UNIT = 8_192;
+const MAX_HTML_TAG = 8_192;
+const MAX_BRACKET_DEPTH = 32;
 
 const AUTOLOAD_TAGS = new Set([
   'img',
@@ -55,6 +55,44 @@ function collapseTarget(url: string): string {
   return url.replace(/\s+/g, '').replace(/^<|>$/g, '');
 }
 
+/** Collapse internal whitespace, then drop an optional markdown title. */
+export function normalizeMarkdownTarget(raw: string): string {
+  let dest = raw.trim();
+  if (dest.startsWith('<')) {
+    const close = dest.indexOf('>');
+    dest = close >= 0 ? dest.slice(1, close) : dest.slice(1);
+  } else {
+    const title = /\s+["']/.exec(dest);
+    if (title?.index !== undefined) {
+      dest = dest.slice(0, title.index);
+    }
+  }
+  return dest.replace(/\s+/g, '');
+}
+
+function findClosingCapped(
+  text: string,
+  openIndex: number,
+  open: string,
+  close: string,
+  cap: number,
+): number {
+  let depth = 0;
+  const limit = Math.min(text.length, openIndex + cap);
+  for (let index = openIndex; index < limit; index += 1) {
+    const char = text[index];
+    if (char === open) {
+      depth += 1;
+    } else if (char === close) {
+      depth -= 1;
+      if (depth === 0) {
+        return index;
+      }
+    }
+  }
+  return -1;
+}
+
 function findBalanced(text: string, openIndex: number, open: string, close: string): number {
   let depth = 0;
   for (let index = openIndex; index < text.length; index += 1) {
@@ -72,7 +110,13 @@ function findBalanced(text: string, openIndex: number, open: string, close: stri
 }
 
 function overlaps(spans: readonly FinalOutputSpan[], start: number, end: number): boolean {
-  return spans.some((span) => start < span.end && end > span.start);
+  for (let index = spans.length - 1; index >= 0; index -= 1) {
+    const span = spans[index];
+    if (span !== undefined && start < span.end && end > span.start) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function pushSpan(
@@ -80,7 +124,10 @@ function pushSpan(
   span: Omit<FinalOutputSpan, 'urls'> & { readonly urls?: readonly string[] },
 ): void {
   const urls = (span.urls ?? [span.url]).filter((url) => url.length > 0);
-  if (urls.length === 0 || span.end <= span.start) {
+  if (span.end <= span.start) {
+    return;
+  }
+  if (urls.length === 0 && span.kind !== 'markdown-image' && span.kind !== 'markdown-link') {
     return;
   }
   if (overlaps(spans, span.start, span.end)) {
@@ -97,67 +144,151 @@ function skipWs(text: string, index: number): number {
   return cursor;
 }
 
+function takeNestedUrls(
+  spans: FinalOutputSpan[],
+  start: number,
+  end: number,
+): { readonly urls: string[]; readonly autoLoad: boolean } {
+  const urls: string[] = [];
+  let autoLoad = false;
+  for (let index = spans.length - 1; index >= 0; index -= 1) {
+    const span = spans[index];
+    if (span === undefined) {
+      continue;
+    }
+    if (span.start >= start && span.end <= end) {
+      urls.push(...span.urls);
+      autoLoad = autoLoad || span.autoLoad;
+      spans.splice(index, 1);
+    }
+  }
+  return { urls, autoLoad };
+}
+
 function parseMarkdownUnits(text: string, spans: FinalOutputSpan[]): void {
+  const stack: Array<{ start: number; image: boolean; labelStart: number }> = [];
   let index = 0;
   while (index < text.length) {
-    const image = text.startsWith('![', index);
-    const link = !image && text[index] === '[';
-    if (!image && !link) {
+    if (text.startsWith('![', index)) {
+      if (stack.length < MAX_BRACKET_DEPTH) {
+        stack.push({ start: index, image: true, labelStart: index + 2 });
+      }
+      index += 2;
+      continue;
+    }
+    if (text[index] === '[') {
+      if (stack.length < MAX_BRACKET_DEPTH) {
+        stack.push({ start: index, image: false, labelStart: index + 1 });
+      }
       index += 1;
       continue;
     }
-    const open = image ? index + 1 : index;
-    const labelEnd = findBalanced(text, open, '[', ']');
-    if (labelEnd < 0) {
-      index += 1;
+    if (text[index] === ']' && stack.length > 0) {
+      const opener = stack.pop();
+      if (opener === undefined) {
+        index += 1;
+        continue;
+      }
+      if (index - opener.start > MAX_MARKDOWN_UNIT) {
+        pushSpan(spans, {
+          start: opener.start,
+          end: index + 1,
+          url: '',
+          kind: opener.image ? 'markdown-image' : 'markdown-link',
+          autoLoad: opener.image,
+          label: text.slice(opener.labelStart, index),
+        });
+        index += 1;
+        continue;
+      }
+      const afterLabel = skipWs(text, index + 1);
+      if (text[afterLabel] !== '(') {
+        index += 1;
+        continue;
+      }
+      const close = findClosingCapped(text, afterLabel, '(', ')', MAX_MARKDOWN_UNIT);
+      if (close < 0) {
+        const unsafeEnd = Math.min(text.length, afterLabel + MAX_MARKDOWN_UNIT);
+        pushSpan(spans, {
+          start: opener.start,
+          end: unsafeEnd,
+          url: normalizeMarkdownTarget(text.slice(afterLabel + 1, unsafeEnd)),
+          kind: opener.image ? 'markdown-image' : 'markdown-link',
+          autoLoad: opener.image,
+          label: text.slice(opener.labelStart, index),
+        });
+        index = unsafeEnd;
+        continue;
+      }
+      const label = text.slice(opener.labelStart, index);
+      const url = normalizeMarkdownTarget(text.slice(afterLabel + 1, close));
+      const nested = takeNestedUrls(spans, opener.start, close + 1);
+      const urls = [url, ...nested.urls].filter((entry) => entry.length > 0);
+      pushSpan(spans, {
+        start: opener.start,
+        end: close + 1,
+        url: urls[0] ?? url,
+        urls: urls.length > 0 ? urls : [url],
+        kind: opener.image ? 'markdown-image' : 'markdown-link',
+        autoLoad: opener.image || nested.autoLoad,
+        label,
+      });
+      index = close + 1;
       continue;
     }
-    const afterLabel = skipWs(text, labelEnd + 1);
-    if (text[afterLabel] !== '(') {
-      index += 1;
-      continue;
-    }
-    const close = findBalanced(text, afterLabel, '(', ')');
-    if (close < 0) {
-      index += 1;
-      continue;
-    }
-    const label = text.slice(open + 1, labelEnd);
-    const rawTarget = text.slice(afterLabel + 1, close).trim();
-    const unwrapped =
-      rawTarget.startsWith('<') && rawTarget.endsWith('>') ? rawTarget.slice(1, -1) : rawTarget;
-    const url = collapseTarget(unwrapped.split(/\s+/u)[0] ?? unwrapped);
-    const nested: FinalOutputSpan[] = [];
-    parseMarkdownUnits(label, nested);
-    const urls = [url, ...nested.flatMap((span) => [...span.urls])];
+    index += 1;
+  }
+  const firstOpen = stack[0];
+  if (firstOpen !== undefined) {
     pushSpan(spans, {
-      start: index,
-      end: close + 1,
-      url,
-      urls,
-      kind: image ? 'markdown-image' : 'markdown-link',
-      autoLoad: image || nested.some((span) => span.autoLoad),
-      label,
+      start: firstOpen.start,
+      end: text.length,
+      url: '',
+      kind: firstOpen.image ? 'markdown-image' : 'markdown-link',
+      autoLoad: firstOpen.image,
+      label: text.slice(firstOpen.labelStart),
     });
-    index = close + 1;
   }
 }
 
 function parseReferenceDefs(text: string, spans: FinalOutputSpan[]): void {
-  REFERENCE_DEF_RE.lastIndex = 0;
-  for (const match of text.matchAll(REFERENCE_DEF_RE)) {
-    const full = match[0] ?? '';
-    const raw = (match[2] ?? '').trim();
-    const url = collapseTarget(raw.split(/\s+/u)[0] ?? raw);
-    const start = match.index ?? 0;
-    pushSpan(spans, {
-      start,
-      end: start + full.length,
-      url,
-      kind: 'reference-def',
-      autoLoad: false,
-      label: match[1],
-    });
+  let lineStart = 0;
+  while (lineStart <= text.length) {
+    const lineEnd = text.indexOf('\n', lineStart);
+    const end = lineEnd < 0 ? text.length : lineEnd;
+    const line = text.slice(lineStart, end);
+    const match = /^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(.*)$/u.exec(line);
+    if (match !== null) {
+      let dest = match[2] ?? '';
+      let defEnd = end;
+      if (lineEnd >= 0) {
+        const nextStart = lineEnd + 1;
+        const nextNl = text.indexOf('\n', nextStart);
+        const nextEnd = nextNl < 0 ? text.length : nextNl;
+        const next = text.slice(nextStart, nextEnd).trim();
+        if (/^[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+$/u.test(next)) {
+          dest = `${dest}${next}`;
+          defEnd = nextEnd;
+        }
+      }
+      pushSpan(spans, {
+        start: lineStart,
+        end: defEnd,
+        url: normalizeMarkdownTarget(dest),
+        kind: 'reference-def',
+        autoLoad: false,
+        label: match[1],
+      });
+      lineStart = defEnd < text.length && text[defEnd] === '\n' ? defEnd + 1 : defEnd + 1;
+      if (defEnd >= text.length) {
+        break;
+      }
+      continue;
+    }
+    if (lineEnd < 0) {
+      break;
+    }
+    lineStart = lineEnd + 1;
   }
 }
 
@@ -169,12 +300,32 @@ function srcsetUrls(value: string): string[] {
 }
 
 function parseHtmlResources(text: string, spans: FinalOutputSpan[]): void {
-  HTML_TAG_RE.lastIndex = 0;
-  for (const match of text.matchAll(HTML_TAG_RE)) {
-    const tag = (match[1] ?? '').toLowerCase();
-    const attrs = match[2] ?? '';
-    const start = match.index ?? 0;
-    const end = start + (match[0] ?? '').length;
+  let searchFrom = 0;
+  while (searchFrom < text.length) {
+    const start = text.indexOf('<', searchFrom);
+    if (start < 0) {
+      break;
+    }
+    const limit = Math.min(text.length, start + MAX_HTML_TAG);
+    let end = -1;
+    for (let index = start + 1; index < limit; index += 1) {
+      if (text[index] === '>') {
+        end = index + 1;
+        break;
+      }
+    }
+    if (end < 0) {
+      searchFrom = limit;
+      continue;
+    }
+    const raw = text.slice(start, end);
+    const tagMatch = /^<([a-zA-Z][\w:-]*)\b([^>]*)>$/u.exec(raw);
+    searchFrom = end;
+    if (tagMatch === null) {
+      continue;
+    }
+    const tag = (tagMatch[1] ?? '').toLowerCase();
+    const attrs = tagMatch[2] ?? '';
     ATTR_RE.lastIndex = 0;
     const urls: string[] = [];
     let autoLoad = AUTOLOAD_TAGS.has(tag);
@@ -244,7 +395,7 @@ function parseBareUrls(text: string, spans: FinalOutputSpan[]): void {
     pushSpan(spans, {
       start,
       end: start + raw.length,
-      url: raw.replace(/[.,;:]+$/u, ''),
+      url: collapseTarget(raw.replace(/[.,;:]+$/u, '')),
       kind: 'bare-url',
       autoLoad: false,
     });
@@ -330,11 +481,18 @@ export function incompleteFinalOutputTail(text: string): number {
   if (referenceDef !== null && referenceDef.index !== undefined && /\]:/u.test(referenceDef[0])) {
     candidates.push(referenceDef.index + (referenceDef[0].startsWith('\n') ? 1 : 0));
   }
-  const partialScheme = /(?:^|[\s"'<(])((?:h|ht|htt|http|https|data))$/iu.exec(text);
+  const partialScheme =
+    /(?:^|[\s"'<(])((?:h|ht|htt|http|https|d|da|dat|data|w|ww|www|www\.))$/iu.exec(text);
   if (partialScheme !== null && partialScheme.index !== undefined) {
     candidates.push(
       partialScheme.index + (partialScheme[0].length - (partialScheme[1] ?? '').length),
     );
+  }
+  if (/[/<&![(%]$/u.test(text)) {
+    candidates.push(text.length - 1);
+  }
+  if (text.endsWith('//')) {
+    candidates.push(text.length - 2);
   }
   if (candidates.length === 0) {
     return text.length;

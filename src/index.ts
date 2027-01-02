@@ -81,6 +81,7 @@ export type {
   FinalOutputMode,
   FinalOutputAudit,
 } from './policy/inspect-output.js';
+export { DEFAULT_FINAL_OUTPUT_STREAM_MAX_BYTES } from './policy/inspect-output.js';
 export { createFinalOutputStream, guardTextStream } from './policy/final-output-stream.js';
 export type { FinalOutputStream } from './policy/final-output-stream.js';
 export { parseFinalOutputSpans } from './policy/final-output-parse.js';

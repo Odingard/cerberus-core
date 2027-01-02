@@ -6,12 +6,15 @@
 import type { DetectionSession } from '../engine/session.js';
 import { incompleteFinalOutputTail } from './final-output-parse.js';
 import {
+  DEFAULT_FINAL_OUTPUT_STREAM_MAX_BYTES,
   inspectFinalOutput,
   type FinalOutputAudit,
   type InspectFinalOutputResult,
   type InspectOutputOptions,
   type InspectOutputSession,
 } from './inspect-output.js';
+
+const BLOCKED_ANSWER = '[Cerberus] Final answer blocked.';
 
 export interface FinalOutputStream {
   /** Accept the next chunk and return text that is safe to emit now. */
@@ -75,6 +78,33 @@ export function createFinalOutputStream(
   let blocked = false;
   let lastAudit: FinalOutputAudit | undefined;
   const mode = options.mode ?? 'strip';
+  const maxBytes = options.maxStreamBufferBytes ?? DEFAULT_FINAL_OUTPUT_STREAM_MAX_BYTES;
+  const maxMs = options.maxStreamBufferMs;
+  const startedAt = Date.now();
+
+  const failSafe = (): string => {
+    blocked = true;
+    pending = '';
+    lastAudit = {
+      action: 'block',
+      mode,
+      blocked: true,
+      findingCount: findings.length,
+      hosts: [],
+      kinds: [],
+    };
+    if (!emitted.includes(BLOCKED_ANSWER)) {
+      emitted.push(BLOCKED_ANSWER);
+    }
+    return BLOCKED_ANSWER;
+  };
+
+  const overLimit = (): boolean => {
+    if (Buffer.byteLength(pending, 'utf8') > maxBytes) {
+      return true;
+    }
+    return maxMs !== undefined && Date.now() - startedAt > maxMs;
+  };
 
   const inspectChunk = (text: string): string => {
     if (text.length === 0) {
@@ -104,6 +134,9 @@ export function createFinalOutputStream(
         return '';
       }
       pending += chunk;
+      if (overLimit()) {
+        return failSafe();
+      }
       if (mode === 'block') {
         return '';
       }
@@ -129,7 +162,7 @@ export function createFinalOutputStream(
       return safe;
     },
     result: (): InspectFinalOutputResult => {
-      const text = blocked ? '[Cerberus] Final answer blocked.' : joinEmitted(emitted);
+      const text = blocked ? BLOCKED_ANSWER : joinEmitted(emitted);
       const audit = lastAudit ?? inspectFinalOutput('', session, options).audit;
       return {
         text,
