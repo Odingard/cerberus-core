@@ -75,10 +75,14 @@ const guarded = guard(executors, { memoryTracking: true, alertMode: 'interrupt' 
 After `reset()`, a write is also refused when its content still carries a
 designated record. Matching runs a bounded canonicalization pipeline:
 
-1. Breadth-first expansion up to 4 layers. At every layer the matcher tries
-   base64, base64url, hex, URI, JSON string fields, gzip, deflate, brotli,
-   and rot13. Node count and total decoded bytes are capped. A decode bomb,
-   or exhausting that budget, fails closed while quarantined content exists.
+1. Extract candidate encoded runs and every JSON string field, then
+   breadth-first expand each run independently. JSON walking is iterative and
+   is not capped by field count. At every layer the matcher tries base64,
+   base64url, hex, URI, gzip, deflate, brotli, and rot13, up to 8 layers so
+   four or five nested encodings of clean text can finish. Each run has its
+   own node and byte budget. A single run that cannot finish decoding fails
+   closed while quarantined content exists. Many ordinary encoded fields in
+   one document do not share a global budget.
 2. NFKC, then a Unicode TR39-style confusable skeleton fold.
 3. Remove zero-width and non-alphanumeric characters.
 4. Casefold.
@@ -92,9 +96,9 @@ not enough to match.
 
 If nothing is quarantined, content matching is skipped. A large clean write
 is not a decode bomb. The size cap applies to decoded expansion. Oversize
-raw text is scanned with plain canonical shingles and is not decoded. A
-real decode bomb, or content that is still decodable at the layer cap,
-fails closed only while quarantined content exists.
+raw text is shingle-scanned, and encoded runs inside it are decoded one run
+at a time. A real decode bomb, or a single run that is still decodable at
+the layer cap, fails closed only while quarantined content exists.
 
 ## Threat model for content matching
 

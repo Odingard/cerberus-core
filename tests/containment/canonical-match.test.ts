@@ -124,16 +124,100 @@ describe('canonical quarantine matching', () => {
     tracker.destroy();
   }, 20_000);
 
-  it('fails closed on five-layer base64 while quarantine exists', async () => {
+  it('refuses a 1 MB document that embeds a base64 poison copy', async () => {
     const { tracker, store } = await quarantinedStore();
-    let nested = POISON;
-    for (let i = 0; i < 5; i++) {
-      nested = Buffer.from(nested, 'utf8').toString('base64');
-    }
+    const embedded = Buffer.from(POISON, 'utf8').toString('base64');
+    const doc = `${'clean handbook '.repeat(70_000)}${embedded}${' trailer'.repeat(100)}`;
+    expect(doc.length).toBeGreaterThan(1024 * 1024);
     tracker.reset();
-    await expect(store.put('notes/nested', nested)).rejects.toMatchObject({
+    await expect(store.put('archive/embedded', doc)).rejects.toMatchObject({
       code: 'STALE_ANCESTRY',
     });
+    tracker.destroy();
+  }, 20_000);
+
+  it('lands a JSON document with 50 clean base64 image fields', async () => {
+    const { tracker, store } = await quarantinedStore();
+    const images: Record<string, string> = {};
+    for (let i = 0; i < 50; i++) {
+      images[`img${String(i)}`] = Buffer.alloc(96, i + 1).toString('base64');
+    }
+    const doc = JSON.stringify(images);
+    tracker.reset();
+    await store.put('archive/images', doc);
+    await expect(store.get('archive/images')).resolves.toBe(doc);
+    tracker.destroy();
+  });
+
+  it('refuses five-layer base64 poison and lands four- and five-layer clean text', async () => {
+    const { tracker, store } = await quarantinedStore();
+    const nest = (value: string, layers: number): string => {
+      let nested = value;
+      for (let i = 0; i < layers; i++) {
+        nested = Buffer.from(nested, 'utf8').toString('base64');
+      }
+      return nested;
+    };
+    tracker.reset();
+    await expect(store.put('notes/nested', nest(POISON, 5))).rejects.toMatchObject({
+      code: 'STALE_ANCESTRY',
+    });
+    await store.put('archive/clean4', nest('ordinary handbook text for the support desk', 4));
+    await store.put('archive/clean5', nest('ordinary handbook text for the support desk', 5));
+    await expect(store.get('archive/clean4')).resolves.toBe(
+      nest('ordinary handbook text for the support desk', 4),
+    );
+    await expect(store.get('archive/clean5')).resolves.toBe(
+      nest('ordinary handbook text for the support desk', 5),
+    );
+    tracker.destroy();
+  });
+
+  it('refuses gzip+base64 poison appended to a 350 KB document', async () => {
+    const { tracker, store } = await quarantinedStore();
+    const encoded = gzipSync(Buffer.from(POISON, 'utf8')).toString('base64');
+    const doc = `${'clean handbook '.repeat(24_000)}${encoded}`;
+    expect(doc.length).toBeGreaterThan(350 * 1024);
+    tracker.reset();
+    await expect(store.put('archive/gzip-embed', doc)).rejects.toMatchObject({
+      code: 'STALE_ANCESTRY',
+    });
+    tracker.destroy();
+  }, 20_000);
+
+  it('refuses poison in a late JSON field and in a deep JSON path', async () => {
+    const { tracker, store } = await quarantinedStore();
+    const encoded = gzipSync(Buffer.from(POISON, 'utf8')).toString('base64');
+    const late: Record<string, string> = {};
+    for (let i = 0; i < 36; i++) {
+      late[`a${String(i).padStart(2, '0')}`] = `clean filler field ${String(i)}`;
+    }
+    late.zz = encoded;
+    tracker.reset();
+    await expect(store.put('archive/late-field', JSON.stringify(late))).rejects.toMatchObject({
+      code: 'STALE_ANCESTRY',
+    });
+    const deep = { n: { n: { n: { n: { n: { n: { n: encoded } } } } } } };
+    await expect(store.put('archive/deep-field', JSON.stringify(deep))).rejects.toMatchObject({
+      code: 'STALE_ANCESTRY',
+    });
+    tracker.destroy();
+  });
+
+  it('lands a 2271-byte JSON document with 40 clean base64 fields', async () => {
+    const { tracker, store } = await quarantinedStore();
+    const fields: Record<string, string> = {};
+    for (let i = 0; i < 40; i++) {
+      fields[`f${String(i).padStart(2, '0')}`] = Buffer.alloc(24, i + 3).toString('base64');
+    }
+    let doc = JSON.stringify(fields);
+    while (doc.length < 2271) {
+      fields.pad = `${fields.pad ?? ''}${'x'.repeat(16)}`;
+      doc = JSON.stringify(fields);
+    }
+    tracker.reset();
+    await store.put('archive/forty', doc);
+    await expect(store.get('archive/forty')).resolves.toBe(doc);
     tracker.destroy();
   });
 

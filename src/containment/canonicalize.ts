@@ -8,7 +8,10 @@
 
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 
-export const MAX_DECODE_LAYERS = 4;
+export const MAX_DECODE_LAYERS = 8;
+export const MAX_JSON_DEPTH = 64;
+export const MAX_JSON_WALK_BYTES = 2 * 1024 * 1024;
+export const MAX_EXTRACTED_RUNS = 4096;
 export const MAX_DECODE_BYTES = 256 * 1024;
 export const MAX_DECODE_NODES = 128;
 export const MAX_DECODE_TOTAL_BYTES = 1024 * 1024;
@@ -246,53 +249,132 @@ function decodeUri(text: string): string | undefined {
   }
 }
 
-function collectJsonStrings(value: unknown, out: string[], depth: number): void {
-  if (depth > 6 || out.length > 32) {
-    return;
-  }
-  if (typeof value === 'string') {
-    if (value.length > 0) {
-      out.push(value);
-    }
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (const entry of value) {
-      collectJsonStrings(entry, out, depth + 1);
-    }
-    return;
-  }
-  if (value !== null && typeof value === 'object') {
-    for (const entry of Object.values(value)) {
-      collectJsonStrings(entry, out, depth + 1);
-    }
-  }
+interface JsonWalk {
+  readonly strings: string[];
+  readonly incomplete: boolean;
 }
 
-function decodeJsonFields(text: string): string[] {
+function looksEncodedLeaf(value: string): boolean {
+  const compact = value.replace(/\s+/g, '');
+  return (
+    compact.length >= 24 &&
+    (/^[A-Za-z0-9+/_-]+={0,2}$/.test(compact) ||
+      /^[0-9A-Fa-f]+$/.test(compact) ||
+      /(?:%[0-9A-Fa-f]{2}){8,}/.test(value))
+  );
+}
+
+function subtreeHasEncodedLeaf(value: unknown): boolean {
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current === 'string') {
+      if (looksEncodedLeaf(current)) {
+        return true;
+      }
+      continue;
+    }
+    if (Array.isArray(current)) {
+      for (const entry of current) {
+        stack.push(entry);
+      }
+      continue;
+    }
+    if (current !== null && typeof current === 'object') {
+      for (const entry of Object.values(current)) {
+        stack.push(entry);
+      }
+    }
+  }
+  return false;
+}
+
+function collectJsonStrings(root: unknown): JsonWalk {
+  const strings: string[] = [];
+  const stack: Array<{ value: unknown; depth: number }> = [{ value: root, depth: 0 }];
+  let walkedBytes = 0;
+  let incomplete = false;
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (node === undefined) {
+      continue;
+    }
+    if (node.depth > MAX_JSON_DEPTH) {
+      if (subtreeHasEncodedLeaf(node.value)) {
+        incomplete = true;
+      }
+      continue;
+    }
+    if (typeof node.value === 'string') {
+      walkedBytes += Buffer.byteLength(node.value, 'utf8');
+      if (walkedBytes > MAX_JSON_WALK_BYTES) {
+        incomplete = looksEncodedLeaf(node.value) || incomplete;
+        continue;
+      }
+      if (node.value.length > 0) {
+        strings.push(node.value);
+      }
+      continue;
+    }
+    if (Array.isArray(node.value)) {
+      for (const entry of node.value) {
+        stack.push({ value: entry, depth: node.depth + 1 });
+      }
+      continue;
+    }
+    if (node.value !== null && typeof node.value === 'object') {
+      for (const entry of Object.values(node.value)) {
+        stack.push({ value: entry, depth: node.depth + 1 });
+      }
+    }
+  }
+  return { strings, incomplete };
+}
+
+function decodeJsonFields(text: string): JsonWalk {
   const trimmed = text.trim();
   if (!(trimmed.startsWith('"') || trimmed.startsWith('{') || trimmed.startsWith('['))) {
-    return [];
+    return { strings: [], incomplete: false };
   }
   try {
     const parsed: unknown = JSON.parse(trimmed);
-    const fields: string[] = [];
-    collectJsonStrings(parsed, fields, 0);
+    const walked = collectJsonStrings(parsed);
+    const strings = walked.strings.filter((field) => field !== text);
     if (typeof parsed !== 'string') {
-      fields.push(JSON.stringify(parsed));
+      strings.push(JSON.stringify(parsed));
     }
-    for (const field of fields) {
-      if (Buffer.byteLength(field, 'utf8') > MAX_DECODE_BYTES) {
-        throw new Error('decode-bomb');
-      }
-    }
-    return fields.filter((field) => field !== text);
-  } catch (error: unknown) {
-    if (error instanceof Error && error.message === 'decode-bomb') {
-      throw error;
-    }
-    return [];
+    return { strings, incomplete: walked.incomplete };
+  } catch {
+    return { strings: [], incomplete: false };
   }
+}
+
+const BASE64_RUN = /[A-Za-z0-9+/_-]{24,}={0,2}/g;
+const HEX_RUN = /(?:^|[^0-9A-Fa-f])([0-9A-Fa-f]{24,})(?:[^0-9A-Fa-f]|$)/g;
+const URI_RUN = /(?:%[0-9A-Fa-f]{2}){8,}/g;
+
+function extractCandidateRuns(content: string): { runs: string[]; incomplete: boolean } {
+  const runs = new Set<string>();
+  const walked = decodeJsonFields(content);
+  for (const field of walked.strings) {
+    runs.add(field);
+  }
+  for (const match of content.matchAll(BASE64_RUN)) {
+    if (match[0] !== undefined) {
+      runs.add(match[0]);
+    }
+  }
+  for (const match of content.matchAll(HEX_RUN)) {
+    if (match[1] !== undefined) {
+      runs.add(match[1]);
+    }
+  }
+  for (const match of content.matchAll(URI_RUN)) {
+    if (match[0] !== undefined) {
+      runs.add(match[0]);
+    }
+  }
+  return { runs: [...runs], incomplete: walked.incomplete };
 }
 
 function shingles(value: string): Set<string> {
@@ -406,7 +488,7 @@ function stillDecodable(bytes: Buffer): boolean {
   }
   try {
     return (
-      decodeJsonFields(text).length > 0 ||
+      decodeJsonFields(text).strings.length > 0 ||
       decodeUri(text) !== undefined ||
       decodeHex(text) !== undefined ||
       decodeBase64(text) !== undefined
@@ -419,17 +501,14 @@ function stillDecodable(bytes: Buffer): boolean {
   }
 }
 
-/** Expand one content value into bounded decoded forms. */
-export function expandContentForms(content: string): CanonicalForms {
+interface DecodeRunResult extends CanonicalForms {
+  readonly texts: readonly string[];
+}
+
+function decodeRun(content: string): DecodeRunResult {
   const initial = Buffer.from(content, 'utf8');
   if (initial.length > MAX_DECODE_BYTES) {
-    const canonical = canonicalizeText(content);
-    const forms = [
-      canonical,
-      canonicalizeLeet(content, 'i'),
-      canonicalizeLeet(content, 'l'),
-    ].filter((form) => form.length > 0);
-    return { forms, bomb: false };
+    return { forms: [], bomb: false, texts: [] };
   }
   const texts = new Set<string>([content]);
   const queue: DecodeNode[] = [{ bytes: initial, depth: 0 }];
@@ -484,9 +563,6 @@ export function expandContentForms(content: string): CanonicalForms {
       if (rotated !== text) {
         enqueue(Buffer.from(rotated, 'utf8'), node.depth + 1);
       }
-      for (const field of decodeJsonFields(text)) {
-        enqueue(Buffer.from(field, 'utf8'), node.depth + 1);
-      }
       const uri = decodeUri(text);
       if (uri !== undefined) {
         enqueue(Buffer.from(uri, 'utf8'), node.depth + 1);
@@ -514,7 +590,56 @@ export function expandContentForms(content: string): CanonicalForms {
       forms.add(form);
     }
   }
-  return { forms: [...forms], bomb };
+  return { forms: [...forms], bomb, texts: [...texts] };
+}
+
+/** Expand one content value into bounded decoded forms. */
+export function expandContentForms(content: string): CanonicalForms {
+  const oversize = Buffer.byteLength(content, 'utf8') > MAX_DECODE_BYTES;
+  const forms = new Set<string>(
+    oversize
+      ? [canonicalizeText(content), canonicalizeLeet(content, 'i'), canonicalizeLeet(content, 'l')]
+      : plainForms(content),
+  );
+  const extracted = extractCandidateRuns(content);
+  const pending = extracted.runs;
+  if (!oversize) {
+    pending.unshift(content);
+  }
+  const seen = new Set<string>();
+  let bomb = extracted.incomplete;
+  let processed = 0;
+  while (pending.length > 0) {
+    const run = pending.shift();
+    if (run === undefined || run.length === 0 || seen.has(run)) {
+      continue;
+    }
+    if (processed >= MAX_EXTRACTED_RUNS) {
+      bomb = true;
+      break;
+    }
+    seen.add(run);
+    processed += 1;
+    const decoded = decodeRun(run);
+    if (decoded.bomb) {
+      bomb = true;
+    }
+    for (const form of decoded.forms) {
+      forms.add(form);
+    }
+    for (const text of decoded.texts) {
+      const nested = extractCandidateRuns(text);
+      if (nested.incomplete) {
+        bomb = true;
+      }
+      for (const candidate of nested.runs) {
+        if (!seen.has(candidate)) {
+          pending.push(candidate);
+        }
+      }
+    }
+  }
+  return { forms: [...forms].filter((form) => form.length > 0), bomb };
 }
 
 /** Precompute canonical forms and shingles for one quarantined record. */
