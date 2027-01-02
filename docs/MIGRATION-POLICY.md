@@ -16,9 +16,12 @@ published 4.0.0 tarball yet.
   canonical names, binds `localDeveloperIdentity()` when identity is
   omitted, and judges unknown-role tools by call and result evidence. A
   description cannot classify an unknown name as a read. After private
-  data is present, arguments that echo that data are treated as outbound.
-  After private data and untrusted content are both present, send-shaped
-  read-named calls are denied.
+  data is present, arguments that echo that data are denied. After
+  private data and untrusted content are both present, a non-outbound
+  call is allowed only when argument values are free of destination-shaped
+  content and private-data echo. A source-host result that says the repo
+  is public is untrusted and public; a private or unknown result stays
+  private and untrusted.
 - Under `protect`, name inference is advisory only. Use
   `suggestToolCapabilities()` and `confirmToolCapabilities()`.
 - `autoGuard()` defaults to `alertMode: 'interrupt'`.

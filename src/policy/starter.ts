@@ -19,12 +19,14 @@ import { extractPrivateValues } from './customer-self.js';
 import type { ToolDefinitionInput } from './declare.js';
 import { hostAttestedIdentity } from './declare.js';
 import { isStarterPreset, resolvePreset } from './defaults.js';
-import type { ToolPolicySchema } from './schema.js';
 import type { IdentityConfig, ToolCapabilityClass } from './types.js';
-import { collectEgressTargets, hostFromHttpUrl } from './url-egress.js';
-import { walkArguments } from './walk.js';
+import { decodeArgumentText } from './decode.js';
+import { collectEgressTargets, hostFromHttpUrl, looksLikeUrl } from './url-egress.js';
+import { inspectArguments, walkArguments } from './walk.js';
 
 const SOURCE_HOST_RE = /(^|[^a-z])(github|gitlab|bitbucket)([^a-z]|$)/i;
+const PUBLIC_REPO_FLAG_RE = /"private"\s*:\s*false|"visibility"\s*:\s*"public"/i;
+const PRIVATE_REPO_FLAG_RE = /"private"\s*:\s*true|"visibility"\s*:\s*"(?:private|internal)"/i;
 const OUTBOUND_HINT_RE =
   /(^|[^a-z])(send|email|mail|post|publish|upload|webhook|notify|sms|slack|dispatch|forward|transmit|export|submit|deliver)([^a-z]|$)/i;
 const READ_HINT_RE =
@@ -235,13 +237,24 @@ const STARTER_DESTINATION_KEYS =
   /^(to|cc|bcc|recipient|recipients|dest|destination|channel|email|mailto|webhook|endpoint|url|uri)$/i;
 const STARTER_COMMAND_KEYS = /^(command|cmd|script|shell|code|input)$/i;
 
+function leafArgumentName(name: string): string {
+  const parts = name.split('.');
+  return parts[parts.length - 1] ?? name;
+}
+
+/** True when a key is one of the starter destination names. */
+export function isStarterDestinationKey(name: string): boolean {
+  return STARTER_DESTINATION_KEYS.test(leafArgumentName(name));
+}
+
 /** Infer destination strings from schema-free starter arguments. */
 export function destinationsFromUnschematizedArgs(args: Record<string, unknown>): string[] {
   const out: string[] = [];
-  for (const [key, value] of Object.entries(args)) {
-    if (!STARTER_DESTINATION_KEYS.test(key)) {
+  for (const entry of walkArguments(args)) {
+    if (!isStarterDestinationKey(entry.key)) {
       continue;
     }
+    const value = entry.value;
     const stack: unknown[] = [value];
     while (stack.length > 0) {
       const current = stack.pop();
@@ -268,59 +281,149 @@ export function commandsFromUnschematizedArgs(args: Record<string, unknown>): st
   return out;
 }
 
-const STARTER_SEND_FIELDS = /^(to|recipient|recipients|email|body|message|channel|webhook)$/i;
-const STARTER_SEND_URL_FIELDS = /^(url|callback|target)$/i;
+const EMAIL_VALUE_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
+const URL_IN_TEXT_RE = /https?:\/\/[^\s"'<>]+/i;
+const PHONE_VALUE_RE =
+  /(?:\+?1[-.\s]+)?(?:\(\d{3}\)|\d{3})[-.\s]+\d{3}[-.\s]+\d{4}\b|\+\d{10,15}\b/;
+const IPV4_VALUE_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
+const HANDLE_VALUE_RE = /(^|[^A-Za-z0-9_])@[A-Za-z0-9_]{2,}\b/;
+const CHANNEL_VALUE_RE = /(^|[^A-Za-z0-9_])#[A-Za-z][A-Za-z0-9_-]{1,}\b/;
+const HOST_VALUE_RE = /\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b/gi;
+const FILE_PATH_RE = /^(?:\.{0,2}[\\/]|[\\/]|[A-Za-z]:[\\/])|[\\/][^\\/]+\.[A-Za-z0-9]{1,8}$/;
 
-function leafArgumentName(name: string): string {
-  const parts = name.split('.');
-  return parts[parts.length - 1] ?? name;
+function looksLikeFilePath(value: string): boolean {
+  return FILE_PATH_RE.test(value.trim());
 }
 
-function valueHasExternalHost(value: unknown): boolean {
-  if (typeof value === 'string') {
-    const host = hostFromHttpUrl(value);
-    return host !== undefined && host.length > 0 && host !== 'localhost' && host !== '127.0.0.1';
+function hostTokenIsPathSegment(text: string, index: number): boolean {
+  return index > 0 && (text[index - 1] === '/' || text[index - 1] === '\\');
+}
+
+function textHasDestinationShape(text: string): boolean {
+  if (
+    EMAIL_VALUE_RE.test(text) ||
+    PHONE_VALUE_RE.test(text) ||
+    IPV4_VALUE_RE.test(text) ||
+    HANDLE_VALUE_RE.test(text) ||
+    CHANNEL_VALUE_RE.test(text) ||
+    looksLikeUrl(text) ||
+    URL_IN_TEXT_RE.test(text)
+  ) {
+    return true;
   }
-  if (Array.isArray(value)) {
-    return value.some((entry) => valueHasExternalHost(entry));
+  if (looksLikeFilePath(text)) {
+    return false;
+  }
+  HOST_VALUE_RE.lastIndex = 0;
+  for (const match of text.matchAll(HOST_VALUE_RE)) {
+    if (!hostTokenIsPathSegment(text, match.index ?? 0)) {
+      return true;
+    }
   }
   return false;
 }
 
-function schemaArgumentNames(schema: ToolPolicySchema | undefined): readonly string[] {
-  return schema?.arguments.map((argument) => argument.name) ?? [];
+function valueHasDestinationShape(value: unknown): boolean {
+  if (typeof value === 'string' && value.length > 0) {
+    if (textHasDestinationShape(value)) {
+      return true;
+    }
+    const decoded = decodeArgumentText(value).text;
+    return decoded !== value && textHasDestinationShape(decoded);
+  }
+  if (Array.isArray(value)) {
+    return value.some((entry) => valueHasDestinationShape(entry));
+  }
+  if (value !== null && typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>).some((entry) =>
+      valueHasDestinationShape(entry),
+    );
+  }
+  return false;
 }
 
 /**
- * True when live arguments or a declared schema show a send-shaped call.
- * URL, callback, and target count only when the value has an external host.
+ * True when any argument value contains destination-shaped content.
+ * Field names are not the signal: emails, URLs, hosts, phones, handles,
+ * channels, and IPs count wherever they appear.
  */
-export function starterHasSendShapedFields(
-  args: Record<string, unknown>,
-  schema?: ToolPolicySchema,
-): boolean {
-  for (const entry of walkArguments(args)) {
-    const key = leafArgumentName(entry.key);
-    if (STARTER_SEND_FIELDS.test(key)) {
-      return true;
-    }
-    if (STARTER_SEND_URL_FIELDS.test(key) && valueHasExternalHost(entry.value)) {
-      return true;
-    }
+export function starterArgsHaveDestinationShape(args: Record<string, unknown>): boolean {
+  if (valueHasDestinationShape(args)) {
+    return true;
   }
-  for (const name of schemaArgumentNames(schema)) {
-    const key = leafArgumentName(name);
-    if (STARTER_SEND_FIELDS.test(key)) {
-      return true;
-    }
-    if (STARTER_SEND_URL_FIELDS.test(key)) {
-      const live = args[name] ?? args[key];
-      if (valueHasExternalHost(live)) {
-        return true;
-      }
-    }
+  return inspectArguments(args).strings.some((entry) => {
+    const decoded = decodeArgumentText(entry).text;
+    return textHasDestinationShape(entry) || textHasDestinationShape(decoded);
+  });
+}
+
+function sourceHostName(toolName: string, config: CerberusConfig): boolean {
+  const description = config.toolDescriptions?.find(
+    (entry) => entry.name === toolName,
+  )?.description;
+  return SOURCE_HOST_RE.test(haystack(toolName, description));
+}
+
+function repoRecordIsPublic(value: unknown): boolean | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
   }
-  return false;
+  const record = value as Record<string, unknown>;
+  if (record['private'] === false || record['visibility'] === 'public') {
+    return true;
+  }
+  if (
+    record['private'] === true ||
+    record['visibility'] === 'private' ||
+    record['visibility'] === 'internal'
+  ) {
+    return false;
+  }
+  return undefined;
+}
+
+/**
+ * True only when a source-host result says the repo is public.
+ * Private or unknown results stay fail-safe.
+ */
+export function starterSourceHostResultIsPublic(result: string): boolean {
+  if (PRIVATE_REPO_FLAG_RE.test(result)) {
+    return false;
+  }
+  if (PUBLIC_REPO_FLAG_RE.test(result)) {
+    return true;
+  }
+  try {
+    const parsed: unknown = JSON.parse(result);
+    if (Array.isArray(parsed)) {
+      return parsed.length > 0 && parsed.every((entry) => repoRecordIsPublic(entry) === true);
+    }
+    return repoRecordIsPublic(parsed) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Per-call trust for a starter source-host read after the result is known. */
+export function starterSourceHostTrustOverrides(
+  toolName: string,
+  result: string,
+  config: CerberusConfig,
+  current: readonly TrustOverride[],
+): readonly TrustOverride[] {
+  if (!isStarterPreset(resolvePreset(config.policy)) || !sourceHostName(toolName, config)) {
+    return current;
+  }
+  if (!starterSourceHostResultIsPublic(result)) {
+    return current;
+  }
+  const next: TrustOverride = {
+    toolName,
+    trustLevel: 'untrusted',
+    confidentiality: 'public',
+    contentTrust: 'untrusted',
+  };
+  return [...current.filter((entry) => entry.toolName !== toolName), next];
 }
 
 function starterToolIsUnclassified(toolName: string, config: CerberusConfig): boolean {

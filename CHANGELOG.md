@@ -32,12 +32,15 @@ follows [Semantic Versioning](https://semver.org/).
   schemas from framework tool definitions, and `localDeveloperIdentity()`.
   Unknown-role tools are judged by call and result evidence rather than
   tainting the session on the first call. After private data is present, a
-  call that echoes that data is treated as outbound. After the session is
-  tainted, send-shaped arguments or schema fields override a read-looking
-  name. A description cannot classify an unknown name as a read. The
-  default preset for `guard()` and `autoGuard()` remains `protect`. Split
-  adapter sessions and paraphrased outbound bodies remain a known limit
-  in both presets.
+  call that echoes that data is denied. After the session is tainted, a
+  non-outbound call is allowed only when argument values are free of
+  destination-shaped content and private-data echo. A source-host result
+  that says the repo is public is untrusted and public; a private or
+  unknown result stays private and untrusted. A description cannot
+  classify an unknown name as a read. The default preset for `guard()`
+  and `autoGuard()` remains `protect`. Split adapter sessions,
+  paraphrased outbound bodies, and a read-named tool that sends to a
+  fixed destination with a paraphrased body remain known limits.
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
   Destination rules can redact one sink and allow another. Audit records keep

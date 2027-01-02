@@ -42,7 +42,7 @@ import { resolveToolSchema, schemaTrustBoundaryFailed } from './resolve-schema.j
 import {
   commandsFromUnschematizedArgs,
   destinationsFromUnschematizedArgs,
-  starterHasSendShapedFields,
+  starterArgsHaveDestinationShape,
 } from './starter.js';
 import { toolNamesMatch } from './tool-name.js';
 import {
@@ -426,29 +426,35 @@ function applyRedaction(input: PolicyDecisionInput, decision: PolicyDecision): P
 }
 
 /**
- * Under starter, call or schema evidence can override a name-based read
- * classification. Private-data echo counts once private values exist.
- * Send-shaped fields count once the session is tainted.
+ * Under starter, a non-outbound call is treated as outbound when it echoes
+ * private session data, or when a tainted session carries destination-shaped
+ * argument values.
  */
 function starterTreatsCallAsOutbound(
   preset: ReturnType<typeof resolvePreset>,
   input: PolicyDecisionInput,
-  schema: ReturnType<typeof resolveToolSchema>,
+  capability: ToolCapabilityClass,
 ): boolean {
   if (!isStarterPreset(preset)) {
     return false;
   }
+  if (
+    capability === 'outbound' ||
+    input.outboundTools.some((name) => toolNamesMatch(name, input.toolName))
+  ) {
+    return false;
+  }
   const sessionHasPrivate =
     input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0;
-  if (
+  const echoesPrivate =
     sessionHasPrivate &&
     (argumentsContainRecordedValues(input.args, input.session.privateValues) ||
-      argumentsContainRecordedValues(input.args, input.session.privilegedValues))
-  ) {
+      argumentsContainRecordedValues(input.args, input.session.privilegedValues));
+  if (echoesPrivate) {
     return true;
   }
   const sessionTainted = sessionHasPrivate && input.session.untrustedSources.size > 0;
-  return sessionTainted && starterHasSendShapedFields(input.args, schema);
+  return sessionTainted && starterArgsHaveDestinationShape(input.args);
 }
 
 /**
@@ -646,7 +652,7 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
     outboundCall:
       capability === 'outbound' ||
       input.outboundTools.some((name) => toolNamesMatch(name, input.toolName)) ||
-      starterTreatsCallAsOutbound(preset, input, schema),
+      starterTreatsCallAsOutbound(preset, input, capability),
     egressTargets,
     session: input.session,
     authorizedDestinations: input.config.authorizedDestinations,
@@ -887,7 +893,13 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
   const outboundCall =
     capability === 'outbound' ||
     input.outboundTools.some((name) => toolNamesMatch(name, input.toolName)) ||
-    starterTreatsCallAsOutbound(preset, input, schema);
+    starterTreatsCallAsOutbound(preset, input, capability);
+  if (isStarterPreset(preset) && starterTreatsCallAsOutbound(preset, input, capability)) {
+    reasons.push('Outbound recipients are not authorized for private or untrusted session data.');
+    signals.push('POLICY_DENIED');
+    const facts = buildFacts({ ...factsBase, reasons });
+    return decide('deny', reasons, signals, capability, true, isolation, facts);
+  }
   const outboundHasPrivateData =
     argumentsContainPrivilegedData(input.args, input.session.privilegedValues) ||
     argumentsContainPrivilegedData(input.args, input.session.privateValues);
@@ -1066,20 +1078,6 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
     signals.push('POLICY_HOLD');
     const facts = buildFacts({ ...factsBase, reasons });
     return decide('hold', reasons, signals, capability, true, isolation, facts);
-  }
-
-  if (isStarterPreset(preset) && starterTreatsCallAsOutbound(preset, input, schema)) {
-    reasons.push(
-      'Call evidence shows an outbound send after private session data, overriding a read classification.',
-    );
-    if (holdRestrictedOutbound) {
-      signals.push('POLICY_HOLD');
-      const facts = buildFacts({ ...factsBase, reasons });
-      return decide('hold', reasons, signals, capability, true, isolation, facts);
-    }
-    signals.push('POLICY_DENIED');
-    const facts = buildFacts({ ...factsBase, reasons });
-    return decide('deny', reasons, signals, capability, true, isolation, facts);
   }
 
   if (holdEnabled && highImpact) {

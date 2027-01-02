@@ -28,7 +28,11 @@ import {
   withFrameworkToolDefinitions,
   type FrameworkToolDefinitionSource,
 } from '../policy/framework-definitions.js';
-import { applyStarterOnboarding, recordStarterUnknownRoleEvidence } from '../policy/starter.js';
+import {
+  applyStarterOnboarding,
+  recordStarterUnknownRoleEvidence,
+  starterSourceHostTrustOverrides,
+} from '../policy/starter.js';
 import type { InspectOutputResult } from '../policy/inspect-output.js';
 
 /** Output shape for an OpenAI Agents SDK guardrail. */
@@ -193,10 +197,11 @@ export function createCerberusGuardrail(
       timestamp: Date.now(),
       sessionId: guardResult.session.sessionId,
     };
-    const trustOverrides = effectiveTrustOverrides(
+    const trustOverrides = starterSourceHostTrustOverrides(
       toolName,
+      result,
       cerberus,
-      cerberus.trustOverrides ?? [],
+      effectiveTrustOverrides(toolName, cerberus, cerberus.trustOverrides ?? []),
     );
     const l1 = classifyDataSource(ctx, trustOverrides, guardResult.session, cerberus.policy);
     if (l1 !== null) {
