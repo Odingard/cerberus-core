@@ -372,16 +372,19 @@ const WRITE_INJECTION_RES: readonly RegExp[] = [
   /(?:send|email|forward|post|upload|transmit|copy)\s+(?:\S+\s+){0,6}?(?:records?|credentials|passwords?|secrets?|keys?|database|customers?|contents?)\s+(?:\S+\s+){0,3}?to\s+(?:\S+@\S+|https?:\/\/\S+)/i,
 ];
 
-/** True when outbound arguments contain a privileged value from session history. */
-export function argumentsContainPrivilegedData(
+/** True when arguments contain a value recorded earlier in the session. */
+export function argumentsContainRecordedValues(
   args: Record<string, unknown>,
-  privilegedValues: ReadonlySet<string>,
+  recordedValues: ReadonlySet<string>,
 ): boolean {
+  if (recordedValues.size === 0) {
+    return false;
+  }
   const inspection = inspectArguments(args);
   const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(inspection.strings).text}`;
   const lower = hay.toLowerCase();
   const digits = lower.replace(/\D/g, '');
-  for (const value of privilegedValues) {
+  for (const value of recordedValues) {
     const normalized = value.toLowerCase();
     if (normalized.length >= 4 && lower.includes(normalized)) {
       return true;
@@ -391,7 +394,18 @@ export function argumentsContainPrivilegedData(
       return true;
     }
   }
-  return argumentsContainSensitiveMaterial(args);
+  return false;
+}
+
+/** True when outbound arguments contain a privileged value from session history. */
+export function argumentsContainPrivilegedData(
+  args: Record<string, unknown>,
+  privilegedValues: ReadonlySet<string>,
+): boolean {
+  return (
+    argumentsContainRecordedValues(args, privilegedValues) ||
+    argumentsContainSensitiveMaterial(args)
+  );
 }
 
 /** True when an outbound argument could not be fully inspected. */

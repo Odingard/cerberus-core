@@ -67,6 +67,7 @@ import { redactCallArguments } from '../policy/redact.js';
 import { toolNamesMatch } from '../policy/tool-name.js';
 import { recordObservedFetchHosts } from '../policy/url-egress.js';
 import { isLegacyPreset, resolvePreset } from '../policy/defaults.js';
+import { recordStarterUnknownRoleEvidence } from '../policy/starter.js';
 import type { TrustOverride } from '../types/config.js';
 
 export function effectiveTrustOverrides(
@@ -320,6 +321,7 @@ export function interceptToolCall(
     record(tagTokenProvenance(scanCtx, trustOverrides, session, l2Options));
     record(scanInjectionInResult(scanCtx, session, isUntrusted));
     record(detectEncodingInResult(scanCtx, session, isUntrusted));
+    recordStarterUnknownRoleEvidence(scanCtx, session, config);
     return found;
   };
 
@@ -834,6 +836,7 @@ export function interceptToolCall(
       signals.push(injectionSignal);
       recordSignal(session, injectionSignal);
     }
+    recordStarterUnknownRoleEvidence(scanCtx, session, config);
 
     const encodingSignal = detectEncodingInResult(scanCtx, session, isUntrusted);
     if (encodingSignal) {

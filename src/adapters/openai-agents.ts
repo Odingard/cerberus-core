@@ -28,7 +28,7 @@ import {
   withFrameworkToolDefinitions,
   type FrameworkToolDefinitionSource,
 } from '../policy/framework-definitions.js';
-import { applyStarterOnboarding } from '../policy/starter.js';
+import { applyStarterOnboarding, recordStarterUnknownRoleEvidence } from '../policy/starter.js';
 import type { InspectOutputResult } from '../policy/inspect-output.js';
 
 /** Output shape for an OpenAI Agents SDK guardrail. */
@@ -215,6 +215,7 @@ export function createCerberusGuardrail(
     if (injection !== null) {
       recordSignal(guardResult.session, injection);
     }
+    recordStarterUnknownRoleEvidence(ctx, guardResult.session, cerberus);
     return Promise.resolve();
   };
 

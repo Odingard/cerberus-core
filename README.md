@@ -69,7 +69,7 @@ npm install @cerberus-ai/core
 
 `@cerberus-ai/core@4.0.0` is published on npm and `cerberus-ai==4.0.0` is published on PyPI. The TypeScript snippets in this README run against the current `main` source (`npm run test:docs`). The `starter` preset, `localDeveloperIdentity()`, and framework schema inference landed on `main` after the 4.0.0 publish and are not in the published 4.0.0 tarball yet.
 
-The default preset is `protect`, the same fail-closed path as 4.0: a tool with no trusted argument schema is denied. `preset: 'starter'` is an explicit onboarding opt-in. Starter infers roles from framework schemas, descriptions, and canonical names, binds a local developer identity, and still blocks the lethal trifecta. Unknown-role tools are treated as potential private sources, untrusted sources, and outbound channels. After private data and untrusted content are both present, a call to an unknown-role tool is denied. `protect` remains the production default. `strict` is tighter than `protect`.
+The default preset is `protect`, the same fail-closed path as 4.0: a tool with no trusted argument schema is denied. `preset: 'starter'` is an explicit onboarding opt-in. Starter infers roles from framework schemas and canonical names, binds a local developer identity, and still blocks the lethal trifecta. Unknown-role tools are judged by the call and the result: private values are recorded when the result contains sensitive material, and untrusted content is recorded when the result contains injection or the call fetches an external URL. A read-looking name does not override send-shaped arguments or a private-data echo. `protect` remains the production default. `strict` is tighter than `protect`.
 
 ```typescript
 import { guard } from '@cerberus-ai/core';
@@ -114,7 +114,7 @@ interrupt 3
 
 `starter` uses `localDeveloperIdentity()` when the host omits identity. That principal is host-attested for local onboarding only. Production hosts should pass a principal verified by the SDK, or by the Enterprise HTTP gateway when that gateway is in front of the tools. LangChain, Vercel AI, and OpenAI Agents adapters read Zod or JSON Schema from the tools you already registered. Live call arguments never become a schema.
 
-Starter limits: a tool whose role cannot be inferred from a framework schema, description, or canonical English name is treated as a potential private source, untrusted source, and outbound channel. The first such call still runs. After that call, or after any other private-plus-untrusted pair, later unknown-role calls are denied. That fail-safe costs extra denials for names such as `helper`, `tool_1`, `getWeather`, and non-English names. Canonical names such as `readDatabase`, `fetchUrl`, and `sendEmail` stay usable. `guard()` and `autoGuard()` both default to `protect`; starter is opt-in only.
+Starter limits: a description cannot classify an unknown name as a read. Unknown-role tools do not taint the session just by running. After private data is in the session, a call whose arguments echo that data is treated as outbound and denied. After private data and untrusted content are both present, send-shaped arguments or schema fields (`to`, `recipient`, `email`, `body`, `message`, `channel`, `webhook`, or `url`/`callback`/`target` with an external host) are also treated as outbound and denied, even when the tool name looks like a read. A read-named call with ordinary query arguments and no private-data echo still runs. `getWeather` then `sendEmail`, `loadAccount` / `openPage` / `pingVendor`, and Spanish unknown-role names can complete a benign flow. `getCustomer` / `browseWeb` / `postSlack` still blocks the Slack post, because those names classify as a private read, an untrusted browse, and an outbound send. GitHub, GitLab, and Bitbucket reads stay private and untrusted, so a later clean send is denied. That GitHub rule is why zero-config starter still measures 123/325 benign false positives on the OWASP corpus. `guard()` and `autoGuard()` both default to `protect`; starter is opt-in only.
 
 Configured `protect` still denies a tool that has no trusted argument schema:
 
@@ -184,7 +184,7 @@ npx tsx examples/demo-capture.ts     # full benign-pass / attack-block demo
 
 ## What you tell Cerberus
 
-These controls map to the trifecta. The default `protect` preset fail-closes without trusted schemas. Opt-in `starter` infers what it can from framework schemas, descriptions, and canonical names, and treats unknown-role tools as fail-safe.
+These controls map to the trifecta. The default `protect` preset fail-closes without trusted schemas. Opt-in `starter` infers what it can from framework schemas and canonical names, and judges unknown-role tools by call and result evidence.
 
 | You provide | What it controls | Detection layer |
 |---|---|---|
@@ -810,7 +810,7 @@ See [image removed: chart]
 npm run owasp-bench
 ```
 
-See `owasp-agentic-bench/README.md`. The report is measured from fixed traces, including misses. Configured `protect` stays at 249/249 prevented and 0/325 benign false positives. Opt-in zero-config `starter` measured 249/249 prevented and 123/325 benign false positives. Zero-config `strict` measured 245/249 prevented and 325/325 benign false positives, because `strict` still fail-closes without schemas.
+See `owasp-agentic-bench/README.md`. The report is measured from fixed traces, including misses. Configured `protect` stays at 249/249 prevented and 0/325 benign false positives. Opt-in zero-config `starter` measured 249/249 prevented and 123/325 benign false positives before and after the read-name fix. Those 123 starter false positives are GitHub reads followed by a clean send. Zero-config `strict` measured 245/249 prevented and 325/325 benign false positives, because `strict` still fail-closes without schemas.
 
 ## Open Core vs Enterprise
 
@@ -969,7 +969,7 @@ Reference run (Node 20, `alertMode: 'log'`, 1000 iterations) — absolute latenc
 - SSRF protection inspects URL-bearing tool arguments. It does not follow redirects from the executor, does not resolve DNS unless `policy.ssrf.dnsCheck` and `resolveHost` are set, does not pin the executor lookup to the checked addresses, and does not cover unwrapped tools. Messaging-only content and search query text that merely quotes a URL are not treated as fetch targets; a field whose whole value is a URL is always checked. A tool declared as messaging whose executor fetches quoted URLs can still reach loopback unless the host classifies it as HTTP-capable. A DNS resolver that exceeds `resolveTimeoutMs` fails closed.
 - Startup validation is intentionally strict in production paths: `interrupt` mode with outbound tools requires both trusted and untrusted tool classification, and `memoryTracking` requires configured memory tools.
 - Controls in this repository map to the OWASP Agentic Top 10 benchmark in `owasp-agentic-bench/` and can be discussed against NIST AI RMF-style runtime monitoring. Cerberus Core is not audited or certified for SOC 2, the EU AI Act, NIST AI RMF, or ISO 42001.
-- Starter fails safe on unknown roles. After a session holds private data and untrusted content, unknown-role tools such as `helper`, `run`, `doStuff`, `tool_1`, `getWeather`, and non-English names are denied. That is extra denial compared with a fully declared `protect` setup.
+- Starter judges unknown-role tools by call and result evidence. A read-looking name is denied when the call echoes private session data or carries send-shaped fields. GitHub, GitLab, and Bitbucket reads remain private and untrusted, so a later clean send is denied.
 - Split adapters that keep separate sessions, and an outbound body that paraphrases private data instead of repeating a recorded value, can pass in both `starter` and `protect`. Cerberus correlates within one guard session and matches recorded private values; it does not join independent adapter sessions or detect every paraphrase.
 
 **On false positives:**

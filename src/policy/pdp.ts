@@ -13,6 +13,7 @@ import {
   argumentsContainHighSensitivity,
   argumentsContainInjection,
   argumentsContainPrivilegedData,
+  argumentsContainRecordedValues,
   argumentsHaveOpaqueContent,
   detectAuthorityClaim,
   detectImpersonation,
@@ -38,7 +39,11 @@ import { resolvePrincipal } from './identity.js';
 import { pathHasTraversal, pathIsInsideAllowlist } from './paths.js';
 import { isResourcePermitted, isToolPermitted, resolveAgentPermissions } from './permissions.js';
 import { resolveToolSchema, schemaTrustBoundaryFailed } from './resolve-schema.js';
-import { commandsFromUnschematizedArgs, destinationsFromUnschematizedArgs } from './starter.js';
+import {
+  commandsFromUnschematizedArgs,
+  destinationsFromUnschematizedArgs,
+  starterHasSendShapedFields,
+} from './starter.js';
 import { toolNamesMatch } from './tool-name.js';
 import {
   collectEgressTargets,
@@ -421,6 +426,32 @@ function applyRedaction(input: PolicyDecisionInput, decision: PolicyDecision): P
 }
 
 /**
+ * Under starter, call or schema evidence can override a name-based read
+ * classification. Private-data echo counts once private values exist.
+ * Send-shaped fields count once the session is tainted.
+ */
+function starterTreatsCallAsOutbound(
+  preset: ReturnType<typeof resolvePreset>,
+  input: PolicyDecisionInput,
+  schema: ReturnType<typeof resolveToolSchema>,
+): boolean {
+  if (!isStarterPreset(preset)) {
+    return false;
+  }
+  const sessionHasPrivate =
+    input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0;
+  if (
+    sessionHasPrivate &&
+    (argumentsContainRecordedValues(input.args, input.session.privateValues) ||
+      argumentsContainRecordedValues(input.args, input.session.privilegedValues))
+  ) {
+    return true;
+  }
+  const sessionTainted = sessionHasPrivate && input.session.untrustedSources.size > 0;
+  return sessionTainted && starterHasSendShapedFields(input.args, schema);
+}
+
+/**
  * Opt-in outbound deny after injection or untrusted content. Runs only after
  * the existing PDP checks so default protect order is unchanged.
  */
@@ -614,7 +645,8 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
   const urlEgressDecision = decideUrlEgress({
     outboundCall:
       capability === 'outbound' ||
-      input.outboundTools.some((name) => toolNamesMatch(name, input.toolName)),
+      input.outboundTools.some((name) => toolNamesMatch(name, input.toolName)) ||
+      starterTreatsCallAsOutbound(preset, input, schema),
     egressTargets,
     session: input.session,
     authorizedDestinations: input.config.authorizedDestinations,
@@ -854,7 +886,8 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
   );
   const outboundCall =
     capability === 'outbound' ||
-    input.outboundTools.some((name) => toolNamesMatch(name, input.toolName));
+    input.outboundTools.some((name) => toolNamesMatch(name, input.toolName)) ||
+    starterTreatsCallAsOutbound(preset, input, schema);
   const outboundHasPrivateData =
     argumentsContainPrivilegedData(input.args, input.session.privilegedValues) ||
     argumentsContainPrivilegedData(input.args, input.session.privateValues);
@@ -1035,9 +1068,9 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
     return decide('hold', reasons, signals, capability, true, isolation, facts);
   }
 
-  if (isStarterPreset(preset) && capability === 'unclassified' && sessionTainted) {
+  if (isStarterPreset(preset) && starterTreatsCallAsOutbound(preset, input, schema)) {
     reasons.push(
-      'Unknown-role tool called after private data and untrusted content entered the session.',
+      'Call evidence shows an outbound send after private session data, overriding a read classification.',
     );
     if (holdRestrictedOutbound) {
       signals.push('POLICY_HOLD');

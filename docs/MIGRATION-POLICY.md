@@ -12,11 +12,13 @@ published 4.0.0 tarball yet.
 - Every guarded call is decided before the executor runs.
 - The default preset remains `protect` for both `guard()` and `autoGuard()`.
   Unknown tools are held until an owner confirms a capability declaration.
-  Opt-in `preset: 'starter'` infers roles from framework schemas,
-  descriptions, and canonical names, binds `localDeveloperIdentity()` when
-  identity is omitted, and treats unknown-role tools as fail-safe. After
-  private data and untrusted content are both present, unknown-role calls
-  are denied.
+  Opt-in `preset: 'starter'` infers roles from framework schemas and
+  canonical names, binds `localDeveloperIdentity()` when identity is
+  omitted, and judges unknown-role tools by call and result evidence. A
+  description cannot classify an unknown name as a read. After private
+  data is present, arguments that echo that data are treated as outbound.
+  After private data and untrusted content are both present, send-shaped
+  read-named calls are denied.
 - Under `protect`, name inference is advisory only. Use
   `suggestToolCapabilities()` and `confirmToolCapabilities()`.
 - `autoGuard()` defaults to `alertMode: 'interrupt'`.

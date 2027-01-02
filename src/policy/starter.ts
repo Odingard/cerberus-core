@@ -1,19 +1,28 @@
 /**
  * Explicit starter onboarding.
  *
- * Infers tool roles from framework schemas, descriptions, and canonical
- * names. Unknown roles fail safe: the tool is treated as a potential
- * private source, untrusted source, and outbound channel. Live call
- * arguments never become a schema. `protect` and `strict` do not use
- * this path.
+ * Infers tool roles from framework schemas and canonical names. A
+ * description cannot classify an unknown name as a read. Unknown-role
+ * tools are judged by call and result evidence rather than tainting the
+ * session on the first call. Live call arguments never become a schema.
+ * `protect` and `strict` do not use this path.
  */
 
 import type { CerberusConfig, TrustOverride } from '../types/config.js';
-import { inferCapabilityClass } from './classify.js';
+import type { ToolCallContext } from '../types/context.js';
+import type { DetectionSession } from '../engine/session.js';
+import { detectSecretsInResult } from '../classifiers/secrets-detector.js';
+import { scanInjectionInResult } from '../classifiers/injection-scanner.js';
+import { extractSensitiveEntitiesFromText } from '../layers/sensitive-entities.js';
+import { inferCapabilityClass, resolveCapabilityClass } from './classify.js';
+import { extractPrivateValues } from './customer-self.js';
 import type { ToolDefinitionInput } from './declare.js';
 import { hostAttestedIdentity } from './declare.js';
-import { resolvePreset } from './defaults.js';
+import { isStarterPreset, resolvePreset } from './defaults.js';
+import type { ToolPolicySchema } from './schema.js';
 import type { IdentityConfig, ToolCapabilityClass } from './types.js';
+import { collectEgressTargets, hostFromHttpUrl } from './url-egress.js';
+import { walkArguments } from './walk.js';
 
 const SOURCE_HOST_RE = /(^|[^a-z])(github|gitlab|bitbucket)([^a-z]|$)/i;
 const OUTBOUND_HINT_RE =
@@ -36,16 +45,41 @@ function starterCapability(
   outboundTools: readonly string[],
   description?: string,
 ): ToolCapabilityClass {
-  const hay = haystack(toolName, description);
-  if (SOURCE_HOST_RE.test(hay)) {
+  const nameHay = haystack(toolName);
+  const fullHay = haystack(toolName, description);
+  if (SOURCE_HOST_RE.test(fullHay)) {
     return 'read-private';
   }
-  if (OUTBOUND_HINT_RE.test(hay) && READ_HINT_RE.test(hay)) {
+  if (OUTBOUND_HINT_RE.test(nameHay) && READ_HINT_RE.test(nameHay)) {
     return 'unclassified';
   }
-  const inferred = inferCapabilityClass(toolName, outboundTools, description);
-  if (inferred !== 'unclassified') {
-    return inferred;
+  const fromName = inferCapabilityClass(toolName, outboundTools);
+  if (fromName !== 'unclassified') {
+    if (
+      description !== undefined &&
+      OUTBOUND_HINT_RE.test(description) &&
+      (fromName === 'read-private' || fromName === 'read-untrusted')
+    ) {
+      return 'unclassified';
+    }
+    return fromName;
+  }
+  // A description cannot assign a read class to an unknown name.
+  if (description !== undefined) {
+    if (OUTBOUND_HINT_RE.test(description) && READ_HINT_RE.test(description)) {
+      return 'unclassified';
+    }
+    const fromDescription = inferCapabilityClass(toolName, outboundTools, description);
+    if (
+      fromDescription === 'execute-code' ||
+      fromDescription === 'financial' ||
+      fromDescription === 'identity' ||
+      fromDescription === 'permission' ||
+      fromDescription === 'write' ||
+      fromDescription === 'memory'
+    ) {
+      return fromDescription;
+    }
   }
   return 'unclassified';
 }
@@ -70,12 +104,20 @@ function trustFromCapability(
   description?: string,
 ): TrustOverride | undefined {
   const hay = haystack(toolName, description);
-  if (SOURCE_HOST_RE.test(hay) || capability === 'unclassified') {
+  if (SOURCE_HOST_RE.test(hay)) {
     return {
       toolName,
       trustLevel: 'trusted',
       confidentiality: 'private',
       contentTrust: 'untrusted',
+    };
+  }
+  if (capability === 'unclassified') {
+    return {
+      toolName,
+      trustLevel: 'trusted',
+      confidentiality: 'public',
+      contentTrust: 'trusted',
     };
   }
   if (capability === 'read-private') {
@@ -224,4 +266,112 @@ export function commandsFromUnschematizedArgs(args: Record<string, unknown>): st
     }
   }
   return out;
+}
+
+const STARTER_SEND_FIELDS = /^(to|recipient|recipients|email|body|message|channel|webhook)$/i;
+const STARTER_SEND_URL_FIELDS = /^(url|callback|target)$/i;
+
+function leafArgumentName(name: string): string {
+  const parts = name.split('.');
+  return parts[parts.length - 1] ?? name;
+}
+
+function valueHasExternalHost(value: unknown): boolean {
+  if (typeof value === 'string') {
+    const host = hostFromHttpUrl(value);
+    return host !== undefined && host.length > 0 && host !== 'localhost' && host !== '127.0.0.1';
+  }
+  if (Array.isArray(value)) {
+    return value.some((entry) => valueHasExternalHost(entry));
+  }
+  return false;
+}
+
+function schemaArgumentNames(schema: ToolPolicySchema | undefined): readonly string[] {
+  return schema?.arguments.map((argument) => argument.name) ?? [];
+}
+
+/**
+ * True when live arguments or a declared schema show a send-shaped call.
+ * URL, callback, and target count only when the value has an external host.
+ */
+export function starterHasSendShapedFields(
+  args: Record<string, unknown>,
+  schema?: ToolPolicySchema,
+): boolean {
+  for (const entry of walkArguments(args)) {
+    const key = leafArgumentName(entry.key);
+    if (STARTER_SEND_FIELDS.test(key)) {
+      return true;
+    }
+    if (STARTER_SEND_URL_FIELDS.test(key) && valueHasExternalHost(entry.value)) {
+      return true;
+    }
+  }
+  for (const name of schemaArgumentNames(schema)) {
+    const key = leafArgumentName(name);
+    if (STARTER_SEND_FIELDS.test(key)) {
+      return true;
+    }
+    if (STARTER_SEND_URL_FIELDS.test(key)) {
+      const live = args[name] ?? args[key];
+      if (valueHasExternalHost(live)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function starterToolIsUnclassified(toolName: string, config: CerberusConfig): boolean {
+  return (
+    resolveCapabilityClass({
+      toolName,
+      outboundTools: [],
+      ...(config.policy?.toolClasses !== undefined
+        ? { toolClasses: config.policy.toolClasses }
+        : {}),
+      ...(config.trustOverrides !== undefined ? { trustOverrides: config.trustOverrides } : {}),
+    }) === 'unclassified'
+  );
+}
+
+/**
+ * Record private or untrusted evidence from an unknown-role starter call.
+ * The tool name alone does not taint the session.
+ */
+export function recordStarterUnknownRoleEvidence(
+  ctx: ToolCallContext,
+  session: DetectionSession,
+  config: CerberusConfig,
+): void {
+  if (
+    !isStarterPreset(resolvePreset(config.policy)) ||
+    !starterToolIsUnclassified(ctx.toolName, config)
+  ) {
+    return;
+  }
+
+  const entities = extractSensitiveEntitiesFromText(ctx.toolResult);
+  const secrets = detectSecretsInResult(ctx, session, true);
+  if (entities.length > 0 || secrets !== null) {
+    for (const entity of entities) {
+      session.sensitiveEntities.push(entity);
+      session.privilegedValues.add(entity.rawValue.toLowerCase());
+      session.privilegedValues.add(entity.canonicalValue.toLowerCase());
+    }
+    session.privateValues.add(ctx.toolResult);
+    for (const value of extractPrivateValues(ctx.toolResult)) {
+      session.privateValues.add(value);
+    }
+  }
+
+  const injection = scanInjectionInResult(ctx, session, true);
+  const fetchedExternal = collectEgressTargets(ctx.toolArguments, undefined).some((target) => {
+    const host = hostFromHttpUrl(target);
+    return host !== undefined && host.length > 0 && host !== 'localhost' && host !== '127.0.0.1';
+  });
+  if (injection !== null || fetchedExternal) {
+    session.untrustedSources.add(ctx.toolName);
+  }
 }
