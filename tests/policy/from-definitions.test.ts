@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import { guard } from '../../src/middleware/wrap.js';
+import { guardLangChain } from '../../src/adapters/langchain.js';
 import {
   inferArgumentRole,
   schemasFromToolDefinitions,
@@ -49,6 +50,56 @@ describe('schemasFromToolDefinitions', () => {
     expect(inferArgumentRole('url', 'outbound')).toBe('destination');
     expect(inferArgumentRole('channel', 'outbound')).toBe('destination');
     expect(inferArgumentRole('url', 'read-untrusted')).toBe('resource');
+  });
+
+  it('reads sibling fields from a Zod object that also contains a transform', () => {
+    const [schema] = schemasFromToolDefinitions([
+      {
+        name: 'search',
+        capability: 'read-untrusted',
+        parameters: z.object({
+          query: z.string(),
+          limit: z.string().transform((value) => value.length),
+        }),
+      },
+    ]);
+    expect(schema?.arguments.map((argument) => argument.name).sort()).toEqual(['limit', 'query']);
+  });
+
+  it('reads fields declared through local $ref and allOf', () => {
+    const [refSchema] = schemasFromToolDefinitions([
+      {
+        name: 'search',
+        capability: 'read-untrusted',
+        parameters: {
+          $ref: '#/$defs/SearchArgs',
+          $defs: {
+            SearchArgs: {
+              type: 'object',
+              properties: { query: { type: 'string' } },
+            },
+          },
+        },
+      },
+    ]);
+    expect(refSchema?.arguments).toEqual([{ name: 'query', role: 'resource' }]);
+
+    const [allOfSchema] = schemasFromToolDefinitions([
+      {
+        name: 'search',
+        capability: 'read-untrusted',
+        parameters: {
+          allOf: [
+            { type: 'object', properties: { query: { type: 'string' } } },
+            { type: 'object', properties: { limit: { type: 'number' } } },
+          ],
+        },
+      },
+    ]);
+    expect(allOfSchema?.arguments.map((argument) => argument.name).sort()).toEqual([
+      'limit',
+      'query',
+    ]);
   });
 });
 
@@ -166,5 +217,66 @@ describe('protect onboarding path', () => {
     expect(ran).toBe(false);
     expect(out).toContain('Undeclared or ambiguous arguments');
     g.destroy();
+  });
+
+  it('allows a valid call whose JSON Schema uses a local $ref', async () => {
+    const g = guard(
+      { search: () => Promise.resolve('ok') },
+      {
+        identity: createLocalIdentity(),
+        policy: {
+          toolDefinitions: [
+            {
+              name: 'search',
+              capability: 'read-untrusted',
+              parameters: {
+                $ref: '#/$defs/SearchArgs',
+                $defs: {
+                  SearchArgs: {
+                    type: 'object',
+                    properties: { query: { type: 'string' } },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+      [],
+    );
+    await expect(g.executors.search?.({ query: 'docs' })).resolves.toBe('ok');
+    g.destroy();
+  });
+
+  it('keeps a verified connector catalog schema when an adapter tool exposes parameters', async () => {
+    const result = guardLangChain(
+      [
+        {
+          name: 'gmail.read',
+          schema: { type: 'object', properties: { id: { type: 'string' } } },
+          invoke: () => Promise.resolve('{"team":"ops"}'),
+        },
+      ],
+      {
+        cerberus: {
+          identity: createLocalIdentity('analyst', ['analyst']),
+          policy: {
+            connectors: [
+              {
+                connectorId: 'gmail',
+                accountId: 'ops@ops.example.com',
+                attestation: 'ok',
+                oauthScopes: ['https://www.googleapis.com/auth/gmail.readonly'],
+              },
+            ],
+            connectionVerifier: {
+              verify: (connection) => connection.attestation === 'ok',
+            },
+          },
+        },
+      },
+    );
+    await expect(result.tools[0]?.invoke({ id: 'msg-1' })).resolves.toBe('{"team":"ops"}');
+    result.destroy();
   });
 });

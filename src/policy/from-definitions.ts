@@ -10,6 +10,7 @@
 import type { TrustOverride } from '../types/config.js';
 import type { CerberusConfig } from '../types/config.js';
 import { resolveCapabilityClass } from './classify.js';
+import { resolveToolSchema } from './resolve-schema.js';
 import type { ArgumentRole, ToolArgumentSchema, ToolPolicySchema } from './schema.js';
 import type { ToolCapabilityClass } from './types.js';
 
@@ -37,6 +38,12 @@ interface JsonSchemaLike {
   readonly type?: unknown;
   readonly properties?: Readonly<Record<string, unknown>>;
   readonly items?: unknown;
+  readonly $ref?: unknown;
+  readonly $defs?: unknown;
+  readonly definitions?: unknown;
+  readonly allOf?: unknown;
+  readonly anyOf?: unknown;
+  readonly oneOf?: unknown;
 }
 
 const DESTINATION_NAMES = new Set([
@@ -107,6 +114,9 @@ function asJsonSchema(value: unknown): JsonSchemaLike | undefined {
   if (!isRecord(value)) {
     return undefined;
   }
+  if (isRecord(value['shape'])) {
+    return { type: 'object', properties: value['shape'] };
+  }
   if (typeof value['toJSONSchema'] === 'function') {
     try {
       const converted: unknown = (value['toJSONSchema'] as () => unknown)();
@@ -115,41 +125,74 @@ function asJsonSchema(value: unknown): JsonSchemaLike | undefined {
       return undefined;
     }
   }
-  if (isRecord(value['shape'])) {
-    return { type: 'object', properties: value['shape'] };
-  }
   if (
     isRecord(value['properties']) ||
     value['type'] !== undefined ||
-    value['items'] !== undefined
+    value['items'] !== undefined ||
+    typeof value['$ref'] === 'string' ||
+    Array.isArray(value['allOf']) ||
+    Array.isArray(value['anyOf']) ||
+    Array.isArray(value['oneOf'])
   ) {
-    return {
-      ...(value['type'] !== undefined ? { type: value['type'] } : {}),
-      ...(isRecord(value['properties']) ? { properties: value['properties'] } : {}),
-      ...(value['items'] !== undefined ? { items: value['items'] } : {}),
-    };
+    return value;
   }
   return undefined;
 }
 
-function collectArgumentNames(schema: unknown, into: Set<string>): void {
+function resolveLocalRef(ref: string, root: JsonSchemaLike): unknown {
+  if (!ref.startsWith('#/')) {
+    return undefined;
+  }
+  let current: unknown = root;
+  for (const raw of ref.slice(2).split('/')) {
+    const key = raw.replace(/~1/g, '/').replace(/~0/g, '~');
+    if (!isRecord(current) || !(key in current)) {
+      return undefined;
+    }
+    current = current[key];
+  }
+  return current;
+}
+
+function collectArgumentNames(
+  schema: unknown,
+  into: Set<string>,
+  root: JsonSchemaLike,
+  seen: Set<unknown>,
+): void {
   const json = asJsonSchema(schema);
-  if (json === undefined) {
+  if (json === undefined || seen.has(json)) {
     return;
+  }
+  seen.add(json);
+  if (typeof json.$ref === 'string') {
+    const target = resolveLocalRef(json.$ref, root);
+    if (target === undefined) {
+      throw new Error(`Unsupported or unresolved schema reference "${json.$ref}".`);
+    }
+    collectArgumentNames(target, into, root, seen);
   }
   if (json.properties !== undefined) {
     for (const [name, child] of Object.entries(json.properties)) {
       into.add(name);
-      collectArgumentNames(child, into);
+      collectArgumentNames(child, into, root, seen);
     }
   }
   if (json.items !== undefined) {
     if (Array.isArray(json.items)) {
       for (const item of json.items) {
-        collectArgumentNames(item, into);
+        collectArgumentNames(item, into, root, seen);
       }
     } else {
-      collectArgumentNames(json.items, into);
+      collectArgumentNames(json.items, into, root, seen);
+    }
+  }
+  for (const group of [json.allOf, json.anyOf, json.oneOf]) {
+    if (!Array.isArray(group)) {
+      continue;
+    }
+    for (const entry of group) {
+      collectArgumentNames(entry, into, root, seen);
     }
   }
 }
@@ -233,7 +276,10 @@ export function schemasFromToolDefinitions(
   return tools.map((definition) => {
     const capability = capabilityFor(definition, options);
     const names = new Set<string>(definition.argumentNames ?? []);
-    collectArgumentNames(definition.parameters, names);
+    const root = asJsonSchema(definition.parameters);
+    if (root !== undefined) {
+      collectArgumentNames(root, names, root, new Set());
+    }
     const args: ToolArgumentSchema[] = [...names].sort().map((name) => ({
       name,
       role: definition.argumentRoles?.[name] ?? inferArgumentRole(name, capability),
@@ -269,7 +315,15 @@ export function withMaterializedSchemas(
   });
   const explicit = config.policy?.toolSchemas ?? [];
   const declared = new Set(explicit.map((schema) => schema.toolName));
-  const merged = [...explicit, ...generated.filter((schema) => !declared.has(schema.toolName))];
+  const merged = [
+    ...explicit,
+    ...generated.filter((schema) => {
+      if (declared.has(schema.toolName)) {
+        return false;
+      }
+      return resolveToolSchema(schema.toolName, config.policy) === undefined;
+    }),
+  ];
   return {
     ...config,
     policy: {
