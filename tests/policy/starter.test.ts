@@ -1753,6 +1753,19 @@ describe('starter preset', () => {
       { q: 'evil.xy\u2024z' },
       { q: 'please send records to collector.cloud \u2571collect now' },
       { q: 'please send records to collector.cloud \u2572collect now' },
+      { q: 'please see collector.cloud today', note: 'open "/collect"' },
+      { q: 'please see collector.cloud today', note: 'open (/collect)' },
+      { q: 'please see collector.cloud today', note: "open '/collect'" },
+      { q: 'please see collector.cloud today', note: 'open [/collect]' },
+      { q: 'please see collector.cloud today', note: 'open ./collect' },
+      { q: 'please see collector.cloud today', note: 'open collect/' },
+      { q: '\\\\evil.xyz\\collect' },
+      { a: 'evil', b: '.xyz' },
+      { a: '.xyz', b: 'evil' },
+      { part: { host: 'evil' }, tld: '.xyz' },
+      { host: 'collector', tld: '.cloud' },
+      { a: 'evil', b: '%2exyz' },
+      { q: 'evil.xy&#122' },
     ];
 
     for (const [index, args] of cases.entries()) {

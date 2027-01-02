@@ -319,7 +319,7 @@ function hostTokenIsPathSegment(text: string, index: number): boolean {
   if (index === 0 || (text[index - 1] !== '/' && text[index - 1] !== '\\')) {
     return false;
   }
-  if (index >= 2 && text[index - 2] === '/') {
+  if (index >= 2 && (text[index - 2] === '/' || text[index - 2] === '\\')) {
     return false;
   }
   return !text.slice(0, index).includes('://');
@@ -386,7 +386,7 @@ const DESTINATION_HOST_KEY_RE =
 const MAX_FLAT_LEAVES = 64;
 const MAX_JOIN_LEAVES = 16;
 const ORDINARY_ENGLISH_RE = /\b(?:the|a|an|check|look|meet|see|use|word|product|matrix|noon)\b/i;
-const JOIN_LEAF_RE = /^[\p{L}\p{N}](?:[\p{L}\p{N}.-]*[\p{L}\p{N}.])?$/u;
+const JOIN_LEAF_RE = /^(?=.*[\p{L}\p{N}])[\p{L}\p{N}.-]+$/u;
 const WORD_LIKE_GTLDS = new Set([
   'app',
   'shop',
@@ -408,11 +408,11 @@ function decodeHtmlEntities(text: string): string {
   return text
     .replace(/&period;/gi, '.')
     .replace(/&commat;/gi, '@')
-    .replace(/&#x([0-9a-f]+);/gi, (_match, hex: string) => {
+    .replace(/&#x([0-9a-f]+);?/gi, (_match, hex: string) => {
       const code = Number.parseInt(hex, 16);
       return Number.isFinite(code) ? String.fromCodePoint(code) : '';
     })
-    .replace(/&#(\d+);/g, (_match, dec: string) => {
+    .replace(/&#(\d+);?/g, (_match, dec: string) => {
       const code = Number.parseInt(dec, 10);
       return Number.isFinite(code) ? String.fromCodePoint(code) : '';
     });
@@ -527,9 +527,12 @@ function proseWordHost(
   index: number,
   allowProseExemption: boolean,
 ): boolean {
+  const prefix = text.slice(Math.max(0, index - 2), index);
   if (
     !allowProseExemption ||
     urlContextPresent(text) ||
+    prefix === '\\\\' ||
+    prefix === '//' ||
     !proseBoundaryAllowsExemption(text, index, host)
   ) {
     return false;
@@ -648,7 +651,7 @@ function joinSiblingRun(run: readonly string[], mask: number): string {
   for (let i = 0; i < run.length - 1; i += 1) {
     joined += ((mask & (1 << i)) !== 0 ? '.' : '') + (run[i + 1] ?? '');
   }
-  return joined;
+  return joined.replace(/\.{2,}/g, '.');
 }
 
 function orderedJoinForms(leaves: readonly string[]): string[] {
@@ -826,8 +829,12 @@ function canonicalizeSiblingLeaf(leaf: string): string {
 }
 
 function tokenStartsWithPathMarker(token: string): boolean {
-  const first = token[0] ?? '';
-  return first === '/' || first === '\\' || first === '?' || first === '#';
+  return (
+    token.startsWith('./') ||
+    token.startsWith('../') ||
+    token.startsWith('?') ||
+    token.startsWith('#')
+  );
 }
 
 function siblingCouldFormPathOrQuery(leaf: string): boolean {
@@ -841,6 +848,9 @@ function siblingCouldFormPathOrQuery(leaf: string): boolean {
   }
   if (canonical.length === 0) {
     return false;
+  }
+  if (canonical.includes('/') || canonical.includes('\\')) {
+    return true;
   }
   if (!UNICODE_SPACE_RE.test(canonical)) {
     return true;

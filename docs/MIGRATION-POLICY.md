@@ -21,11 +21,10 @@ published 4.0.0 tarball yet.
   call is allowed only when argument values are free of destination-shaped
   content and private-data echo. A source-host result that says the repo
   is public is untrusted and public; a private or unknown result stays
-  private and untrusted. The only whitespace sibling that stays a starter
-  limit is a leaf with internal whitespace and no path-marker token, such
-  as `path: 'col lect'` or `path: 'col\u00a0lect'`. A sibling token that
-  starts with `/`, `\`, `?`, or `#` cancels the prose exemption.
-  `protect` denies the whitespace-only forms.
+  private and untrusted. The only sibling leaf that stays a starter limit
+  is one like `col lect`: internal whitespace, no slash or backslash, and
+  no token starting with `?`, `#`, `./`, or `../`. `protect` denies that
+  form.
 - Under `protect`, name inference is advisory only. Use
   `suggestToolCapabilities()` and `confirmToolCapabilities()`.
 - `autoGuard()` defaults to `alertMode: 'interrupt'`.
