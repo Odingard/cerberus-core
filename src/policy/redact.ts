@@ -107,8 +107,20 @@ interface NormalizedText {
   readonly origin: readonly number[];
 }
 
+function isAscii(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    if (value.charCodeAt(index) > 127) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** NFKC plus Unicode decimal digits mapped to ASCII, with original indexes. */
 export function normalizeForDetection(value: string): NormalizedText {
+  if (isAscii(value)) {
+    return { text: value, origin: [] };
+  }
   const origin: number[] = [];
   let text = '';
   for (let index = 0; index < value.length;) {
@@ -136,7 +148,10 @@ function mapSpanToOriginal(
   start: number,
   end: number,
 ): { start: number; end: number } {
-  if (normalized.origin.length === 0 || start >= normalized.origin.length) {
+  if (normalized.origin.length === 0) {
+    return { start, end };
+  }
+  if (start >= normalized.origin.length) {
     return { start: original.length, end: original.length };
   }
   const origStart = normalized.origin[start] ?? 0;
@@ -147,7 +162,7 @@ function mapSpanToOriginal(
 }
 
 function digitsOnly(value: string): string {
-  return normalizeForDetection(value).text.replace(/\D/g, '');
+  return (isAscii(value) ? value : normalizeForDetection(value).text).replace(/\D/g, '');
 }
 
 function enabledEntities(config: RedactionConfig | undefined): ReadonlySet<RedactableEntityType> {
@@ -346,6 +361,16 @@ function namedTypesIn(text: string): ReadonlySet<RedactableEntityType> {
 }
 
 function sessionMatchExempt(raw: string, types: ReadonlySet<RedactableEntityType>): boolean {
+  if (
+    types.has('ssn') &&
+    types.has('card_number') &&
+    types.has('email') &&
+    types.has('phone') &&
+    types.has('iban') &&
+    types.has('secret')
+  ) {
+    return false;
+  }
   const named = namedTypesIn(raw);
   if (named.size === 0) {
     return false;
@@ -361,13 +386,16 @@ function collectSessionSpans(
 ): void {
   const normalized = normalizeForDetection(text);
   const lower = normalized.text.toLowerCase();
+  const hayDigits = digitsOnly(normalized.text);
   const values = new Set<string>([
     ...session.privateValues,
     ...session.privilegedValues,
     ...session.detectedSecrets,
   ]);
   for (const value of values) {
-    const needle = normalizeForDetection(value).text.trim().toLowerCase();
+    const needle = (isAscii(value) ? value : normalizeForDetection(value).text)
+      .trim()
+      .toLowerCase();
     if (needle.length < 4) {
       continue;
     }
@@ -386,7 +414,6 @@ function collectSessionSpans(
     }
     const digits = digitsOnly(needle);
     if (digits.length >= 9) {
-      const hayDigits = digitsOnly(normalized.text);
       if (hayDigits.includes(digits)) {
         const formatted = new RegExp(digits.split('').join('\\D*'), 'g');
         let match = formatted.exec(normalized.text);

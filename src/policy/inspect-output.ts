@@ -287,7 +287,9 @@ export function inspectOutput(
     return '[link removed]';
   });
 
-  cleaned = stripResidualPrivateFragments(cleaned, session);
+  if (findings.length > 0) {
+    cleaned = stripResidualPrivateFragments(cleaned, session);
+  }
 
   return { text: cleaned, findings };
 }
