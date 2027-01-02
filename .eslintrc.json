@@ -33,5 +33,5 @@
       }
     }
   ],
-  "ignorePatterns": ["dist/", "node_modules/", "*.js"]
+  "ignorePatterns": ["dist/", "node_modules/", "*.js", "tests/discover/fixtures/"]
 }

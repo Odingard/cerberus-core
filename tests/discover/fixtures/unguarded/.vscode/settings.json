@@ -1,0 +1,10 @@
+{
+  "mcp": {
+    "servers": {
+      "vscode-memory": {
+        "command": "npx",
+        "args": ["-y", "memory-mcp"]
+      }
+    }
+  }
+}
