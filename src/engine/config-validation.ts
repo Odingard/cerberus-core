@@ -167,6 +167,27 @@ export function validateCerberusConfig(
 
   validateRuntimeLimits(config.policy?.limits);
 
+  if (config.policy?.redaction !== undefined) {
+    const redaction = config.policy.redaction;
+    if (redaction.enabled !== undefined && typeof redaction.enabled !== 'boolean') {
+      throw new Error('[Cerberus Config] "policy.redaction.enabled" must be a boolean.');
+    }
+    const allowedTypes = new Set([
+      'ssn',
+      'card_number',
+      'email',
+      'phone',
+      'iban',
+      'secret',
+      'session_private',
+    ]);
+    for (const type of redaction.entities ?? []) {
+      if (!allowedTypes.has(type)) {
+        throw new Error(`[Cerberus Config] Unknown redaction entity type "${String(type)}".`);
+      }
+    }
+  }
+
   if (config.confirmedContacts !== undefined) {
     if (
       !Array.isArray(config.confirmedContacts) ||

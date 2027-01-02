@@ -20,6 +20,7 @@ import type { CoverageReport } from '../engine/coverage.js';
 import { guard } from '../middleware/wrap.js';
 import type { MemoryGuardOptions } from '../middleware/wrap.js';
 import { withFrameworkToolDefinitions } from '../policy/framework-definitions.js';
+import type { InspectOutputResult } from '../policy/inspect-output.js';
 
 /**
  * Minimal structural interface for a Vercel AI SDK tool.
@@ -73,6 +74,8 @@ export interface VercelAIGuardResult {
    * deployment checks.
    */
   readonly coverage: CoverageReport;
+  /** Inspect the agent's final answer against this session. */
+  readonly inspectOutput: (text: string) => InspectOutputResult;
 }
 
 /**
@@ -147,5 +150,6 @@ export function guardVercelAI(
     coverage: guardResult.coverage,
     ...(guardResult.graph ? { graph: guardResult.graph } : {}),
     ...(guardResult.ledger ? { ledger: guardResult.ledger } : {}),
+    inspectOutput: guardResult.inspectOutput,
   };
 }

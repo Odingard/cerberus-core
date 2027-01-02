@@ -20,11 +20,13 @@ export interface ToolExecutionOutcome {
   /** Stage where Cerberus made the decision. */
   readonly phase: ToolExecutionPhase;
   /** PDP effect when the pre-execution policy ran. */
-  readonly policyEffect?: 'allow' | 'deny' | 'hold';
+  readonly policyEffect?: 'allow' | 'deny' | 'hold' | 'redact';
   /** Whether the call was held for human approval. */
   readonly held?: boolean;
   /** Human-readable policy reason when the call was denied or held. */
   readonly reason?: string;
+  /** Masked entity type and path. Present when {@link policyEffect} is `redact`. */
+  readonly redactions?: readonly import('../policy/types.js').RedactionRecord[];
 }
 
 /** Format a stable blocked-tool message for string-based integrations. */

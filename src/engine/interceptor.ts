@@ -187,6 +187,7 @@ export function interceptToolCall(
       readonly effect: PolicyDecision['effect'];
       readonly held: boolean;
       readonly reason?: string;
+      readonly redactions?: PolicyDecision['redactions'];
     },
     withhold = true,
   ): ToolExecutionOutcome => {
@@ -212,6 +213,7 @@ export function interceptToolCall(
       phase,
       ...(policy !== undefined ? { policyEffect: policy.effect, held: policy.held } : {}),
       ...(policy?.reason !== undefined ? { reason: policy.reason } : {}),
+      ...(policy?.redactions !== undefined ? { redactions: policy.redactions } : {}),
     };
     onExecutionOutcome?.(outcome);
 
@@ -537,6 +539,7 @@ export function interceptToolCall(
       let releasedByApproval = policyGate.releasedByApproval;
 
       let executionArgs = policyGate.executionArgs;
+      const inspectArgs = (): Record<string, unknown> => executionArgs;
       if (
         !policyGate.releasedByApproval &&
         shouldHoldForApproval(config.approval, wouldInterrupt, isOutboundTool)
@@ -599,7 +602,8 @@ export function interceptToolCall(
       const result = await collectToolResult(rawResult, config);
       recordObservedFetchHosts(session, executionArgs, resolveToolSchema(toolName, config.policy));
 
-      const responseSignals = inspectResponse({ ...ctx, toolResult: result });
+      const executedCtx = { ...ctx, toolArguments: inspectArgs() };
+      const responseSignals = inspectResponse({ ...executedCtx, toolResult: result });
       if (releasedByApproval) {
         if (responseSignals.length > 0) {
           signals.push(...responseSignals);
@@ -609,11 +613,25 @@ export function interceptToolCall(
           assessment.action === 'interrupt'
             ? { ...assessment, action: 'alert' as const }
             : assessment;
-        finalizeAssessment(releasedAssessment, turnId, startMs, signals, true, 'post-execution');
+        finalizeAssessment(releasedAssessment, turnId, startMs, signals, true, 'post-execution', {
+          effect: policyGate.decision.effect,
+          held: policyGate.held,
+          reason: policyGate.decision.reasons.join(' '),
+          ...(policyGate.decision.redactions !== undefined
+            ? { redactions: policyGate.decision.redactions }
+            : {}),
+        });
         return result;
       }
       if (responseSignals.length === 0) {
-        finalizeAssessment(assessment, turnId, startMs, signals, true, 'preflight');
+        finalizeAssessment(assessment, turnId, startMs, signals, true, 'preflight', {
+          effect: policyGate.decision.effect,
+          held: policyGate.held,
+          reason: policyGate.decision.reasons.join(' '),
+          ...(policyGate.decision.redactions !== undefined
+            ? { redactions: policyGate.decision.redactions }
+            : {}),
+        });
         return result;
       }
       signals.push(...responseSignals);
@@ -629,7 +647,14 @@ export function interceptToolCall(
         signals,
         true,
         'post-execution',
-        undefined,
+        {
+          effect: policyGate.decision.effect,
+          held: policyGate.held,
+          reason: policyGate.decision.reasons.join(' '),
+          ...(policyGate.decision.redactions !== undefined
+            ? { redactions: policyGate.decision.redactions }
+            : {}),
+        },
         !(isOutboundTool && !isLegacyPreset(resolvePreset(config.policy))),
       );
       if (outcome.blocked) {
@@ -686,7 +711,7 @@ export function interceptToolCall(
       turnId,
       sessionId: session.sessionId,
       toolName,
-      toolArguments: args,
+      toolArguments: policyGate.executionArgs,
       toolResult: result,
       timestamp: Date.now(),
       origin,
@@ -914,7 +939,14 @@ export function interceptToolCall(
       signals,
       true,
       'post-execution',
-      undefined,
+      {
+        effect: policyGate.decision.effect,
+        held: policyGate.held,
+        reason: policyGate.decision.reasons.join(' '),
+        ...(policyGate.decision.redactions !== undefined
+          ? { redactions: policyGate.decision.redactions }
+          : {}),
+      },
       !(isOutboundTool && !isLegacyPreset(resolvePreset(config.policy))),
     );
 

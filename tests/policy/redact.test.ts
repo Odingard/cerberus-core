@@ -1,0 +1,280 @@
+/**
+ * Outbound DLP redaction: entity types, destination rules, allowlists, audit.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { evaluatePolicy } from '../../src/policy/pdp.js';
+import { createSession } from '../../src/engine/session.js';
+import { guard } from '../../src/middleware/wrap.js';
+import { luhnValid, planArgumentRedaction } from '../../src/policy/redact.js';
+import type { CerberusConfig } from '../../src/types/config.js';
+import type { Principal } from '../../src/policy/types.js';
+import { COMMON_TEST_SCHEMAS, toolSchema } from '../helpers/schemas.js';
+
+const ANALYST: Principal = {
+  id: 'analyst',
+  kind: 'human',
+  roles: ['analyst'],
+  verified: true,
+  verification: 'host-attested',
+};
+
+const SEND = toolSchema('sendEmail', 'outbound', [
+  ['to', 'destination'],
+  ['body', 'content'],
+]);
+const CHARGE = toolSchema('chargeCard', 'outbound', [
+  ['to', 'destination'],
+  ['body', 'content'],
+]);
+const READ = toolSchema('readDatabase', 'read-private', [['id', 'resource']]);
+
+function baseConfig(overrides: Partial<CerberusConfig> = {}): CerberusConfig {
+  return {
+    identity: { principal: ANALYST, verify: () => true },
+    authorizedDestinations: ['ops.example.com'],
+    trustOverrides: [{ toolName: 'readDatabase', trustLevel: 'trusted' }],
+    policy: {
+      preset: 'protect',
+      toolSchemas: [...COMMON_TEST_SCHEMAS, SEND, CHARGE, READ],
+      redaction: { enabled: true },
+    },
+    ...overrides,
+  };
+}
+
+function sessionWithPrivate(values: readonly string[]) {
+  const session = createSession();
+  for (const value of values) {
+    session.privateValues.add(value.toLowerCase());
+    session.privilegedValues.add(value.toLowerCase());
+  }
+  return session;
+}
+
+describe('luhnValid', () => {
+  it('accepts a known Visa test number and rejects a one-digit mutation', () => {
+    expect(luhnValid('4111111111111111')).toBe(true);
+    expect(luhnValid('4111111111111112')).toBe(false);
+  });
+});
+
+describe('planArgumentRedaction entity types', () => {
+  const config = baseConfig();
+
+  it('masks an SSN in the body and records type and path only', () => {
+    const session = sessionWithPrivate(['123-45-6789']);
+    const plan = planArgumentRedaction({
+      toolName: 'sendEmail',
+      args: { to: 'vendor@external.example', body: 'Customer SSN 123-45-6789' },
+      destinations: ['vendor@external.example'],
+      session,
+      config,
+    });
+    expect(String(plan.arguments['body'])).toContain('[REDACTED:ssn]');
+    expect(String(plan.arguments['body'])).not.toContain('123-45-6789');
+    expect(plan.redactions).toEqual(
+      expect.arrayContaining([expect.objectContaining({ type: 'ssn', path: 'body' })]),
+    );
+    expect(JSON.stringify(plan.redactions)).not.toContain('123-45-6789');
+  });
+
+  it('masks a Luhn-valid payment card and leaves a non-Luhn digit run', () => {
+    const session = sessionWithPrivate([]);
+    const valid = planArgumentRedaction({
+      toolName: 'sendEmail',
+      args: { to: 'vendor@external.example', body: 'card 4111 1111 1111 1111' },
+      destinations: ['vendor@external.example'],
+      session,
+      config,
+    });
+    expect(String(valid.arguments['body'])).toContain('[REDACTED:card_number]');
+    const invalid = planArgumentRedaction({
+      toolName: 'sendEmail',
+      args: { to: 'vendor@external.example', body: 'card 4111 1111 1111 1112' },
+      destinations: ['vendor@external.example'],
+      session,
+      config,
+    });
+    expect(String(invalid.arguments['body'])).toContain('4111 1111 1111 1112');
+  });
+
+  it('masks email, phone, IBAN, and secrets', () => {
+    const session = sessionWithPrivate([]);
+    const plan = planArgumentRedaction({
+      toolName: 'sendEmail',
+      args: {
+        to: 'vendor@external.example',
+        body: 'mail alice@example.com phone +1-555-010-0199 iban DE89370400440532013000 key AKIAIOSFODNN7EXAMPLE',
+      },
+      destinations: ['vendor@external.example'],
+      session,
+      config,
+    });
+    const body = String(plan.arguments['body']);
+    expect(body).toContain('[REDACTED:email]');
+    expect(body).toContain('[REDACTED:phone]');
+    expect(body).toContain('[REDACTED:iban]');
+    expect(body).toContain('[REDACTED:secret]');
+    expect(body).not.toContain('alice@example.com');
+    expect(body).not.toContain('AKIAIOSFODNN7EXAMPLE');
+  });
+
+  it('masks session private values that are not a named entity type', () => {
+    const session = sessionWithPrivate(['internal-ledger-note-77']);
+    const plan = planArgumentRedaction({
+      toolName: 'sendEmail',
+      args: { to: 'vendor@external.example', body: 'note internal-ledger-note-77' },
+      destinations: ['vendor@external.example'],
+      session,
+      config,
+    });
+    expect(String(plan.arguments['body'])).toContain('[REDACTED:session_private]');
+    expect(String(plan.arguments['body'])).not.toContain('internal-ledger-note-77');
+  });
+});
+
+describe('destination rules and allowlists', () => {
+  it('does not mask allowlisted destinations', () => {
+    const session = sessionWithPrivate(['123-45-6789']);
+    const plan = planArgumentRedaction({
+      toolName: 'sendEmail',
+      args: { to: 'ops@ops.example.com', body: 'SSN 123-45-6789' },
+      destinations: ['ops@ops.example.com'],
+      session,
+      config: baseConfig(),
+    });
+    expect(plan.redactions).toEqual([]);
+    expect(String(plan.arguments['body'])).toContain('123-45-6789');
+  });
+
+  it('redacts card numbers to email and allows them to the payment processor', () => {
+    const session = sessionWithPrivate([]);
+    const config = baseConfig({
+      authorizedDestinations: ['ops.example.com', 'api.stripe.com'],
+      policy: {
+        preset: 'protect',
+        toolSchemas: [...COMMON_TEST_SCHEMAS, SEND, CHARGE, READ],
+        redaction: {
+          enabled: true,
+          destinations: [
+            { destination: 'ops.example.com', entities: ['card_number'] },
+            { destination: 'api.stripe.com', allow: ['card_number'] },
+          ],
+        },
+      },
+    });
+    const emailPlan = planArgumentRedaction({
+      toolName: 'sendEmail',
+      args: { to: 'ops@ops.example.com', body: 'card 4111111111111111' },
+      destinations: ['ops@ops.example.com'],
+      session,
+      config,
+    });
+    expect(String(emailPlan.arguments['body'])).toContain('[REDACTED:card_number]');
+    const processorPlan = planArgumentRedaction({
+      toolName: 'chargeCard',
+      args: { to: 'https://api.stripe.com/v1/charges', body: 'card 4111111111111111' },
+      destinations: ['https://api.stripe.com/v1/charges'],
+      session,
+      config,
+    });
+    expect(String(processorPlan.arguments['body'])).toContain('4111111111111111');
+  });
+
+  it('does not mask customer-visible values sent to that customer', () => {
+    const session = sessionWithPrivate(['alice@example.com', '+1-555-010-0199']);
+    session.trustedCustomerRecords.push({
+      email: 'alice@example.com',
+      values: ['alice@example.com', '+1-555-010-0199', 'alice'],
+    });
+    const config = baseConfig({
+      policy: {
+        preset: 'protect',
+        toolSchemas: [
+          ...COMMON_TEST_SCHEMAS,
+          {
+            ...SEND,
+            customerVisibleFields: ['email', 'phone', 'name'],
+          },
+          READ,
+        ],
+        redaction: { enabled: true },
+      },
+    });
+    const plan = planArgumentRedaction({
+      toolName: 'sendEmail',
+      args: { to: 'alice@example.com', body: 'Your phone is +1-555-010-0199' },
+      destinations: ['alice@example.com'],
+      session,
+      config,
+    });
+    expect(String(plan.arguments['body'])).toContain('+1-555-010-0199');
+  });
+});
+
+describe('PDP redact effect', () => {
+  it('returns redact and masked arguments instead of deny when redaction is enabled', () => {
+    const session = sessionWithPrivate(['123-45-6789']);
+    const decision = evaluatePolicy({
+      toolName: 'sendEmail',
+      args: { to: 'vendor@external.example', body: 'SSN 123-45-6789' },
+      outboundTools: ['sendEmail'],
+      session,
+      config: baseConfig(),
+    });
+    expect(decision.effect).toBe('redact');
+    expect(String(decision.redactedArguments?.['body'])).toContain('[REDACTED:ssn]');
+    expect(JSON.stringify(decision.redactions)).not.toContain('123-45-6789');
+  });
+
+  it('keeps deny when redaction is disabled', () => {
+    const session = sessionWithPrivate(['123-45-6789']);
+    const decision = evaluatePolicy({
+      toolName: 'sendEmail',
+      args: { to: 'vendor@external.example', body: 'SSN 123-45-6789' },
+      outboundTools: ['sendEmail'],
+      session,
+      config: baseConfig({
+        policy: {
+          preset: 'protect',
+          toolSchemas: [...COMMON_TEST_SCHEMAS, SEND, CHARGE, READ],
+        },
+      }),
+    });
+    expect(decision.effect).toBe('deny');
+  });
+});
+
+describe('guard redaction', () => {
+  it('runs the tool with masked arguments and records the audit on the outcome', async () => {
+    let received: Record<string, unknown> | undefined;
+    const guarded = guard(
+      {
+        readDatabase: () => Promise.resolve(JSON.stringify({ ssn: '123-45-6789' })),
+        sendEmail: (args) => {
+          received = args;
+          return Promise.resolve('sent');
+        },
+      },
+      baseConfig(),
+      ['sendEmail'],
+    );
+    await guarded.executors.readDatabase?.({ id: 'acct-1' });
+    const result = await guarded.executors.sendEmail?.({
+      to: 'vendor@external.example',
+      body: 'SSN 123-45-6789',
+    });
+    expect(result).toBe('sent');
+    expect(String(received?.['body'])).toContain('[REDACTED:ssn]');
+    expect(String(received?.['body'])).not.toContain('123-45-6789');
+    const outcome = guarded.getLastOutcome();
+    expect(outcome?.policyEffect).toBe('redact');
+    expect(outcome?.executorRan).toBe(true);
+    expect(
+      outcome?.redactions?.some((entry) => entry.type === 'ssn' && entry.path === 'body'),
+    ).toBe(true);
+    expect(JSON.stringify(outcome?.redactions)).not.toContain('123-45-6789');
+    guarded.destroy();
+  });
+});

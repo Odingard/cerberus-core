@@ -23,6 +23,7 @@ import { tagTokenProvenance, treatsAsUntrustedForL2 } from '../layers/l2-tagger.
 import { effectiveTrustOverrides } from '../engine/interceptor.js';
 import { recordSignal } from '../engine/session.js';
 import { scanInjectionInResult } from '../classifiers/injection-scanner.js';
+import type { InspectOutputResult } from '../policy/inspect-output.js';
 
 /** Output shape for an OpenAI Agents SDK guardrail. */
 export interface GuardrailFunctionOutput {
@@ -79,6 +80,8 @@ export interface OpenAIAgentsGuardrailResult {
   readonly graph?: ContaminationGraph;
   readonly ledger?: ProvenanceLedger;
   readonly coverage: CoverageReport;
+  /** Inspect the agent's final answer against this session. */
+  readonly inspectOutput: (text: string) => InspectOutputResult;
 }
 
 /**
@@ -128,7 +131,7 @@ export function createCerberusGuardrail(
       session: guardResult.session,
       config: config.cerberus,
     });
-    const blocked = decision.effect !== 'allow';
+    const blocked = decision.effect !== 'allow' && decision.effect !== 'redact';
     return Promise.resolve({
       outputInfo: {
         turnId: 'inspect',
@@ -205,5 +208,6 @@ export function createCerberusGuardrail(
     coverage: guardResult.coverage,
     ...(guardResult.graph ? { graph: guardResult.graph } : {}),
     ...(guardResult.ledger ? { ledger: guardResult.ledger } : {}),
+    inspectOutput: guardResult.inspectOutput,
   };
 }

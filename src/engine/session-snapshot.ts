@@ -526,6 +526,14 @@ const DetectionSignalCoreSchema = z.discriminatedUnion('signal', [
     detail: z.string(),
     timestamp: z.number(),
   }),
+  z.strictObject({
+    layer: z.literal('POLICY'),
+    signal: z.literal('POLICY_REDACTED'),
+    turnId: z.string(),
+    toolName: z.string(),
+    detail: z.string(),
+    timestamp: z.number(),
+  }),
 ]);
 
 const DetectionSignalSchema = z.intersection(
@@ -552,8 +560,17 @@ const ToolExecutionOutcomeSchema = z.strictObject({
   blocked: z.boolean(),
   executorRan: z.boolean(),
   phase: z.enum(['preflight', 'post-execution', 'context-window']),
-  policyEffect: z.enum(['allow', 'deny', 'hold']).optional(),
+  policyEffect: z.enum(['allow', 'deny', 'hold', 'redact']).optional(),
   held: z.boolean().optional(),
+  reason: z.string().optional(),
+  redactions: z
+    .array(
+      z.strictObject({
+        type: z.enum(['ssn', 'card_number', 'email', 'phone', 'iban', 'secret', 'session_private']),
+        path: z.string(),
+      }),
+    )
+    .optional(),
 });
 
 const IntelligenceIncidentEnvelopeSchema = z.strictObject({

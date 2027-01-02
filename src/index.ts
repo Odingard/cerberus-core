@@ -71,6 +71,20 @@ export {
 } from './engine/approval.js';
 
 export { evaluatePolicy } from './policy/pdp.js';
+export { inspectOutput } from './policy/inspect-output.js';
+export type {
+  InspectOutputFinding,
+  InspectOutputResult,
+  InspectOutputSession,
+  InspectOutputOptions,
+} from './policy/inspect-output.js';
+export {
+  DEFAULT_REDACTABLE_ENTITIES,
+  luhnValid,
+  planArgumentRedaction,
+  redactArguments,
+} from './policy/redact.js';
+export type { RedactionPlan } from './policy/redact.js';
 export { resolvePrincipal, PROCESS_LOCAL_PRINCIPAL } from './policy/identity.js';
 export {
   isPermissionSubset,
@@ -104,6 +118,10 @@ export {
 export type {
   ToolCapabilityClass,
   PolicyEffect,
+  RedactableEntityType,
+  RedactionRecord,
+  DestinationRedactionRule,
+  RedactionConfig,
   PolicyPreset,
   Principal,
   AgentPermissions,
