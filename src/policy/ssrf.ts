@@ -18,14 +18,6 @@ const URL_ARG_KEY_RE =
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 const NETWORK_SCHEME_RE =
   /^(?:https?|wss?|ftps?|file|gopher|dict|data|javascript|vbscript|mailto):/i;
-const SCHEME_AUTHORITY_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
-const FILE_URL_RE = /^file:(?:\/\/|\/|\\)/i;
-const LENIENT_NETWORK_URL_RE = /^(?:https?|wss?|ftps?):(?:[\\/]{1,2}|[^\s\\/])/i;
-const DATA_URL_RE = /^data:[^\s]/i;
-const MAILTO_URL_RE = /^mailto:[^\s@]+@[^\s@]+/i;
-const NETWORK_SCHEME_PAYLOAD_RE =
-  /^(?:https?|wss?|ftps?|file|gopher|dict|javascript|vbscript|mailto):[^\s]/i;
-const MEMORY_TOOL_RE = /(?:^|[\s._-])(?:read|write)?memory(?:$|[\s._-])/i;
 const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'data:']);
 const FETCH_TOOL_RE =
   /(?:http|fetch|request|webhook|curl|browse|navigate|url|download|proxy|get[_-]?url|open[_-]?url)/i;
@@ -39,8 +31,7 @@ const LOCALHOST_NAMES = new Set([
   'ip6-localhost',
   'ip6-loopback',
 ]);
-const EMBEDDED_URL_RE =
-  /(?:(?:https?|wss?|ftps?):(?:[\\/]{1,2}[^\s"'<>]*|[^\s/"'\\:<>][^\s"'<>]*)|file:(?:\/\/|\/|\\)[^\s"'<>]*|(?:gopher|dict):\/\/[^\s"'<>]*|\/\/[^\s"'<>]+)/gi;
+const EMBEDDED_URL_RE = /(?:(?:https?|wss?|ftps?|file|gopher|dict):[^\s"'<>]*|\/\/[^\s"'<>]+)/gi;
 const MAX_DECODE_ROUNDS = 3;
 
 export interface SsrfInspection {
@@ -55,7 +46,7 @@ interface ParsedTarget {
   readonly host?: string;
 }
 
-type ToolScanMode = 'all' | 'messaging' | 'search' | 'memory';
+type ToolScanMode = 'all' | 'messaging' | 'search';
 
 function ssrfConfig(config: CerberusConfig): SsrfConfig | undefined {
   return config.policy?.ssrf;
@@ -386,62 +377,100 @@ export function hostIsPrivateOrReserved(host: string): boolean {
 }
 
 /**
- * True when a value is a real URL: scheme://authority, a protocol-relative
- * host, a WHATWG-lenient http(s)/ws/ftp form with a host, a file URL with a
- * slash, a data:/mailto: URL, or a known network scheme with a payload.
- * A bare "word:" in prose or code is not a URL.
+ * WHATWG basic URL parser preprocessing: strip leading and trailing C0
+ * controls and spaces, then remove every ASCII tab, LF, and CR.
  */
-function looksLikeRealUrl(value: string): boolean {
-  const trimmed = value.trim();
-  if (trimmed.length === 0) {
+function preprocessWhatwgUrl(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) <= 0x20) {
+    start += 1;
+  }
+  while (end > start && value.charCodeAt(end - 1) <= 0x20) {
+    end -= 1;
+  }
+  let out = '';
+  for (let index = start; index < end; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code !== 0x09 && code !== 0x0a && code !== 0x0d) {
+      out += value[index] ?? '';
+    }
+  }
+  return out;
+}
+
+function urlHasHostOrPath(value: string): boolean {
+  try {
+    const prepared = preprocessWhatwgUrl(value);
+    const url = prepared.startsWith('//')
+      ? new URL(prepared, 'http://invalid.invalid')
+      : new URL(prepared);
+    if (url.hostname.length > 0) {
+      return true;
+    }
+    return url.pathname.length > 0 && url.pathname !== '/';
+  } catch {
     return false;
   }
-  if (trimmed.startsWith('//') && trimmed.length > 2) {
-    return true;
+}
+
+/**
+ * After WHATWG preprocessing, skip a candidate whose scheme is followed by
+ * nothing, a space plus a word, a quote, a comma or parenthesis, or the end
+ * of the string, and which does not parse as a URL with a host or path.
+ */
+function isBareSchemeExemption(value: string): boolean {
+  const prepared = preprocessWhatwgUrl(value);
+  const match = /^([a-z][a-z0-9+.-]*):(.*)$/iu.exec(prepared);
+  if (match === null) {
+    return false;
   }
-  return (
-    SCHEME_AUTHORITY_RE.test(trimmed) ||
-    FILE_URL_RE.test(trimmed) ||
-    LENIENT_NETWORK_URL_RE.test(trimmed) ||
-    DATA_URL_RE.test(trimmed) ||
-    MAILTO_URL_RE.test(trimmed) ||
-    NETWORK_SCHEME_PAYLOAD_RE.test(trimmed)
-  );
+  const rest = match[2] ?? '';
+  const bareShape = rest.length === 0 || /^\s+\S/u.test(rest) || /^["'`,()]/u.test(rest);
+  if (!bareShape) {
+    return false;
+  }
+  // Prose such as "File: typescript.js" is coerced by WHATWG into a path.
+  // A real URL body after the scheme is not a bare token.
+  if (urlHasHostOrPath(prepared) && !/^\s+\S/u.test(rest) && rest.length > 0) {
+    return false;
+  }
+  return true;
 }
 
 function schemeOf(value: string): string | undefined {
-  const trimmed = value.trim();
-  if (!looksLikeRealUrl(trimmed)) {
+  const prepared = preprocessWhatwgUrl(value);
+  if (isBareSchemeExemption(prepared)) {
     return undefined;
   }
-  if (trimmed.startsWith('//')) {
+  if (prepared.startsWith('//')) {
     return 'http:';
   }
-  const match = NETWORK_SCHEME_RE.exec(trimmed) ?? SCHEME_RE.exec(trimmed);
+  const match = NETWORK_SCHEME_RE.exec(prepared) ?? SCHEME_RE.exec(prepared);
   if (match === null) {
     return undefined;
   }
   const scheme = match[0].toLowerCase();
-  return NETWORK_SCHEME_RE.test(trimmed) ? scheme : undefined;
+  return NETWORK_SCHEME_RE.test(prepared) ? scheme : undefined;
 }
 
 function parseWhatwgUrl(value: string): URL | undefined {
-  const trimmed = value.trim();
+  const prepared = preprocessWhatwgUrl(value);
   try {
-    if (trimmed.startsWith('//')) {
-      return new URL(trimmed, 'http://invalid.invalid');
+    if (prepared.startsWith('//')) {
+      return new URL(prepared, 'http://invalid.invalid');
     }
-    if (schemeOf(trimmed) === undefined) {
+    if (schemeOf(prepared) === undefined) {
       return undefined;
     }
-    return new URL(trimmed);
+    return new URL(prepared);
   } catch {
     return undefined;
   }
 }
 
 function extractManualUrl(value: string): ParsedTarget | undefined {
-  const decoded = decodeRepeated(value.trim());
+  const decoded = decodeRepeated(preprocessWhatwgUrl(value));
   const scheme = schemeOf(decoded);
   if (scheme === undefined) {
     return undefined;
@@ -491,29 +520,32 @@ function looksLikeBareHostname(value: string): boolean {
 }
 
 function parseTarget(value: string): ParsedTarget {
-  const trimmed = value.trim();
-  if (!hasUrlLikeMarker(trimmed) && !trimmed.startsWith('//')) {
-    if (looksLikeBareHostname(trimmed)) {
-      return { raw: value, host: trimmed };
+  const prepared = preprocessWhatwgUrl(value);
+  if (isBareSchemeExemption(prepared) || isBareSchemeExemption(decodeRepeated(prepared))) {
+    return { raw: value };
+  }
+  if (!hasUrlLikeMarker(prepared) && !prepared.startsWith('//')) {
+    if (looksLikeBareHostname(prepared)) {
+      return { raw: value, host: prepared };
     }
     return { raw: value };
   }
-  const decoded = decodeRepeated(trimmed);
-  for (const candidate of [trimmed, decoded]) {
+  const decoded = decodeRepeated(prepared);
+  for (const candidate of [prepared, decoded, preprocessWhatwgUrl(decoded)]) {
     const url = parseWhatwgUrl(candidate);
     if (url !== undefined) {
       return parsedFromWhatwg(value, url);
     }
   }
   const urlLike =
-    looksLikeRealUrl(trimmed) ||
-    looksLikeRealUrl(decoded) ||
-    schemeOf(trimmed) !== undefined ||
+    schemeOf(prepared) !== undefined ||
     schemeOf(decoded) !== undefined ||
-    looksLikeUrl(trimmed) ||
-    looksLikeUrl(decoded);
+    looksLikeUrl(prepared) ||
+    looksLikeUrl(decoded) ||
+    prepared.startsWith('//') ||
+    decoded.startsWith('//');
   if (urlLike) {
-    const manual = extractManualUrl(decoded) ?? extractManualUrl(trimmed);
+    const manual = extractManualUrl(decoded) ?? extractManualUrl(prepared);
     if (manual !== undefined) {
       return manual;
     }
@@ -522,7 +554,7 @@ function parseTarget(value: string): ParsedTarget {
   if (email?.[1] !== undefined) {
     return { raw: value, host: email[1] };
   }
-  return { raw: value, host: trimmed };
+  return { raw: value, host: prepared };
 }
 
 function looksLikeEncodedIpv4Literal(host: string): boolean {
@@ -549,22 +581,24 @@ function looksLikeHostLiteral(value: string): boolean {
 }
 
 function looksLikeUrlBearing(value: string): boolean {
-  const trimmed = value.trim();
-  if (trimmed.length === 0) {
+  const prepared = preprocessWhatwgUrl(value);
+  if (prepared.length === 0) {
     return false;
   }
-  if (hasUrlLikeMarker(trimmed) || trimmed.startsWith('//')) {
+  if (isBareSchemeExemption(prepared)) {
+    return looksLikeHostLiteral(prepared);
+  }
+  if (hasUrlLikeMarker(prepared) || prepared.startsWith('//')) {
     if (
-      looksLikeRealUrl(trimmed) ||
-      looksLikeRealUrl(decodeRepeated(trimmed)) ||
-      looksLikeUrl(trimmed) ||
-      schemeOf(trimmed) !== undefined ||
-      schemeOf(decodeRepeated(trimmed)) !== undefined
+      prepared.startsWith('//') ||
+      looksLikeUrl(prepared) ||
+      schemeOf(prepared) !== undefined ||
+      schemeOf(decodeRepeated(prepared)) !== undefined
     ) {
       return true;
     }
   }
-  return looksLikeHostLiteral(trimmed);
+  return looksLikeHostLiteral(prepared);
 }
 
 function toolIdentity(toolName: string | undefined, schema: ToolPolicySchema | undefined): string {
@@ -630,8 +664,6 @@ function toolScanMode(
     mode = 'messaging';
   } else if (SEARCH_TOOL_RE.test(toolIdentity(toolName, schema))) {
     mode = 'search';
-  } else if (capability === 'memory' || MEMORY_TOOL_RE.test(toolIdentity(toolName, schema))) {
-    mode = 'memory';
   } else {
     mode = 'all';
   }
@@ -660,12 +692,37 @@ function looksLikeDnsHostname(host: string): boolean {
   );
 }
 
+function isIncompleteFileSnippet(value: string): boolean {
+  const prepared = preprocessWhatwgUrl(value);
+  if (!/^file:/iu.test(prepared)) {
+    return false;
+  }
+  try {
+    const url = new URL(prepared);
+    const hostOk = url.hostname.length > 0 && /^[a-z0-9.-]+$/iu.test(url.hostname);
+    const pathOk = url.pathname.length > 1;
+    return !hostOk && !pathOk;
+  } catch {
+    return true;
+  }
+}
+
 function extractEmbeddedUrls(text: string, out: string[]): void {
-  if (!text.includes(':') && !text.includes('//')) {
+  if (!text.includes(':') && !text.includes('//') && !/[\t\n\r]/u.test(text)) {
     return;
   }
-  for (const match of text.matchAll(EMBEDDED_URL_RE)) {
-    pushUnique(out, match[0] ?? '');
+  for (const source of [text, preprocessWhatwgUrl(text)]) {
+    for (const match of source.matchAll(EMBEDDED_URL_RE)) {
+      const candidate = match[0] ?? '';
+      if (
+        candidate.length === 0 ||
+        isBareSchemeExemption(candidate) ||
+        (candidate !== text && isIncompleteFileSnippet(candidate))
+      ) {
+        continue;
+      }
+      pushUnique(out, candidate);
+    }
   }
 }
 
@@ -680,7 +737,6 @@ export function collectSsrfTargets(
   const scanMode = toolScanMode(toolName, schema, capability);
   const scanAll = scanMode === 'all';
   const messaging = scanMode === 'messaging';
-  const memory = scanMode === 'memory';
   if (schema !== undefined) {
     for (const destination of destinationsFromSchema(args, schema)) {
       if (looksLikeNetworkDestination(destination)) {
@@ -706,23 +762,6 @@ export function collectSsrfTargets(
       !urlLooking &&
       (role === 'content' || role === 'amount' || role === 'identity' || role === 'permission')
     ) {
-      continue;
-    }
-    // Memory writes store arbitrary text. Inspect a field only when the whole
-    // value is a real URL or the argument is destination-typed.
-    if (memory && !scanAll) {
-      if (
-        role === 'destination' ||
-        URL_ARG_KEY_RE.test(key) ||
-        looksLikeRealUrl(entry.value) ||
-        looksLikeHostLiteral(entry.value.trim()) ||
-        looksLikeEmail(entry.value)
-      ) {
-        pushUnique(found, entry.value);
-        if (looksLikeRealUrl(entry.value)) {
-          extractEmbeddedUrls(entry.value, found);
-        }
-      }
       continue;
     }
     if (scanAll) {
@@ -755,12 +794,11 @@ function inspectLiteralTarget(
   target: string,
   allowlist: readonly string[] | undefined,
 ): SsrfInspection {
+  if (isBareSchemeExemption(target) || isBareSchemeExemption(decodeRepeated(target))) {
+    return { blocked: false };
+  }
   const parsed = parseTarget(target);
-  if (
-    parsed.scheme !== undefined &&
-    looksLikeRealUrl(target) &&
-    !ALLOWED_SCHEMES.has(parsed.scheme)
-  ) {
+  if (parsed.scheme !== undefined && !ALLOWED_SCHEMES.has(parsed.scheme)) {
     return {
       blocked: true,
       target,
@@ -772,7 +810,7 @@ function inspectLiteralTarget(
   }
   const host = parsed.host;
   if (host === undefined || host.length === 0) {
-    if (parsed.scheme === 'file:' && looksLikeRealUrl(target)) {
+    if (parsed.scheme === 'file:') {
       return {
         blocked: true,
         target,

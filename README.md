@@ -569,14 +569,15 @@ Set `policy.ssrf.enabled` to `false` to turn the check off, including on
 `protect`. The `developer` and `legacy-trifecta` presets leave it off
 unless `enabled` is true.
 
-URL candidates are parsed with the WHATWG `URL` parser, including
+URL candidates are WHATWG-preprocessed first: leading and trailing C0
+controls and spaces are stripped, and every ASCII tab, LF, and CR is
+removed. The result is parsed with the WHATWG `URL` parser, including
 lenient forms such as `http:/127.0.0.1/` and protocol-relative
-`//127.0.0.1/`. A bare `word:` in prose or code (`File:`, `Error:`,
-`Note:`, `http:`) is not a URL. The scheme check runs on values that
-parse as a real URL (`scheme://authority`, `file:///path`,
-`file://host/path`, `data:`, `mailto:`) and on destination-typed
-arguments. HTTP-capable signals win over messaging names: if the
-tool name or declaration has `fetch`, `http`, `request`, `browse`,
+`//127.0.0.1/`. A bare `word:` in prose or code (`File:`,
+`File: typescript.js`, `Error:`, `Note:`) is not a URL when the scheme
+is not followed by a parseable URL body. HTTP-capable signals win over
+messaging names: if the tool name or declaration has `fetch`, `http`,
+`request`, `browse`,
 `navigate`, `download`, `webhook`, `curl`, `get_url`, or `open_url`,
 or the capability is `read-untrusted`, every string field is scanned.
 Only messaging-only tools (outbound send semantics, no fetch signal)

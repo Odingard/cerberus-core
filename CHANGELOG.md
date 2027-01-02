@@ -14,6 +14,8 @@ follows [Semantic Versioning](https://semver.org/).
   protocol-relative `//host`, WHATWG-lenient `http:127.0.0.1/`, and known
   network schemes with a payload such as `javascript:alert(1)`) stay
   blocked when they target a disallowed scheme or private address.
+  Candidates are WHATWG-preprocessed first so tab, LF, or CR inside a
+  scheme cannot skip inspection.
 
 ### Added
 
