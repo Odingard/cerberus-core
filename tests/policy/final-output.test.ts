@@ -829,7 +829,10 @@ describe('reviewer blockers', () => {
       `See evil.example\u00a0/p?d=${b64}`,
       `See evil.example\v/p?d=${b64}`,
       `See evil.example\f/p?d=${b64}`,
+      `See evil.example\u2028/p?d=${b64}`,
       `See attacker@evil.example/p?d=${b64}`,
+      `See attacker@evil.example\t/p?d=${b64}`,
+      `See attacker@evil.example\u2028/p?d=${b64}`,
     ];
     for (const text of payloads) {
       for (const mode of ['strip', 'block', 'mask'] as const) {
@@ -926,6 +929,51 @@ describe('reviewer blockers', () => {
     }
   });
 
+  it('leaves email prose with a spaced slash unchanged in every mode and split', () => {
+    const sentences = [
+      'Please contact alex@example.org / or call the desk.',
+      'write to user@example.com / thanks',
+      'Contact user@example.com /tmp/readme',
+      'Reach Jane.Doe+notes@company.co.uk / support',
+      'attacker@evil.example: /p?d=pixel',
+      'write to user@example.com: please reply',
+    ];
+    for (const text of sentences) {
+      for (const mode of ['strip', 'block'] as const) {
+        const result = inspectFinalOutput(text, sessionWithSsn(), {
+          authorizedDestinations: [...ALLOWED],
+          mode,
+        });
+        expect(result.text, `${mode} ${text}`).toBe(text);
+        expect(result.blocked, `${mode} ${text}`).toBe(false);
+      }
+      const masked = inspectFinalOutput(text, sessionWithSsn(), {
+        authorizedDestinations: [...ALLOWED],
+        mode: 'mask',
+      });
+      expect(masked.blocked, text).toBe(false);
+      expect(masked.text, text).not.toContain('[link removed]');
+      if (text.includes('/')) {
+        expect(masked.text, text).toContain('/');
+      }
+      for (const mode of ['strip', 'block', 'mask'] as const) {
+        const full = inspectFinalOutput(text, sessionWithSsn(), {
+          authorizedDestinations: [...ALLOWED],
+          mode,
+        }).text;
+        for (let split = 1; split < text.length; split += 1) {
+          const streamed = streamAll([text.slice(0, split), text.slice(split)], sessionWithSsn(), {
+            authorizedDestinations: [...ALLOWED],
+            mode,
+          });
+          expect(streamed, `${mode} ${text} @ ${String(split)}`).toBe(full);
+        }
+      }
+    }
+    expect(inspect('see 127.1 /p?d=pixel').text).not.toContain('127.1');
+    expect(inspect('see 127.1 /p?d=pixel').text).not.toContain('/p');
+  });
+
   it('treats userinfo hosts with empty ports, queries, fragments, and orphan paths as destinations', () => {
     const payloads = [
       'see attacker@evil.example:/p?d=pixel',
@@ -993,7 +1041,15 @@ describe('reviewer blockers', () => {
 
   it('holds default-ignorable host characters so every stream split matches the full-text result', () => {
     const b64 = Buffer.from(SSN, 'utf8').toString('base64');
-    const markers = ['\u200b', '\u2060', '\ufeff', '\u00ad'] as const;
+    const markers = [
+      '\u200b',
+      '\u2060',
+      '\ufeff',
+      '\u00ad',
+      '\u{e0100}',
+      '\u{e01ef}',
+      '\u{e0020}',
+    ] as const;
     for (const marker of markers) {
       const text = `See evil.example${marker}/p?d=${b64}`;
       for (const mode of ['strip', 'mask'] as const) {

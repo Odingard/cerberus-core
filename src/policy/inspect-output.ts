@@ -468,20 +468,35 @@ function isOrphanGap(char: string | undefined): boolean {
     char === '\r' ||
     char === '\v' ||
     char === '\f' ||
-    char === '\u00a0'
+    char === '\u00a0' ||
+    char === '\u2028' ||
+    char === '\u2029'
   );
 }
 
-function orphanPathEnd(text: string, from: number): number {
+function isEmailOrphanGap(char: string | undefined): boolean {
+  return (
+    char === '\t' ||
+    char === '\n' ||
+    char === '\r' ||
+    char === '\f' ||
+    char === '\v' ||
+    char === '\u2028' ||
+    char === '\u2029'
+  );
+}
+
+function orphanPathEnd(text: string, from: number, emailHost: boolean): number {
+  const gap = emailHost ? isEmailOrphanGap : isOrphanGap;
   let index = from;
-  while (index < text.length && isOrphanGap(text[index])) {
+  while (index < text.length && gap(text[index])) {
     index += 1;
   }
   const start = text[index];
   if (start !== '/' && start !== '?' && start !== '#') {
     return from;
   }
-  while (index < text.length && !isOrphanGap(text[index])) {
+  while (index < text.length && !gap(text[index])) {
     index += 1;
   }
   return index;
@@ -513,7 +528,11 @@ function rewriteSpans(
     }
     findings.push(finding);
     parts.push(text.slice(cursor, span.start), placeholderFor(span));
-    cursor = orphanPathEnd(text, span.end);
+    cursor = orphanPathEnd(
+      text,
+      span.end,
+      span.urls.some((url) => url.includes('@')) || span.url.includes('@'),
+    );
   }
   parts.push(text.slice(cursor));
   return { text: parts.join(''), findings };

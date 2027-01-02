@@ -156,7 +156,22 @@ function isWs(char: string | undefined): boolean {
     char === '\r' ||
     char === '\f' ||
     char === '\v' ||
-    char === '\u00a0'
+    char === '\u00a0' ||
+    char === '\u2028' ||
+    char === '\u2029'
+  );
+}
+
+/** Tab, CR, LF, FF, VT, and line/paragraph separators. Ordinary spaces stay prose after an email. */
+function isEmailOrphanGap(char: string | undefined): boolean {
+  return (
+    char === '\t' ||
+    char === '\n' ||
+    char === '\r' ||
+    char === '\f' ||
+    char === '\v' ||
+    char === '\u2028' ||
+    char === '\u2029'
   );
 }
 
@@ -1211,16 +1226,20 @@ function bareUserinfoHost(raw: string): boolean {
   return hostLooksLikeDestination(parts.host, true) || isBarePublicHost(parts.host);
 }
 
-function orphanDestinationEnd(text: string, from: number): number {
+function orphanDestinationEnd(
+  text: string,
+  from: number,
+  gap: (char: string | undefined) => boolean = isWs,
+): number {
   let index = from;
-  while (index < text.length && isWs(text[index])) {
+  while (index < text.length && gap(text[index])) {
     index += 1;
   }
   const start = text[index];
   if (start !== '/' && start !== '?' && start !== '#') {
     return from;
   }
-  while (index < text.length && !isWs(text[index])) {
+  while (index < text.length && !gap(text[index])) {
     index += 1;
   }
   return index;
@@ -1253,12 +1272,15 @@ function parseBareUrls(text: string, spans: FinalOutputSpan[]): void {
         scannedUntil = tokenEnd;
       }
       const token = maybeHost ? text.slice(index, tokenEnd) : '';
-      const pathEnd = maybeHost ? orphanDestinationEnd(text, tokenEnd) : index;
+      const emailHost = token.includes('@') && bareUserinfoHost(token);
+      const pathEnd = maybeHost
+        ? orphanDestinationEnd(text, tokenEnd, emailHost ? isEmailOrphanGap : isWs)
+        : index;
       if (
         maybeHost &&
         tokenEnd > index &&
         pathEnd > tokenEnd &&
-        (bareIpv4Token(token) || (token.includes('@') && bareUserinfoHost(token)))
+        (bareIpv4Token(token) || emailHost)
       ) {
         pushSpan(spans, {
           start: index,
@@ -1335,12 +1357,45 @@ function lastUnclosed(text: string, open: string, close: string): number {
   return closeAt < openAt ? openAt : -1;
 }
 
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+function previousCodePointStart(text: string, end: number): number {
+  if (end <= 0) {
+    return 0;
+  }
+  const last = text.charCodeAt(end - 1);
+  if (isLowSurrogate(last) && end >= 2 && isHighSurrogate(text.charCodeAt(end - 2))) {
+    return end - 2;
+  }
+  return end - 1;
+}
+
+function isDefaultIgnorableSlice(text: string, start: number, end: number): boolean {
+  const code = text.codePointAt(start);
+  if (code === undefined || start >= end) {
+    return false;
+  }
+  const width = code > 0xffff ? 2 : 1;
+  if (start + width !== end) {
+    return false;
+  }
+  return /\p{Default_Ignorable_Code_Point}/u.test(String.fromCodePoint(code));
+}
+
 function stripTrailingDefaultIgnorables(text: string): string {
   let end = text.length;
+  if (end > 0 && isHighSurrogate(text.charCodeAt(end - 1))) {
+    end -= 1;
+  }
   while (end > 0) {
-    const last = text.charCodeAt(end - 1);
-    const start = last >= 0xdc00 && last <= 0xdfff && end >= 2 ? end - 2 : end - 1;
-    if (!/\p{Default_Ignorable_Code_Point}/u.test(text.slice(start, end))) {
+    const start = previousCodePointStart(text, end);
+    if (!isDefaultIgnorableSlice(text, start, end)) {
       break;
     }
     end = start;
@@ -1348,11 +1403,19 @@ function stripTrailingDefaultIgnorables(text: string): string {
   return end === text.length ? text : text.slice(0, end);
 }
 
+/** Index of a trailing lone high surrogate, or `text.length` when the tail is whole. */
+export function incompleteSurrogateTail(text: string): number {
+  if (text.length === 0) {
+    return 0;
+  }
+  return isHighSurrogate(text.charCodeAt(text.length - 1)) ? text.length - 1 : text.length;
+}
+
 /** Hold a trailing label that may still become a scheme-less host/path URL. */
 export function incompleteBareHostTail(text: string): number {
   const core = stripTrailingDefaultIgnorables(text);
   const match =
-    /(?:^|[\s"'<(])((?:[\p{L}\p{N}\p{Default_Ignorable_Code_Point}._~:/?#[\]!$&'()*+,;=%\\@。．｡-]|&#\d*;?|&#x[0-9a-f]*;?)+(?:[ \t\r\n\v\f\u00a0]+(?:[/?#][^\s]*)?)?|[ \t\r\n\v\f\u00a0]+[/?#][^\s]*)$/iu.exec(
+    /(?:^|[\s"'<(])((?:[\p{L}\p{N}\p{Default_Ignorable_Code_Point}._~:/?#[\]!$&'()*+,;=%\\@。．｡-]|&#\d*;?|&#x[0-9a-f]*;?)+(?:[ \t\r\n\v\f\u00a0\u2028\u2029]+(?:[/?#][^\s]*)?)?|[ \t\r\n\v\f\u00a0\u2028\u2029]+[/?#][^\s]*)$/iu.exec(
       core,
     );
   if (match === null || match.index === undefined) {

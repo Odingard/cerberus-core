@@ -4,7 +4,11 @@
  */
 
 import type { DetectionSession } from '../engine/session.js';
-import { incompleteBareHostTail, incompleteFinalOutputTail } from './final-output-parse.js';
+import {
+  incompleteBareHostTail,
+  incompleteFinalOutputTail,
+  incompleteSurrogateTail,
+} from './final-output-parse.js';
 import {
   DEFAULT_FINAL_OUTPUT_STREAM_MAX_BYTES,
   inspectFinalOutput,
@@ -128,7 +132,7 @@ export function createFinalOutputStream(
       (session.detectedSecrets !== undefined && session.detectedSecrets.size > 0)
         ? incompleteBareHostTail(text)
         : text.length;
-    const held = Math.min(urlHold, hostHold);
+    const held = Math.min(urlHold, hostHold, incompleteSurrogateTail(text));
     if (mode === 'block') {
       return held;
     }
