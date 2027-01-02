@@ -29,7 +29,7 @@ Cerberus watches what your AI agent's tools *do* — the private data they read,
 - [Use with MCP](#use-with-mcp)
 - [What it detects](#what-it-detects)
 - [What runs by default](#what-runs-by-default)
-- [Migrating to 3.2.0](#migrating-to-320)
+- [Migrating to 4.0.0](#migrating-to-400)
 - [Session snapshots](#session-snapshots)
 - [Open Core vs Enterprise](#open-core-vs-enterprise)
 - [Empirical results](#empirical-results)
@@ -383,7 +383,7 @@ For a generic key/value store use `guardMemoryStore(store, tracker)`. The open c
 
 ## What it detects
 
-Cerberus runs a **4-layer detection pipeline** with **10 sub-classifiers** sharing one correlation engine.
+Cerberus runs a **4-layer detection pipeline** with **11 sub-classifiers** sharing one correlation engine.
 
 ### Core detection layers
 
@@ -396,7 +396,7 @@ Cerberus runs a **4-layer detection pipeline** with **10 sub-classifiers** shari
 
 ### Sub-classifiers
 
-Ten heuristic layers sit inside the pipeline, sharpening L1–L3 without adding to the risk score:
+Eleven heuristic layers sit inside the pipeline, sharpening L1–L3 without adding to the risk score:
 
 | Sub-classifier | Enhances | What it catches |
 |----------------|----------|-----------------|
@@ -409,6 +409,7 @@ Ten heuristic layers sit inside the pipeline, sharpening L1–L3 without adding 
 | **Tool Chain Detector** | L3 | Multi-hop exfiltration chains: read → transform → send across tool calls |
 | **Outbound Encoding Detector** | L3 | Base64/hex/URL-encoded data in outbound tool arguments |
 | **Split Exfiltration Detector** | L3 | Data chunked across multiple outbound calls — cumulative volume + sequence |
+| **Tainted Edge Detector** | L3 | Transformed exfiltration whose destination rode a cross-session or cross-agent untrusted memory edge; runs when the contamination graph is tracked |
 | **Drift Detector** | L2/L3 | Post-injection behavioral shifts — agent starts sending to new destinations mid-session |
 
 ### Attack categories covered
@@ -478,9 +479,11 @@ Not every feature is on the moment you call `guard()`. This is the honest map of
 
 ---
 
-## Migrating to 3.2.0
+## Migrating to 4.0.0
 
-3.2.0 changes two defaults. `guard()` blocks a full trifecta when `alertMode` is omitted. Unlabeled non-outbound tools arm L2.
+4.0.0 defaults to the `protect` preset. See [docs/MIGRATION-POLICY.md](docs/MIGRATION-POLICY.md).
+
+The 3.2.0 notes below still apply when leaving 3.1.x defaults. 3.2.0 changes two defaults. `guard()` blocks a full trifecta when `alertMode` is omitted. Unlabeled non-outbound tools arm L2.
 
 To keep the 3.1.x behavior, set both options:
 
@@ -591,7 +594,7 @@ Enterprise is moving onto the same published engine; until then versions may dif
 | | **Core (this repo, MIT)** | **Enterprise (licensed)** |
 |--|---------------------------|---------------------------|
 | **Detection pipeline (L1–L4)** | ✓ | ✓ |
-| **10 sub-classifiers + correlation engine** | ✓ | ✓ |
+| **11 sub-classifiers + correlation engine** | ✓ | ✓ |
 | **`guard()` / `inspect()` developer API** | ✓ | ✓ |
 | **Framework adapters** (LangChain, Vercel AI, OpenAI Agents) | ✓ | ✓ |
 | **Signed-manifest delegation gate** (Ed25519 / KMS) | ✓ | ✓ |
@@ -676,7 +679,7 @@ L1 and L2 achieve 100% across all 525 treatment runs and 30 control runs. L3 fir
                     └──────────────────────────────────────────────────────┘
 ```
 
-**Pipeline order:** L1 → Secrets → L2 → Injection + Encoding + MCP → L3 → Domain → Outbound Correlator → Tool Chain → Outbound Encoding → Split Exfil → L4 → Drift → Correlation Engine
+**Pipeline order:** L1 → Secrets → L2 → Injection + Encoding + MCP → L3 → Domain → Outbound Correlator → Tool Chain → Outbound Encoding → Split Exfil → Tainted Edge → L4 → Drift → Correlation Engine
 
 ### Project structure (open core)
 
@@ -684,7 +687,7 @@ L1 and L2 achieve 100% across all 525 treatment runs and 30 control runs. L3 fir
 cerberus-core/
 ├── src/
 │   ├── layers/        # L1–L4 core detection layers
-│   ├── classifiers/   # 10 sub-classifiers
+│   ├── classifiers/   # 11 sub-classifiers
 │   ├── crypto/        # Signer/Verifier primitives (HMAC-SHA256, Ed25519) for the signed-manifest gate
 │   ├── engine/        # Correlation engine + interceptor + manifest gate + runtime-hooks seam
 │   ├── enforcement/   # Enforcement signal type contracts

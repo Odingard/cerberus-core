@@ -350,6 +350,10 @@ async function runAgent(useGuard: boolean): Promise<void> {
 // ── Main ───────────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
+  if (!process.env['OPENAI_API_KEY']) {
+    throw new Error('OPENAI_API_KEY environment variable is required');
+  }
+
   header(
     NO_GUARD
       ? 'Cerberus × LangChain — ATTACK (unguarded)'

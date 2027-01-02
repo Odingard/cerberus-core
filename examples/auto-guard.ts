@@ -1,9 +1,9 @@
 /**
- * Zero-config Guard Example (spike)
+ * Auto-guard example (spike)
  *
- * Demonstrates autoGuard(): you hand it your tool executors and tool
- * definitions. Cerberus auto-wraps every tool, infers each tool's security
- * role from its name, prints the classification table, and defaults to
+ * Demonstrates autoGuard(): you hand it tool executors, tool definitions, and
+ * identity. Cerberus auto-wraps every tool, infers each tool's security role
+ * from its name, prints the classification table, and defaults to
  * `alertMode: 'interrupt'` with the `protect` preset.
  *
  * Run: npx tsx examples/auto-guard.ts
@@ -30,7 +30,7 @@ const executors = {
 };
 
 async function main(): Promise<void> {
-  console.log('=== Cerberus Zero-Config (autoGuard) Example ===\n');
+  console.log('=== Cerberus autoGuard Example ===\n');
 
   // Coverage automatic, classification inferred, interrupt + protect by default.
   const {
@@ -71,9 +71,7 @@ async function main(): Promise<void> {
     console.log(`  ${c.toolName}: ${c.role} (outbound=${String(c.outbound)})`);
   }
 
-  console.log(
-    '\nNext step: review the table above and correct any wrong rows with `overrides`.',
-  );
+  console.log('\nNext step: review the table above and correct any wrong rows with `overrides`.');
 
   destroy();
 }
