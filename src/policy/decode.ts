@@ -253,8 +253,16 @@ function isSuspiciousEncoded(value: string): boolean {
   if (isLineWrappedEncoded(value)) {
     return true;
   }
-  if (jwtOrJwsSegments(value) !== undefined) {
-    return true;
+  const jwtParts = jwtOrJwsSegments(value);
+  if (jwtParts !== undefined) {
+    const header = jwtParts[0] ?? '';
+    if (header.startsWith('eyJ')) {
+      return true;
+    }
+    const decoded = decodeJwtOrJws(value);
+    if (decoded !== undefined && /(?:^|\n)\s*[{[]/u.test(decoded)) {
+      return true;
+    }
   }
   const compactValue = compact(value);
   return (

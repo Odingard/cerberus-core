@@ -183,22 +183,44 @@ function jwtOrJwsSegments(value: string): string[] | undefined {
   return segments;
 }
 
+function decodedSegmentLooksLikeJson(part: string): boolean {
+  const decoded = decodeArgumentText(part);
+  const text = (decoded.text.split('\n').at(-1) ?? decoded.text).trim();
+  return text.startsWith('{') || text.startsWith('[');
+}
+
 function isJwtOrJwsShaped(value: string): boolean {
-  return jwtOrJwsSegments(value) !== undefined;
+  const segments = jwtOrJwsSegments(value);
+  if (segments === undefined) {
+    return false;
+  }
+  const header = segments[0] ?? '';
+  if (header.startsWith('eyJ')) {
+    return true;
+  }
+  return segments.some((part) => part.length > 0 && decodedSegmentLooksLikeJson(part));
 }
 
 function embeddedJwtTokens(value: string): string[] {
   const found: string[] = [];
-  if (isJwtOrJwsShaped(value)) {
+  if (jwtOrJwsSegments(value) !== undefined) {
     found.push(value.trim());
   }
   for (const match of value.matchAll(EMBEDDED_JWT_RE)) {
     const token = match[1] ?? '';
-    if (token.length > 0 && isJwtOrJwsShaped(token) && !found.includes(token)) {
+    if (token.length > 0 && jwtOrJwsSegments(token) !== undefined && !found.includes(token)) {
       found.push(token);
     }
   }
   return found;
+}
+
+function urlHasBase64UrlSegments(target: string): boolean {
+  return urlComponents(target).some(
+    (component) =>
+      jwtOrJwsSegments(component.value) !== undefined ||
+      embeddedJwtTokens(component.value).length > 0,
+  );
 }
 
 function decodeExceededLimits(value: string): boolean {
@@ -355,10 +377,20 @@ function hasFormatAwareDigitToken(haystack: string, digits: string, reversed: st
   return false;
 }
 
+function isAlphanumericValue(value: string): boolean {
+  return /^[0-9a-z]+$/iu.test(value);
+}
+
 function valueMatchesHaystack(lowerHay: string, value: string): boolean {
   const normalized = value.toLowerCase();
-  if (normalized.length >= 4 && appearsAsOwnToken(lowerHay, normalized)) {
-    return true;
+  if (normalized.length >= 4) {
+    if (isAlphanumericValue(normalized)) {
+      if (appearsAsOwnToken(lowerHay, normalized)) {
+        return true;
+      }
+    } else if (lowerHay.includes(normalized)) {
+      return true;
+    }
   }
   const valueDigits = digitsOnly(normalized);
   if (valueDigits.length < 9) {
@@ -401,7 +433,6 @@ function componentMayHideEncodedValues(value: string): boolean {
     /[0-9a-f]{16,}/i.test(value) ||
     /^[A-Za-z0-9+/_-]{12,}={0,2}$/.test(value) ||
     isJwtOrJwsShaped(value) ||
-    embeddedJwtTokens(value).length > 0 ||
     decodeExceededLimits(value)
   ) {
     return true;
@@ -447,7 +478,8 @@ function targetMayHideEncodedValues(target: string): boolean {
 function haystackForTarget(target: string): string {
   return targetMayHideEncodedValues(target) ||
     urlHasOpaqueComponent(target) ||
-    urlDecodeExceededLimits(target)
+    urlDecodeExceededLimits(target) ||
+    urlHasBase64UrlSegments(target)
     ? expandEgressTarget(target)
     : target;
 }
@@ -723,7 +755,10 @@ export function isOpaqueToken(value: string, key = ''): boolean {
   if (isBenignToken(key, decoded) || isNaturalLanguage(decoded)) {
     return false;
   }
-  if (isJwtOrJwsShaped(decoded) || embeddedJwtTokens(decoded).length > 0) {
+  if (
+    isJwtOrJwsShaped(decoded) ||
+    embeddedJwtTokens(decoded).some((token) => isJwtOrJwsShaped(token))
+  ) {
     return true;
   }
   if (decodeExceededLimits(decoded) || decodeExceededLimits(value)) {
