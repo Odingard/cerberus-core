@@ -119,7 +119,9 @@ export function validateCerberusConfig(
   const outboundTools = options.outboundTools ?? [];
   const wrappedTools = options.wrappedTools ?? [];
   const labeledTools = new Set(trustOverrides.map((override) => override.toolName));
-  const unlabeledTools = wrappedTools.filter((toolName) => !labeledTools.has(toolName));
+  const unlabeledTools = wrappedTools.filter(
+    (toolName) => !labeledTools.has(toolName) && !outboundTools.includes(toolName),
+  );
   const unknownToolPolicy = config.unknownToolPolicy ?? 'untrusted';
   const alertMode = config.alertMode ?? 'interrupt';
 

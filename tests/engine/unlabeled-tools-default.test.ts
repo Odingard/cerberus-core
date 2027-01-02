@@ -157,7 +157,7 @@ describe('unlabeled tools default to untrusted for L2', () => {
 
     const messages = warn.mock.calls.map((call) => String(call[0])).join('\n');
     expect(messages).toContain('fetchPage');
-    expect(messages).toContain('sendEmail');
+    expect(messages).not.toContain('sendEmail');
     expect(messages).toContain('trustOverrides');
     expect(messages).toContain('unknownToolPolicy');
     warn.mockRestore();

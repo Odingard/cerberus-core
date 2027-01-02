@@ -8,14 +8,29 @@ import { schemasFromPolicyDefinitions } from './declare.js';
 import { findToolSchema, type ToolPolicySchema } from './schema.js';
 import type { PolicyConfig } from './types.js';
 
+function mcpPinRejected(toolName: string, policy: PolicyConfig | undefined): boolean {
+  const mcpPin = policy?.mcpPins?.find((pin) => pin.toolName === toolName);
+  if (mcpPin === undefined) {
+    return false;
+  }
+  const presented = policy?.mcpPresentedHashes?.[toolName];
+  return (
+    policy?.mcpVerifier?.(mcpPin) !== true ||
+    presented === undefined ||
+    presented !== mcpPin.schemaHash ||
+    mcpPin.toolName !== toolName
+  );
+}
+
 /** Resolve a trusted schema. Undefined means the tool has no trusted schema. */
 export function resolveToolSchema(
   toolName: string,
   policy: PolicyConfig | undefined,
 ): ToolPolicySchema | undefined {
-  const explicit =
-    findToolSchema(toolName, policy?.toolSchemas) ??
-    findToolSchema(toolName, schemasFromPolicyDefinitions(policy?.toolDefinitions));
+  if (mcpPinRejected(toolName, policy)) {
+    return undefined;
+  }
+  const declared = findToolSchema(toolName, policy?.toolSchemas);
   const mapped = policy?.toolConnectors?.[toolName];
   const connector =
     mapped !== undefined
@@ -36,32 +51,32 @@ export function resolveToolSchema(
       : {}),
     ...(policy?.mcpVerifier !== undefined ? { mcpVerifier: policy.mcpVerifier } : {}),
   });
-  if (explicit !== undefined) {
+  if (declared !== undefined) {
     if (resolved === undefined) {
-      return explicit;
+      return declared;
     }
     return {
-      ...explicit,
-      ...(explicit.connectorId === undefined && resolved.connectorId !== undefined
+      ...declared,
+      ...(declared.connectorId === undefined && resolved.connectorId !== undefined
         ? { connectorId: resolved.connectorId }
         : {}),
-      ...(explicit.operation === undefined && resolved.operation !== undefined
+      ...(declared.operation === undefined && resolved.operation !== undefined
         ? { operation: resolved.operation }
         : {}),
-      ...(explicit.confidentiality === undefined && resolved.confidentiality !== undefined
+      ...(declared.confidentiality === undefined && resolved.confidentiality !== undefined
         ? { confidentiality: resolved.confidentiality }
         : {}),
-      ...(explicit.contentTrust === undefined && resolved.contentTrust !== undefined
+      ...(declared.contentTrust === undefined && resolved.contentTrust !== undefined
         ? { contentTrust: resolved.contentTrust }
         : {}),
-      ...(explicit.customerVisibleFields === undefined &&
+      ...(declared.customerVisibleFields === undefined &&
       resolved.customerVisibleFields !== undefined
         ? { customerVisibleFields: resolved.customerVisibleFields }
         : {}),
     };
   }
-  if (resolved === undefined) {
-    return undefined;
+  if (resolved !== undefined) {
+    return { ...resolved, toolName };
   }
-  return { ...resolved, toolName };
+  return findToolSchema(toolName, schemasFromPolicyDefinitions(policy?.toolDefinitions));
 }

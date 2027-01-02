@@ -147,24 +147,82 @@ function joinPath(prefix: string, key: string): string {
   return prefix === '' ? key : `${prefix}.${key}`;
 }
 
+function decodePointerSegment(segment: string): string {
+  return segment.replace(/~1/g, '/').replace(/~0/g, '~');
+}
+
+function resolveLocalRef(ref: string, root: Record<string, unknown>): unknown {
+  if (!ref.startsWith('#/')) {
+    return undefined;
+  }
+  let current: unknown = root;
+  for (const raw of ref.slice(2).split('/')) {
+    if (!isRecord(current)) {
+      return undefined;
+    }
+    const key = decodePointerSegment(raw);
+    if (!(key in current)) {
+      return undefined;
+    }
+    current = current[key];
+  }
+  return current;
+}
+
+function isJsonSchemaShape(schema: Record<string, unknown>): boolean {
+  return (
+    isRecord(schema['properties']) ||
+    schema['items'] !== undefined ||
+    typeof schema['$ref'] === 'string' ||
+    Array.isArray(schema['allOf']) ||
+    Array.isArray(schema['anyOf']) ||
+    Array.isArray(schema['oneOf']) ||
+    isRecord(schema['$defs']) ||
+    isRecord(schema['definitions'])
+  );
+}
+
 function collectJsonSchemaPaths(
   schema: unknown,
   prefix: string,
   out: string[],
   depth: number,
+  root: Record<string, unknown>,
+  failed: { value: boolean },
 ): void {
-  if (!isRecord(schema) || depth > MAX_ARG_DEPTH) {
+  if (failed.value || depth > MAX_ARG_DEPTH) {
     return;
+  }
+  if (!isRecord(schema)) {
+    failed.value = true;
+    return;
+  }
+  if (typeof schema['$ref'] === 'string') {
+    const resolved = resolveLocalRef(schema['$ref'], root);
+    if (resolved === undefined) {
+      failed.value = true;
+      return;
+    }
+    collectJsonSchemaPaths(resolved, prefix, out, depth + 1, root, failed);
+  }
+  for (const key of ['allOf', 'anyOf', 'oneOf'] as const) {
+    const branches = schema[key];
+    if (!Array.isArray(branches)) {
+      continue;
+    }
+    for (const branch of branches) {
+      collectJsonSchemaPaths(branch, prefix, out, depth + 1, root, failed);
+    }
   }
   if (isRecord(schema['properties'])) {
     for (const [key, child] of Object.entries(schema['properties'])) {
       const path = joinPath(prefix, key);
       out.push(path);
-      collectJsonSchemaPaths(child, path, out, depth + 1);
+      collectJsonSchemaPaths(child, path, out, depth + 1, root, failed);
     }
   }
   if (schema['items'] !== undefined) {
-    collectJsonSchemaPaths(schema['items'], prefix, out, depth + 1);
+    collectJsonSchemaPaths(schema['items'], prefix, out, depth + 1, root, failed);
   }
 }
 
@@ -239,9 +297,10 @@ export function argumentNamesFromParameters(parameters: unknown): string[] {
   if (collectZodPaths(parameters, '', collected, 0)) {
     return uniqueNames(collected);
   }
-  if (isRecord(parameters['properties']) || parameters['items'] !== undefined) {
-    collectJsonSchemaPaths(parameters, '', collected, 0);
-    return uniqueNames(collected);
+  if (isJsonSchemaShape(parameters)) {
+    const failed = { value: false };
+    collectJsonSchemaPaths(parameters, '', collected, 0, parameters, failed);
+    return failed.value ? [] : uniqueNames(collected);
   }
   const nested = parameters['jsonSchema'] ?? parameters['schema'];
   if (nested !== undefined && nested !== parameters) {

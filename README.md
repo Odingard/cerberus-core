@@ -24,7 +24,7 @@ Cerberus watches what your AI agent's tools *do* — the private data they read,
 
 - [The problem: the Lethal Trifecta](#the-problem-the-lethal-trifecta)
 - [Install & 60-second quickstart](#install--60-second-quickstart)
-- [The 3 things you tell Cerberus](#the-3-things-you-tell-cerberus)
+- [What you tell Cerberus](#what-you-tell-cerberus)
 - [Framework integrations](#framework-integrations)
 - [Use with MCP](#use-with-mcp)
 - [What it detects](#what-it-detects)
@@ -164,9 +164,9 @@ npx tsx examples/demo-capture.ts     # full benign-pass / attack-block demo
 
 ---
 
-## The 3 things you tell Cerberus
+## What you tell Cerberus
 
-There are only three controls, and they map cleanly to the trifecta. Everything else has a sensible default.
+These controls map to the trifecta and the protect preset. Everything else has a sensible default.
 
 | You provide | What it controls | Detection layer |
 |---|---|---|

@@ -33,6 +33,35 @@ describe('argumentNamesFromParameters', () => {
     ).toEqual(['to', 'body']);
   });
 
+  it('resolves local JSON Schema refs and composition keywords', () => {
+    expect(
+      argumentNamesFromParameters({
+        $ref: '#/$defs/SearchArgs',
+        $defs: {
+          SearchArgs: { type: 'object', properties: { query: { type: 'string' } } },
+        },
+      }),
+    ).toEqual(['query']);
+    expect(
+      argumentNamesFromParameters({
+        allOf: [
+          { type: 'object', properties: { query: { type: 'string' } } },
+          { type: 'object', properties: { limit: { type: 'number' } } },
+        ],
+      }),
+    ).toEqual(['query', 'limit']);
+    expect(
+      argumentNamesFromParameters({
+        anyOf: [
+          { type: 'object', properties: { query: { type: 'string' } } },
+          { type: 'object', properties: { id: { type: 'string' } } },
+        ],
+      }),
+    ).toEqual(['query', 'id']);
+    expect(argumentNamesFromParameters({ $ref: 'https://example.com/schema.json' })).toEqual([]);
+    expect(argumentNamesFromParameters({ $ref: '#/$defs/Missing', $defs: {} })).toEqual([]);
+  });
+
   it('reads nested Zod and JSON Schema paths', () => {
     expect(
       argumentNamesFromParameters(
@@ -181,6 +210,33 @@ describe('declareToolPolicy quickstart path', () => {
     );
     const blocked = await g.executors.sendEmail?.({ to: 'ops@acme.com', body: 'hello' });
     expect(String(blocked)).toContain('Unverified identity cannot perform sensitive actions');
+    g.destroy();
+  });
+
+  it('allows a call whose schema is a local JSON Schema ref', async () => {
+    const g = guard(
+      { searchDocs: () => Promise.resolve('docs') },
+      {
+        identity: hostAttestedIdentity('developer'),
+        trustOverrides: [{ toolName: 'searchDocs', trustLevel: 'trusted' }],
+        policy: {
+          toolDefinitions: [
+            {
+              toolName: 'searchDocs',
+              capability: 'read-private',
+              parameters: {
+                $ref: '#/$defs/SearchArgs',
+                $defs: {
+                  SearchArgs: { type: 'object', properties: { query: { type: 'string' } } },
+                },
+              },
+            },
+          ],
+        },
+      },
+      [],
+    );
+    await expect(g.executors.searchDocs?.({ query: 'docs' })).resolves.toBe('docs');
     g.destroy();
   });
 

