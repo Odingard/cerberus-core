@@ -127,12 +127,16 @@ function parseMarkdownUnits(text: string, spans: FinalOutputSpan[]): void {
     const unwrapped =
       rawTarget.startsWith('<') && rawTarget.endsWith('>') ? rawTarget.slice(1, -1) : rawTarget;
     const url = collapseTarget(unwrapped.split(/\s+/u)[0] ?? unwrapped);
+    const nested: FinalOutputSpan[] = [];
+    parseMarkdownUnits(label, nested);
+    const urls = [url, ...nested.flatMap((span) => [...span.urls])];
     pushSpan(spans, {
       start: index,
       end: close + 1,
       url,
+      urls,
       kind: image ? 'markdown-image' : 'markdown-link',
-      autoLoad: image,
+      autoLoad: image || nested.some((span) => span.autoLoad),
       label,
     });
     index = close + 1;
@@ -260,6 +264,20 @@ export function parseFinalOutputSpans(text: string): FinalOutputSpan[] {
   return spans;
 }
 
+function markdownUnitIncomplete(text: string, labelEnd: number): boolean {
+  const after = skipWs(text, labelEnd + 1);
+  if (after >= text.length) {
+    return true;
+  }
+  if (text[after] === '(') {
+    return findBalanced(text, after, '(', ')') < 0;
+  }
+  if (text[after] === '[') {
+    return findBalanced(text, after, '[', ']') < 0;
+  }
+  return false;
+}
+
 function lastUnclosed(text: string, open: string, close: string): number {
   const openAt = text.lastIndexOf(open);
   if (openAt < 0) {
@@ -283,11 +301,8 @@ export function incompleteFinalOutputTail(text: string): number {
     const labelEnd = findBalanced(text, markdownImage + 1, '[', ']');
     if (labelEnd < 0) {
       candidates.push(markdownImage);
-    } else {
-      const after = skipWs(text, labelEnd + 1);
-      if (after >= text.length || text[after] !== '(' || findBalanced(text, after, '(', ')') < 0) {
-        candidates.push(markdownImage);
-      }
+    } else if (markdownUnitIncomplete(text, labelEnd)) {
+      candidates.push(markdownImage);
     }
   }
   const lastOpenBracket = text.lastIndexOf('[');
@@ -295,11 +310,8 @@ export function incompleteFinalOutputTail(text: string): number {
     const labelEnd = findBalanced(text, lastOpenBracket, '[', ']');
     if (labelEnd < 0) {
       candidates.push(lastOpenBracket);
-    } else {
-      const after = skipWs(text, labelEnd + 1);
-      if (text[after] === '(' && findBalanced(text, after, '(', ')') < 0) {
-        candidates.push(lastOpenBracket);
-      }
+    } else if (markdownUnitIncomplete(text, labelEnd)) {
+      candidates.push(lastOpenBracket);
     }
   }
   const tagOpen = lastUnclosed(text, '<', '>');
@@ -313,6 +325,10 @@ export function incompleteFinalOutputTail(text: string): number {
   const tail = /(?:https?:\/\/|https?:\/|https?:|http|data:|\/\/)[^\s"'<>\\)]*$/iu.exec(text);
   if (tail !== null && tail.index !== undefined) {
     candidates.push(tail.index);
+  }
+  const referenceDef = /(?:^|\n)[ \t]{0,3}\[[^\]]*\]?:?[^\n]*$/u.exec(text);
+  if (referenceDef !== null && referenceDef.index !== undefined && /\]:/u.test(referenceDef[0])) {
+    candidates.push(referenceDef.index + (referenceDef[0].startsWith('\n') ? 1 : 0));
   }
   const partialScheme = /(?:^|[\s"'<(])((?:h|ht|htt|http|https|data))$/iu.exec(text);
   if (partialScheme !== null && partialScheme.index !== undefined) {

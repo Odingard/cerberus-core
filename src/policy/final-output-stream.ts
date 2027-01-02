@@ -26,6 +26,44 @@ function joinEmitted(parts: readonly string[]): string {
   return parts.join('');
 }
 
+function sessionNeedles(session: InspectOutputSession): string[] {
+  const values = [
+    ...session.privateValues,
+    ...session.privilegedValues,
+    ...(session.detectedSecrets ?? []),
+  ];
+  return values.map((value) => value.trim().toLowerCase()).filter((value) => value.length >= 2);
+}
+
+/** Hold a suffix that may still become a recorded private value. */
+export function incompletePrivateValueTail(text: string, session: InspectOutputSession): number {
+  if (text.length === 0) {
+    return 0;
+  }
+  const lower = text.toLowerCase();
+  let holdFrom = text.length;
+  for (const needle of sessionNeedles(session)) {
+    const maxPrefix = Math.min(needle.length - 1, text.length);
+    for (let length = maxPrefix; length >= 1; length -= 1) {
+      if (lower.endsWith(needle.slice(0, length))) {
+        holdFrom = Math.min(holdFrom, text.length - length);
+        break;
+      }
+    }
+    const digits = needle.replace(/\D/g, '');
+    if (digits.length >= 9) {
+      const trailing = /[\d.\-\s]+$/u.exec(text);
+      if (trailing !== null && trailing.index !== undefined) {
+        const seen = trailing[0].replace(/\D/g, '');
+        if (seen.length > 0 && digits.startsWith(seen) && seen.length < digits.length) {
+          holdFrom = Math.min(holdFrom, trailing.index);
+        }
+      }
+    }
+  }
+  return holdFrom;
+}
+
 /** Create a chunked inspector bound to one session. */
 export function createFinalOutputStream(
   session: InspectOutputSession | DetectionSession,
@@ -52,20 +90,31 @@ export function createFinalOutputStream(
     return inspected.text;
   };
 
+  const holdIndex = (text: string): number => {
+    const urlHold = incompleteFinalOutputTail(text);
+    if (mode !== 'mask') {
+      return urlHold;
+    }
+    return Math.min(urlHold, incompletePrivateValueTail(text, session));
+  };
+
   return {
     push: (chunk: string): string => {
       if (blocked) {
         return '';
       }
       pending += chunk;
-      const holdFrom = incompleteFinalOutputTail(pending);
+      if (mode === 'block') {
+        return '';
+      }
+      const holdFrom = holdIndex(pending);
       const ready = pending.slice(0, holdFrom);
       pending = pending.slice(holdFrom);
       const safe = inspectChunk(ready);
       if (safe.length > 0) {
         emitted.push(safe);
       }
-      return blocked ? (emitted.length === 1 ? safe : '') : safe;
+      return safe;
     },
     flush: (): string => {
       if (blocked) {
@@ -112,14 +161,51 @@ function isReadableStream(value: unknown): value is ReadableStream<Uint8Array | 
   return typeof value === 'object' && value !== null && 'getReader' in value;
 }
 
-function chunkToString(chunk: unknown): string {
-  if (typeof chunk === 'string') {
-    return chunk;
+/** Decode stream chunks, keeping split UTF-8 sequences across calls. */
+export function createStreamChunkDecoder(): {
+  readonly decode: (chunk: unknown) => string;
+  readonly flush: () => string;
+} {
+  const decoder = new TextDecoder();
+  return {
+    decode: (chunk: unknown): string => {
+      if (typeof chunk === 'string') {
+        return chunk;
+      }
+      if (chunk instanceof Uint8Array) {
+        return decoder.decode(chunk, { stream: true });
+      }
+      return '';
+    },
+    flush: (): string => decoder.decode(),
+  };
+}
+
+async function* readReadableStream(
+  source: ReadableStream<Uint8Array | string>,
+): AsyncGenerator<string, void, void> {
+  const reader = source.getReader();
+  const decoder = createStreamChunkDecoder();
+  try {
+    let finished = false;
+    while (!finished) {
+      const { done, value } = await reader.read();
+      if (done) {
+        finished = true;
+      } else {
+        const text = decoder.decode(value);
+        if (text.length > 0) {
+          yield text;
+        }
+      }
+    }
+    const tail = decoder.flush();
+    if (tail.length > 0) {
+      yield tail;
+    }
+  } finally {
+    reader.releaseLock();
   }
-  if (chunk instanceof Uint8Array) {
-    return new TextDecoder().decode(chunk);
-  }
-  return '';
 }
 
 /** Inspect a text stream, holding incomplete URLs across chunks. */
@@ -129,33 +215,32 @@ export async function* guardTextStream(
   options: InspectOutputOptions = {},
 ): AsyncGenerator<string, InspectFinalOutputResult, void> {
   const stream = createFinalOutputStream(session, options);
+  const decoder = createStreamChunkDecoder();
+  const emit = function* (text: string): Generator<string, void, void> {
+    const out = stream.push(text);
+    if (out.length > 0) {
+      yield out;
+    }
+  };
   if (isReadableStream(source)) {
-    const reader = source.getReader();
-    let finished = false;
-    while (!finished) {
-      const { done, value } = await reader.read();
-      if (done) {
-        finished = true;
-      } else {
-        const out = stream.push(chunkToString(value));
-        if (out.length > 0) {
-          yield out;
-        }
-      }
+    for await (const chunk of readReadableStream(source)) {
+      yield* emit(chunk);
     }
   } else if (isAsyncIterable(source)) {
     for await (const chunk of source) {
-      const out = stream.push(chunkToString(chunk));
-      if (out.length > 0) {
-        yield out;
-      }
+      yield* emit(decoder.decode(chunk));
+    }
+    const decodedTail = decoder.flush();
+    if (decodedTail.length > 0) {
+      yield* emit(decodedTail);
     }
   } else {
     for (const chunk of source) {
-      const out = stream.push(chunkToString(chunk));
-      if (out.length > 0) {
-        yield out;
-      }
+      yield* emit(decoder.decode(chunk));
+    }
+    const decodedTail = decoder.flush();
+    if (decodedTail.length > 0) {
+      yield* emit(decodedTail);
     }
   }
   const tail = stream.flush();

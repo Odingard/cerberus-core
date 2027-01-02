@@ -222,6 +222,9 @@ function placeholderFor(span: FinalOutputSpan): string {
       : '[image removed]';
   }
   if (span.kind === 'markdown-link') {
+    if (span.autoLoad || span.urls.length > 1) {
+      return '[link removed]';
+    }
     return span.label ?? '';
   }
   return '[link removed]';

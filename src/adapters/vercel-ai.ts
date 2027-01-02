@@ -27,7 +27,7 @@ import type {
   InspectOutputOptions,
   InspectOutputResult,
 } from '../policy/inspect-output.js';
-import type { FinalOutputStream } from '../policy/final-output-stream.js';
+import { createStreamChunkDecoder, type FinalOutputStream } from '../policy/final-output-stream.js';
 import { shouldInterruptOutcome } from './block.js';
 
 /**
@@ -215,28 +215,25 @@ export function guardVercelAI(
     ): AsyncGenerator<string, InspectFinalOutputResult, void> => {
       const stream = guardResult.createFinalOutputStream(options);
       return (async function* guarded(): AsyncGenerator<string, InspectFinalOutputResult, void> {
-        const pushChunk = (chunk: unknown): string => {
-          if (typeof chunk === 'string') {
-            return stream.push(chunk);
-          }
-          if (chunk instanceof Uint8Array) {
-            return stream.push(new TextDecoder().decode(chunk));
-          }
-          return stream.push('');
-        };
+        const decoder = createStreamChunkDecoder();
+        const pushChunk = (chunk: unknown): string => stream.push(decoder.decode(chunk));
         if (typeof source === 'object' && source !== null && 'getReader' in source) {
           const reader = source.getReader();
-          let finished = false;
-          while (!finished) {
-            const { done, value } = await reader.read();
-            if (done) {
-              finished = true;
-            } else {
-              const out = pushChunk(value);
-              if (out.length > 0) {
-                yield out;
+          try {
+            let finished = false;
+            while (!finished) {
+              const { done, value } = await reader.read();
+              if (done) {
+                finished = true;
+              } else {
+                const out = pushChunk(value);
+                if (out.length > 0) {
+                  yield out;
+                }
               }
             }
+          } finally {
+            reader.releaseLock();
           }
         } else if (
           typeof source === 'object' &&
@@ -255,6 +252,13 @@ export function guardVercelAI(
             if (out.length > 0) {
               yield out;
             }
+          }
+        }
+        const decodedTail = decoder.flush();
+        if (decodedTail.length > 0) {
+          const decodedOut = stream.push(decodedTail);
+          if (decodedOut.length > 0) {
+            yield decodedOut;
           }
         }
         const tail = stream.flush();
