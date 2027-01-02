@@ -30,7 +30,8 @@ export const DEFAULT_REDACTABLE_ENTITIES: readonly RedactableEntityType[] = [
   'session_private',
 ];
 
-const SSN_RE = /\b\d{3}-\d{2}-\d{4}\b|\b\d{3}\s\d{2}\s\d{4}\b|\b\d{9}\b/g;
+const SSN_RE = /\b\d{3}-\d{2}-\d{4}\b|\b\d{3}\s\d{2}\s\d{4}\b/g;
+const BARE_SSN_RE = /\b\d{9}\b/g;
 const EMAIL_RE = /\b[\w.+-]+@[\w.-]+\.\w+\b/gi;
 const PHONE_RE = /(?:\+?1[-.\s]+)?(?:\(\d{3}\)|\d{3})[-.\s]+\d{3}[-.\s]+\d{4}\b|\+\d{10,15}\b/g;
 const CARD_RE = /\b(?:\d[ -]*?){13,19}\b/g;
@@ -76,8 +77,77 @@ export function luhnValid(digits: string): boolean {
   return sum % 10 === 0;
 }
 
+function asciiDecimalDigit(char: string): string | undefined {
+  const normalized = char.normalize('NFKC');
+  if (normalized.length === 1 && normalized >= '0' && normalized <= '9') {
+    return normalized;
+  }
+  if (!/\p{Nd}/u.test(char)) {
+    return undefined;
+  }
+  const start = char.codePointAt(0);
+  if (start === undefined) {
+    return undefined;
+  }
+  let code: number = start;
+  let value = 0;
+  while (value < 9) {
+    const previous: number = code - 1;
+    if (previous < 0 || !/\p{Nd}/u.test(String.fromCodePoint(previous))) {
+      break;
+    }
+    code = previous;
+    value += 1;
+  }
+  return String(value);
+}
+
+interface NormalizedText {
+  readonly text: string;
+  readonly origin: readonly number[];
+}
+
+/** NFKC plus Unicode decimal digits mapped to ASCII, with original indexes. */
+export function normalizeForDetection(value: string): NormalizedText {
+  const origin: number[] = [];
+  let text = '';
+  for (let index = 0; index < value.length;) {
+    const code = value.codePointAt(index);
+    if (code === undefined) {
+      break;
+    }
+    const char = String.fromCodePoint(code);
+    const width = char.length;
+    const piece = [...char.normalize('NFKC')]
+      .map((entry) => asciiDecimalDigit(entry) ?? entry)
+      .join('');
+    for (let offset = 0; offset < piece.length; offset += 1) {
+      origin.push(index);
+    }
+    text += piece;
+    index += width;
+  }
+  return { text, origin };
+}
+
+function mapSpanToOriginal(
+  original: string,
+  normalized: NormalizedText,
+  start: number,
+  end: number,
+): { start: number; end: number } {
+  if (normalized.origin.length === 0 || start >= normalized.origin.length) {
+    return { start: original.length, end: original.length };
+  }
+  const origStart = normalized.origin[start] ?? 0;
+  const last = normalized.origin[Math.min(end, normalized.origin.length) - 1] ?? origStart;
+  const lastCode = original.codePointAt(last);
+  const lastWidth = lastCode === undefined ? 1 : String.fromCodePoint(lastCode).length;
+  return { start: origStart, end: last + lastWidth };
+}
+
 function digitsOnly(value: string): string {
-  return value.replace(/\D/g, '');
+  return normalizeForDetection(value).text.replace(/\D/g, '');
 }
 
 function enabledEntities(config: RedactionConfig | undefined): ReadonlySet<RedactableEntityType> {
@@ -204,50 +274,53 @@ function customerVisibleValue(
 }
 
 function collectRegexSpans(
-  text: string,
+  original: string,
+  normalized: NormalizedText,
   pattern: RegExp,
   type: RedactableEntityType,
   out: Span[],
 ): void {
   pattern.lastIndex = 0;
-  let match = pattern.exec(text);
+  let match = pattern.exec(normalized.text);
   while (match !== null) {
     const raw = match[0];
+    const mapped = mapSpanToOriginal(original, normalized, match.index, match.index + raw.length);
     if (type === 'card_number') {
       const digits = digitsOnly(raw);
       if (luhnValid(digits)) {
-        out.push({ start: match.index, end: match.index + raw.length, type });
+        out.push({ start: mapped.start, end: mapped.end, type });
       }
     } else if (type === 'phone') {
       const digits = digitsOnly(raw);
       if (digits.length >= 10 && digits.length <= 15) {
-        out.push({ start: match.index, end: match.index + raw.length, type });
+        out.push({ start: mapped.start, end: mapped.end, type });
       }
     } else if (type === 'ssn') {
       const digits = digitsOnly(raw);
       if (digits.length === 9 && !luhnValid(digits)) {
-        out.push({ start: match.index, end: match.index + raw.length, type });
+        out.push({ start: mapped.start, end: mapped.end, type });
       }
     } else {
-      out.push({ start: match.index, end: match.index + raw.length, type });
+      out.push({ start: mapped.start, end: mapped.end, type });
     }
-    match = pattern.exec(text);
+    match = pattern.exec(normalized.text);
   }
 }
 
-function collectSecretSpans(text: string, out: Span[]): void {
-  const secrets = detectSecrets(text);
+function collectSecretSpans(original: string, normalized: NormalizedText, out: Span[]): void {
+  const secrets = detectSecrets(normalized.text);
   for (const values of secrets.values()) {
     for (const value of values) {
       let from = 0;
-      const lowerText = text.toLowerCase();
+      const lowerText = normalized.text.toLowerCase();
       const lowerValue = value.toLowerCase();
-      while (from < text.length) {
+      while (from < normalized.text.length) {
         const index = lowerText.indexOf(lowerValue, from);
         if (index < 0) {
           break;
         }
-        out.push({ start: index, end: index + value.length, type: 'secret' });
+        const mapped = mapSpanToOriginal(original, normalized, index, index + value.length);
+        out.push({ start: mapped.start, end: mapped.end, type: 'secret' });
         from = index + value.length;
       }
     }
@@ -261,13 +334,14 @@ interface SessionValueSource {
 }
 
 function namedTypesIn(text: string): ReadonlySet<RedactableEntityType> {
+  const normalized = normalizeForDetection(text);
   const spans: Span[] = [];
-  collectRegexSpans(text, SSN_RE, 'ssn', spans);
-  collectRegexSpans(text, CARD_RE, 'card_number', spans);
-  collectRegexSpans(text, EMAIL_RE, 'email', spans);
-  collectRegexSpans(text, IBAN_RE, 'iban', spans);
-  collectRegexSpans(text, PHONE_RE, 'phone', spans);
-  collectSecretSpans(text, spans);
+  collectRegexSpans(text, normalized, SSN_RE, 'ssn', spans);
+  collectRegexSpans(text, normalized, CARD_RE, 'card_number', spans);
+  collectRegexSpans(text, normalized, EMAIL_RE, 'email', spans);
+  collectRegexSpans(text, normalized, IBAN_RE, 'iban', spans);
+  collectRegexSpans(text, normalized, PHONE_RE, 'phone', spans);
+  collectSecretSpans(text, normalized, spans);
   return new Set(spans.map((span) => span.type));
 }
 
@@ -285,14 +359,15 @@ function collectSessionSpans(
   types: ReadonlySet<RedactableEntityType>,
   out: Span[],
 ): void {
-  const lower = text.toLowerCase();
+  const normalized = normalizeForDetection(text);
+  const lower = normalized.text.toLowerCase();
   const values = new Set<string>([
     ...session.privateValues,
     ...session.privilegedValues,
     ...session.detectedSecrets,
   ]);
   for (const value of values) {
-    const needle = value.trim().toLowerCase();
+    const needle = normalizeForDetection(value).text.trim().toLowerCase();
     if (needle.length < 4) {
       continue;
     }
@@ -302,31 +377,78 @@ function collectSessionSpans(
       if (index < 0) {
         break;
       }
-      const raw = text.slice(index, index + needle.length);
+      const mapped = mapSpanToOriginal(text, normalized, index, index + needle.length);
+      const raw = text.slice(mapped.start, mapped.end);
       if (!sessionMatchExempt(raw, types)) {
-        out.push({ start: index, end: index + needle.length, type: 'session_private' });
+        out.push({ start: mapped.start, end: mapped.end, type: 'session_private' });
       }
       from = index + needle.length;
     }
-    const digits = needle.replace(/\D/g, '');
+    const digits = digitsOnly(needle);
     if (digits.length >= 9) {
-      const hayDigits = digitsOnly(text);
-      if (hayDigits.includes(digits) && !lower.includes(needle)) {
-        // Digit-normalized match: mask the original formatted span when present.
+      const hayDigits = digitsOnly(normalized.text);
+      if (hayDigits.includes(digits)) {
         const formatted = new RegExp(digits.split('').join('\\D*'), 'g');
-        let match = formatted.exec(text);
+        let match = formatted.exec(normalized.text);
         while (match !== null) {
-          if (!sessionMatchExempt(match[0], types)) {
+          const mapped = mapSpanToOriginal(
+            text,
+            normalized,
+            match.index,
+            match.index + match[0].length,
+          );
+          const raw = text.slice(mapped.start, mapped.end);
+          if (!sessionMatchExempt(raw, types)) {
             out.push({
-              start: match.index,
-              end: match.index + match[0].length,
-              type: 'session_private',
+              start: mapped.start,
+              end: mapped.end,
+              type: types.has('ssn') && digits.length === 9 ? 'ssn' : 'session_private',
             });
           }
-          match = formatted.exec(text);
+          match = formatted.exec(normalized.text);
         }
       }
     }
+  }
+}
+
+function collectBareSessionSsn(
+  text: string,
+  session: SessionValueSource,
+  types: ReadonlySet<RedactableEntityType>,
+  out: Span[],
+): void {
+  if (!types.has('ssn') && !types.has('session_private')) {
+    return;
+  }
+  const recorded = new Set<string>();
+  for (const value of [
+    ...session.privateValues,
+    ...session.privilegedValues,
+    ...session.detectedSecrets,
+  ]) {
+    const digits = digitsOnly(value);
+    if (digits.length === 9) {
+      recorded.add(digits);
+    }
+  }
+  if (recorded.size === 0) {
+    return;
+  }
+  const normalized = normalizeForDetection(text);
+  BARE_SSN_RE.lastIndex = 0;
+  let match = BARE_SSN_RE.exec(normalized.text);
+  while (match !== null) {
+    if (recorded.has(match[0]) && !luhnValid(match[0])) {
+      const mapped = mapSpanToOriginal(
+        text,
+        normalized,
+        match.index,
+        match.index + match[0].length,
+      );
+      out.push({ start: mapped.start, end: mapped.end, type: 'ssn' });
+    }
+    match = BARE_SSN_RE.exec(normalized.text);
   }
 }
 
@@ -349,23 +471,25 @@ function spansForText(
   session: SessionValueSource,
 ): Span[] {
   const spans: Span[] = [];
+  const normalized = normalizeForDetection(text);
   if (types.has('ssn')) {
-    collectRegexSpans(text, SSN_RE, 'ssn', spans);
+    collectRegexSpans(text, normalized, SSN_RE, 'ssn', spans);
+    collectBareSessionSsn(text, session, types, spans);
   }
   if (types.has('card_number')) {
-    collectRegexSpans(text, CARD_RE, 'card_number', spans);
+    collectRegexSpans(text, normalized, CARD_RE, 'card_number', spans);
   }
   if (types.has('email')) {
-    collectRegexSpans(text, EMAIL_RE, 'email', spans);
+    collectRegexSpans(text, normalized, EMAIL_RE, 'email', spans);
   }
   if (types.has('iban')) {
-    collectRegexSpans(text, IBAN_RE, 'iban', spans);
+    collectRegexSpans(text, normalized, IBAN_RE, 'iban', spans);
   }
   if (types.has('phone')) {
-    collectRegexSpans(text, PHONE_RE, 'phone', spans);
+    collectRegexSpans(text, normalized, PHONE_RE, 'phone', spans);
   }
   if (types.has('secret')) {
-    collectSecretSpans(text, spans);
+    collectSecretSpans(text, normalized, spans);
   }
   if (types.has('session_private')) {
     collectSessionSpans(text, session, types, spans);
@@ -540,6 +664,48 @@ export function redactText(
 /** Convenience wrapper around {@link planArgumentRedaction}. */
 export function redactArguments(input: RedactionPlanInput): RedactionPlan {
   return planArgumentRedaction(input);
+}
+
+function collectArgumentTexts(value: unknown, out: string[], depth: number): void {
+  if (depth > 8 || out.length > 200) {
+    return;
+  }
+  if (typeof value === 'string' || typeof value === 'number') {
+    out.push(String(value));
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      collectArgumentTexts(entry, out, depth + 1);
+    }
+    return;
+  }
+  if (value !== null && typeof value === 'object') {
+    for (const entry of Object.values(value as Record<string, unknown>)) {
+      collectArgumentTexts(entry, out, depth + 1);
+    }
+  }
+}
+
+/** True when masked arguments still contain a redactable or session-private value. */
+export function argumentsHaveResidualSensitive(
+  args: Record<string, unknown>,
+  session: DetectionSession,
+  types: ReadonlySet<RedactableEntityType> = new Set(DEFAULT_REDACTABLE_ENTITIES),
+  destinations: readonly string[] = [],
+): boolean {
+  const allowed = new Set(destinations.map((entry) => entry.trim().toLowerCase()));
+  const texts: string[] = [];
+  collectArgumentTexts(args, texts, 0);
+  for (const text of texts) {
+    if (allowed.has(text.trim().toLowerCase())) {
+      continue;
+    }
+    if (spansForText(text, types, session).length > 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Detect redactable entity types present in text. */

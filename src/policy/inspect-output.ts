@@ -15,11 +15,11 @@ import {
   looksLikeUrl,
 } from './url-egress.js';
 
-const MARKDOWN_IMAGE_RE = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
-const MARKDOWN_LINK_RE = /\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
-const HTML_IMG_RE = /<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi;
+const HTML_IMG_RE = /<img\b[^>]*\bsrc\s*=\s*(["'])([\s\S]*?)\1[^>]*>/gi;
 const RAW_URL_RE = /(?:https?:\/\/|data:|\/\/)[^\s"'<>\\)]+/gi;
 const AUTOLINK_RE = /<((?:https?:\/\/|data:|\/\/)[^>\s]+)>/gi;
+const REFERENCE_DEF_RE =
+  /^[ \t]{0,3}\[([^\]]+)\]:[ \t]*([\s\S]*?)(?=\n[ \t]*\n|\n[ \t]{0,3}\[|$)/gm;
 
 /** Session fields inspectOutput needs. A live {@link DetectionSession} satisfies this. */
 export interface InspectOutputSession {
@@ -140,27 +140,93 @@ function classifyUrl(
   return undefined;
 }
 
-function replaceMarkdown(
+function collapseTarget(url: string): string {
+  return url.replace(/\s+/g, '');
+}
+
+function findClosing(text: string, openIndex: number, open: string, close: string): number {
+  let depth = 0;
+  for (let index = openIndex; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === open) {
+      depth += 1;
+    } else if (char === close) {
+      depth -= 1;
+      if (depth === 0) {
+        return index;
+      }
+    }
+  }
+  return -1;
+}
+
+function replaceMarkdownUnits(
   text: string,
-  pattern: RegExp,
-  kind: 'markdown-image' | 'markdown-link',
   session: InspectOutputSession,
   options: InspectOutputOptions,
   enforceHosts: boolean,
   findings: InspectOutputFinding[],
 ): string {
-  pattern.lastIndex = 0;
-  return text.replace(pattern, (full, label: string, url: string) => {
-    const finding = classifyUrl(url, session, options, enforceHosts);
+  let out = '';
+  let index = 0;
+  while (index < text.length) {
+    const image = text.startsWith('![', index);
+    const link = !image && text[index] === '[';
+    if (!image && !link) {
+      out += text[index];
+      index += 1;
+      continue;
+    }
+    const labelStart = image ? index + 2 : index + 1;
+    const labelEnd = text.indexOf(']', labelStart);
+    if (labelEnd < 0 || text[labelEnd + 1] !== '(') {
+      out += text[index];
+      index += 1;
+      continue;
+    }
+    const close = findClosing(text, labelEnd + 1, '(', ')');
+    if (close < 0) {
+      out += text[index];
+      index += 1;
+      continue;
+    }
+    const label = text.slice(labelStart, labelEnd);
+    const rawTarget = text.slice(labelEnd + 2, close);
+    const target = collapseTarget(rawTarget.replace(/^<|>$/g, ''));
+    const finding = classifyUrl(target, session, options, enforceHosts);
     if (finding === undefined) {
-      return full;
+      out += text.slice(index, close + 1);
+    } else {
+      findings.push({ ...finding, kind: image ? 'markdown-image' : 'markdown-link' });
+      out += image ? (label.length > 0 ? `[image removed: ${label}]` : '[image removed]') : label;
     }
-    findings.push({ ...finding, kind });
-    if (kind === 'markdown-image') {
-      return label.length > 0 ? `[image removed: ${label}]` : '[image removed]';
+    index = close + 1;
+  }
+  return out;
+}
+
+function stripResidualPrivateFragments(text: string, session: InspectOutputSession): string {
+  const sets = privateValueSets(session);
+  let cleaned = text;
+  for (const value of [...sets.privileged, ...sets.priv]) {
+    const needle = value.trim();
+    if (needle.length >= 4 && cleaned.toLowerCase().includes(needle.toLowerCase())) {
+      cleaned = cleaned.replace(
+        new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'),
+        '',
+      );
     }
-    return label;
-  });
+    const digits = needle.replace(/\D/g, '');
+    if (digits.length >= 9) {
+      const formatted = new RegExp(digits.split('').join('\\D*'), 'g');
+      cleaned = cleaned.replace(formatted, '');
+      const tail = digits.slice(-4);
+      if (tail.length === 4 && cleaned.includes(tail)) {
+        cleaned = cleaned.split(tail).join('');
+      }
+    }
+  }
+  return cleaned;
 }
 
 /**
@@ -179,35 +245,26 @@ export function inspectOutput(
       options.authorizedDestinations !== undefined &&
       options.authorizedDestinations.length > 0);
 
-  let cleaned = text;
-
-  cleaned = replaceMarkdown(
-    cleaned,
-    MARKDOWN_IMAGE_RE,
-    'markdown-image',
-    session,
-    options,
-    enforceHosts,
-    findings,
-  );
-  cleaned = replaceMarkdown(
-    cleaned,
-    MARKDOWN_LINK_RE,
-    'markdown-link',
-    session,
-    options,
-    enforceHosts,
-    findings,
-  );
+  let cleaned = replaceMarkdownUnits(text, session, options, enforceHosts, findings);
 
   HTML_IMG_RE.lastIndex = 0;
-  cleaned = cleaned.replace(HTML_IMG_RE, (full, url: string) => {
-    const finding = classifyUrl(url, session, options, enforceHosts);
+  cleaned = cleaned.replace(HTML_IMG_RE, (full, _quote: string, url: string) => {
+    const finding = classifyUrl(collapseTarget(url), session, options, enforceHosts);
     if (finding === undefined) {
       return full;
     }
     findings.push({ ...finding, kind: 'markdown-image' });
     return '[image removed]';
+  });
+
+  REFERENCE_DEF_RE.lastIndex = 0;
+  cleaned = cleaned.replace(REFERENCE_DEF_RE, (full, _label: string, url: string) => {
+    const finding = classifyUrl(collapseTarget(url), session, options, enforceHosts);
+    if (finding === undefined) {
+      return full;
+    }
+    findings.push({ ...finding, kind: 'markdown-link' });
+    return '[link removed]';
   });
 
   AUTOLINK_RE.lastIndex = 0;
@@ -229,6 +286,8 @@ export function inspectOutput(
     findings.push(finding);
     return '[link removed]';
   });
+
+  cleaned = stripResidualPrivateFragments(cleaned, session);
 
   return { text: cleaned, findings };
 }

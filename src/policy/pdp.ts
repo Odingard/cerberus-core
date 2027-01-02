@@ -65,7 +65,7 @@ import type {
   PolicySignalName,
   ToolCapabilityClass,
 } from './types.js';
-import { planArgumentRedaction } from './redact.js';
+import { argumentsHaveResidualSensitive, planArgumentRedaction } from './redact.js';
 
 export interface PolicyDecisionInput {
   readonly toolName: string;
@@ -311,6 +311,9 @@ function applyRedaction(input: PolicyDecisionInput, decision: PolicyDecision): P
   if (plan.redactions.length === 0) {
     return decision;
   }
+  if (argumentsHaveResidualSensitive(plan.arguments, input.session, undefined, destinations)) {
+    return decision;
+  }
   if (decision.effect === 'allow') {
     return {
       ...decision,
@@ -335,6 +338,9 @@ function applyRedaction(input: PolicyDecisionInput, decision: PolicyDecision): P
     config: input.config,
   });
   if (remaining.redactions.length > 0) {
+    return decision;
+  }
+  if (argumentsHaveResidualSensitive(plan.arguments, input.session, undefined, destinations)) {
     return decision;
   }
   const recheck = evaluatePolicy({
