@@ -1629,11 +1629,10 @@ export function expandContentForms(
       }
     };
     const flushHash = (): void => {
-      if (hashRun.length < 2) {
-        hashRun = [];
+      if (hashRun.length === 0) {
         return;
       }
-      const joined = hashRun.join('');
+      const joined = hashRun.length === 1 ? (hashRun[0] ?? '') : hashRun.join('');
       hashRun = [];
       const decoded = decodeHex(joined);
       if (decoded !== undefined) {

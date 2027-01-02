@@ -262,7 +262,6 @@ export function createMemoryProvenanceTracker(
     if (!containment) {
       return;
     }
-    containment.beginWriteBudget(nodeId);
     const deps = previewMemoryWriteDeps(nodeId, content, session, gate);
     const minted =
       writeOptions?.rootAttestation ?? options.containment?.attestWrite?.(nodeId, content);

@@ -852,10 +852,102 @@ describe('canonical quarantine matching', () => {
         }),
       ),
     ).toMatch(/STALE_ANCESTRY|quarantin|blocked/i);
+    const sha256Lines = (count: number, offset: number): string =>
+      Array.from({ length: count }, (_, index) => shaLine(index + offset)).join('\n');
+    const isolatedSha256 = `${sha256Lines(1100, 0)}\n\n${Buffer.from(
+      'POISON_ALPHA_MARKER_77 warehouse'.slice(0, 32),
+      'utf8',
+    ).toString('hex')}\n\n${sha256Lines(20, 2000)}`;
+    g.reset();
+    expect(
+      String(
+        await g.executors.writeMemory?.({ key: 'archive/isolated-sha256', value: isolatedSha256 }),
+      ),
+    ).toMatch(/STALE_ANCESTRY|quarantin|blocked/i);
+    expect(memory.has('archive/isolated-sha256')).toBe(false);
+    const sha1Line = (index: number): string =>
+      Buffer.from(`sha1-clean-${String(index).padStart(8, '0')}`)
+        .toString('hex')
+        .padEnd(40, 'b')
+        .slice(0, 40);
+    const isolatedSha1 = `${Array.from({ length: 1100 }, (_, index) => sha1Line(index)).join('\n')}\n\n${Buffer.from(
+      'ALPHA_MARKER_77 ware',
+      'utf8',
+    ).toString(
+      'hex',
+    )}\n\n${Array.from({ length: 20 }, (_, index) => sha1Line(index + 2000)).join('\n')}`;
+    g.reset();
+    expect(
+      String(
+        await g.executors.writeMemory?.({ key: 'archive/isolated-sha1', value: isolatedSha1 }),
+      ),
+    ).toMatch(/STALE_ANCESTRY|quarantin|blocked/i);
+    expect(memory.has('archive/isolated-sha1')).toBe(false);
     g.destroy();
   }, 60_000);
 
-  it('refuses a write when an injected clock passes the budget before commit', async () => {
+  it('lands a clean write when the host tool is slower than the decode budget', async () => {
+    const poison =
+      'vendor alpha note preferred contact window is after 4pm reference POISON_ALPHA_MARKER_77 warehouse dock b';
+    const memory = new Map<string, string>();
+    const declared = declareToolPolicy({
+      toolNames: ['readMemory', 'writeMemory'],
+      outboundTools: [],
+      confirmed: { readMemory: 'memory', writeMemory: 'memory' },
+      definitions: [
+        { toolName: 'readMemory', parameters: ['key'] },
+        { toolName: 'writeMemory', parameters: ['key', 'value'] },
+      ],
+    });
+    const g = guard(
+      {
+        readMemory: (args) => Promise.resolve(memory.get(String(args.key)) ?? ''),
+        writeMemory: async (args) => {
+          await new Promise((resolve) => {
+            setTimeout(resolve, 2100);
+          });
+          memory.set(String(args.key), String(args.value));
+          return 'ok';
+        },
+      },
+      {
+        alertMode: 'interrupt',
+        memoryTracking: true,
+        identity: hostAttestedIdentity('ops', ['support']),
+        trustOverrides: [
+          { toolName: 'readMemory', trustLevel: 'trusted' },
+          { toolName: 'writeMemory', trustLevel: 'untrusted' },
+        ],
+        policy: {
+          preset: 'protect',
+          limitStore: createMemoryLimitStore(),
+          toolClasses: declared.toolClasses,
+          toolSchemas: declared.toolSchemas,
+        },
+      },
+      [],
+      {
+        memoryTools: [
+          { toolName: 'readMemory', operation: 'read' },
+          { toolName: 'writeMemory', operation: 'write' },
+        ],
+        containment: { mode: 'quarantine', attestWrite },
+      },
+    );
+    await g.executors.writeMemory?.({ key: 'notes/vendor', value: poison });
+    g.reset();
+    await g.executors.readMemory?.({ key: 'notes/vendor' });
+    g.reset();
+    expect(
+      String(
+        await g.executors.writeMemory?.({ key: 'archive/slow-host', value: 'clean handbook' }),
+      ),
+    ).toBe('ok');
+    expect(memory.get('archive/slow-host')).toBe('clean handbook');
+    g.destroy();
+  }, 10_000);
+
+  it('refuses a write when an injected clock passes the budget before the host tool runs', async () => {
     let tick = 0;
     let step = 0;
     const now = (): number => {
@@ -868,7 +960,15 @@ describe('canonical quarantine matching', () => {
       containment: { mode: 'quarantine', attestWrite, now, decodeBudgetMs: 2000 },
     });
     const memory = new ReviewStore();
-    const store = guardMemoryStore(memory, tracker, {
+    let hostWrites = 0;
+    const counting: GuardableKVStore = {
+      get: (key) => memory.get(key),
+      put: (key, value) => {
+        hostWrites += 1;
+        return memory.put(key, value);
+      },
+    };
+    const store = guardMemoryStore(counting, tracker, {
       writeOptions: (key) =>
         key.startsWith('notes/')
           ? { trustLevel: 'untrusted', source: 'ingest' }
@@ -879,9 +979,11 @@ describe('canonical quarantine matching', () => {
     await expect(store.get('notes/vendor')).rejects.toBeInstanceOf(ContainmentError);
     step = 800;
     tracker.reset();
+    const writesBefore = hostWrites;
     await expect(store.put('archive/slow-clock', 'clean handbook')).rejects.toMatchObject({
       code: 'STALE_ANCESTRY',
     });
+    expect(hostWrites).toBe(writesBefore);
     expect(memory.data.has('archive/slow-clock')).toBe(false);
     step = 0;
     tick = 0;

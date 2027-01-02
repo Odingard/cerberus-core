@@ -362,15 +362,6 @@ export function interceptToolCall(
 
     // Record wall time including tool execution (used for OTel span)
     const startMs = Date.now();
-    if (containment && memoryTools && memoryTools.length > 0) {
-      const memoryConfig = memoryToolByName.get(toolName);
-      if (memoryConfig?.operation === 'write') {
-        const nodeId = extractNodeId(args, memoryConfig);
-        if (nodeId !== undefined) {
-          containment.beginWriteBudget(nodeId);
-        }
-      }
-    }
 
     // Per-turn EGI gate: verify the signed manifest before any detection
     // layer or executor runs. A failed signature = cryptographic
@@ -1060,40 +1051,14 @@ export function interceptToolCall(
             );
             const criticality = resolveWriteCriticality(ctx.toolArguments['criticality']);
             const minted = attestWrite?.(writeNodeId, writeContent);
-            try {
-              containment.commitWrite({
-                nodeId: writeNodeId,
-                deps: writeDeps,
-                content: writeContent,
-                timestamp: ctx.timestamp,
-                ...(criticality !== undefined ? { criticality } : {}),
-                ...(minted !== undefined ? { rootAttestation: minted } : {}),
-              });
-            } catch (error: unknown) {
-              const message = containmentBlockMessage(error);
-              if (message === undefined) {
-                throw error;
-              }
-              const blockedOutcome = finalizeAssessment(
-                {
-                  turnId,
-                  vector: { l1: false, l2: false, l3: false, l4: false },
-                  score: 0,
-                  action: 'interrupt',
-                  signals: [],
-                  timestamp: Date.now(),
-                  origin,
-                  originChain: [...session.originsByTurn.values()],
-                },
-                turnId,
-                startMs,
-                [],
-                true,
-                'post-execution',
-                { effect: 'deny', held: false, reason: message },
-              );
-              return formatBlockedToolMessage(blockedOutcome);
-            }
+            containment.commitWrite({
+              nodeId: writeNodeId,
+              deps: writeDeps,
+              content: writeContent,
+              timestamp: ctx.timestamp,
+              ...(criticality !== undefined ? { criticality } : {}),
+              ...(minted !== undefined ? { rootAttestation: minted } : {}),
+            });
           }
         }
       }

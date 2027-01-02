@@ -98,6 +98,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
   const quarantineCarry = new Set<string>();
   const preparedContent = new Map<string, PreparedQuarantineContent>();
   const writeStartedAt = new Map<string, number>();
+  const admittedWrites = new Set<string>();
   for (const key of store.keys()) {
     if (key.startsWith(MEMBER_PREFIX)) {
       membership.add(key.slice(MEMBER_PREFIX.length));
@@ -413,18 +414,14 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     );
   };
 
-  const beginWriteBudget = (nodeId: string): void => {
-    writeStartedAt.set(nodeId, now());
-  };
-
   const admitWrite = (input: WriteAdmissionInput): void => {
-    if (!writeStartedAt.has(input.nodeId)) {
-      writeStartedAt.set(input.nodeId, now());
-    }
+    writeStartedAt.set(input.nodeId, now());
     try {
       admitWriteBody(input);
+      admittedWrites.add(input.nodeId);
     } catch (error: unknown) {
       writeStartedAt.delete(input.nodeId);
+      admittedWrites.delete(input.nodeId);
       throw error;
     }
   };
@@ -488,15 +485,8 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
   };
 
   const commitWrite = (input: WriteAdmissionInput): void => {
-    const startedAt = writeStartedAt.get(input.nodeId) ?? now();
-    if (budgetExceeded(startedAt)) {
-      writeStartedAt.delete(input.nodeId);
-      refuseOverBudget(input.nodeId);
-    }
-    admitWrite(input);
-    if (budgetExceeded(writeStartedAt.get(input.nodeId) ?? startedAt)) {
-      writeStartedAt.delete(input.nodeId);
-      refuseOverBudget(input.nodeId);
+    if (!admittedWrites.has(input.nodeId)) {
+      admitWrite(input);
     }
     noteWrite(input);
     if (input.content !== undefined) {
@@ -504,6 +494,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     }
     store.delete(`${RELEASE_PREFIX}${input.nodeId}`);
     writeStartedAt.delete(input.nodeId);
+    admittedWrites.delete(input.nodeId);
   };
 
   const isReleased = (nodeId: string): boolean => {
@@ -610,7 +601,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
       return false;
     }
     if (content === lastMatchedContent) {
-      return lastMatch || budgetExceeded(startedAt);
+      return lastMatch;
     }
     const expanded = expandContentForms(content, startedAt, decodeBudgetMs, now);
     if (expanded.bomb || budgetExceeded(startedAt)) {
@@ -756,7 +747,6 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
   return {
     enabled: true,
     noteWrite,
-    beginWriteBudget,
     admitWrite,
     commitWrite,
     isReleased,
