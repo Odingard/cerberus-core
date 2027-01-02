@@ -18,8 +18,8 @@ const CORE_WORKFLOW = fileURLToPath(
 const PACKAGE_JSON = fileURLToPath(new URL('../../package.json', import.meta.url));
 
 describe('mcp-proxy publish workflow', () => {
-  const workflow = readFileSync(PROXY_WORKFLOW, 'utf8');
-  const corePublish = readFileSync(CORE_WORKFLOW, 'utf8');
+  const workflow = readFileSync(PROXY_WORKFLOW, 'utf8').replace(/\r\n/g, '\n');
+  const corePublish = readFileSync(CORE_WORKFLOW, 'utf8').replace(/\r\n/g, '\n');
   const pkg = JSON.parse(readFileSync(PACKAGE_JSON, 'utf8')) as {
     name: string;
     files: string[];

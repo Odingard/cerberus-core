@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 interface Fence {
@@ -52,7 +52,7 @@ function extractFences(markdown: string): LocatedFence[] {
 }
 
 function extractSnippets(file: string): Snippet[] {
-  const markdown = readFileSync(join(ROOT, file), 'utf8');
+  const markdown = readFileSync(join(ROOT, file), 'utf8').replace(/\r\n/g, '\n');
   const fences = extractFences(markdown);
   const snippets: Snippet[] = [];
   let index = 0;
@@ -106,7 +106,7 @@ function runSnippet(snippet: Snippet): { status: number | null; stdout: string; 
   const file = join(dir, `snippet-${String(snippet.index)}.mts`);
   const rewritten = snippet.code.replaceAll(
     /from ['"]@cerberus-ai\/core['"]/g,
-    `from '${join(ROOT, 'src/index.ts')}'`,
+    `from '${pathToFileURL(join(ROOT, 'src/index.ts')).href}'`,
   );
   writeFileSync(file, rewritten);
   const result = spawnSync(process.execPath, ['--import', 'tsx', file], {
@@ -115,7 +115,7 @@ function runSnippet(snippet: Snippet): { status: number | null; stdout: string; 
     env: { ...process.env, CERBERUS_DOC_SNIPPET: '1' },
     timeout: 20_000,
   });
-  const stdout = result.stdout ?? '';
+  const stdout = (result.stdout ?? '').replace(/\r\n/g, '\n');
   return {
     status: result.status,
     stdout,
