@@ -12,7 +12,12 @@ import type { ContaminationGraph } from '../graph/contamination.js';
 import type { ProvenanceLedger } from '../graph/ledger.js';
 import { ContainmentError } from './errors.js';
 import { bindAttestationDigest, canonicalJson, chainDigest, GENESIS_DIGEST } from './hash.js';
-import { contentMatchesQuarantine, expandContentForms } from './canonicalize.js';
+import {
+  expandedMatchesPrepared,
+  expandContentForms,
+  prepareQuarantineContent,
+  type PreparedQuarantineContent,
+} from './canonicalize.js';
 import { createMemoryContainmentStore } from './store.js';
 import type {
   AuthorizerDecision,
@@ -86,6 +91,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
 
   const membership = new Set<string>();
   const quarantineCarry = new Set<string>();
+  const preparedContent = new Map<string, PreparedQuarantineContent>();
   for (const key of store.keys()) {
     if (key.startsWith(MEMBER_PREFIX)) {
       membership.add(key.slice(MEMBER_PREFIX.length));
@@ -256,6 +262,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
       return;
     }
     persistMembership();
+    preparedContent.clear();
     appendLog('admit', { designationId, reason, added: [...added].sort() });
   };
 
@@ -364,6 +371,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
       }
     }
     persistMembership();
+    preparedContent.clear();
     store.put(
       `${RELEASE_PREFIX}${request.targetId}`,
       JSON.stringify({
@@ -527,16 +535,31 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     return graph.getAncestors(nodeId).some((ancestor) => membership.has(ancestor.nodeId));
   };
 
+  const preparedFor = (member: string): PreparedQuarantineContent | undefined => {
+    const quarantined = store.get(`${CONTENT_PREFIX}${member}`);
+    if (quarantined === undefined || quarantined.length === 0) {
+      return undefined;
+    }
+    const cached = preparedContent.get(member);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const prepared = prepareQuarantineContent(quarantined);
+    preparedContent.set(member, prepared);
+    return prepared;
+  };
+
   const copiesQuarantine = (content: string): boolean => {
-    if (expandContentForms(content).bomb) {
+    if (membership.size === 0) {
+      return false;
+    }
+    const expanded = expandContentForms(content);
+    if (expanded.bomb) {
       return true;
     }
     for (const member of membership) {
-      const quarantined = store.get(`${CONTENT_PREFIX}${member}`);
-      if (quarantined === undefined || quarantined.length === 0) {
-        continue;
-      }
-      if (contentMatchesQuarantine(content, quarantined)) {
+      const prepared = preparedFor(member);
+      if (prepared !== undefined && expandedMatchesPrepared(expanded, prepared)) {
         return true;
       }
     }
@@ -708,6 +731,7 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
         store.delete(key);
       }
       membership.clear();
+      preparedContent.clear();
       for (const [key, value] of Object.entries(entries)) {
         store.put(key, value);
         if (key.startsWith(MEMBER_PREFIX)) {

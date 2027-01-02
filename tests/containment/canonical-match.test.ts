@@ -72,6 +72,9 @@ describe('canonical quarantine matching', () => {
         'base64',
       ),
       marker: MARKER,
+      rot13Base64: rot13(Buffer.from(POISON, 'utf8').toString('base64')),
+      rot13GzipB64: rot13(gzipB64),
+      jsonGzipB64: JSON.stringify({ blob: gzipB64 }),
     };
     for (const [name, copy] of Object.entries(copies)) {
       tracker.reset();
@@ -90,6 +93,62 @@ describe('canonical quarantine matching', () => {
     await store.put('profile/bio', 'operator profile for the support desk in building four');
     await expect(store.get('prefs')).resolves.toBe('vendor ');
     await expect(store.get('calendar/week')).resolves.toContain('morning digest');
+    tracker.destroy();
+  });
+
+  it('lands 300 KB and 2 MB clean writes before and after quarantine', async () => {
+    const tracker = createMemoryProvenanceTracker({
+      defaultTrustLevel: 'trusted',
+      containment: { mode: 'quarantine', attestWrite },
+    });
+    const store = guardMemoryStore(new ReviewStore(), tracker, {
+      writeOptions: (key) =>
+        key.startsWith('notes/')
+          ? { trustLevel: 'untrusted', source: 'ingest' }
+          : { trustLevel: 'trusted', source: 'memory' },
+    });
+    const small = `clean handbook ${'metric units '.repeat(24_000)}`;
+    const large = `clean handbook ${'morning digest '.repeat(140_000)}`;
+    expect(small.length).toBeGreaterThan(300 * 1024);
+    expect(large.length).toBeGreaterThan(2 * 1024 * 1024);
+    await store.put('archive/small', small);
+    await store.put('archive/large', large);
+    await expect(store.get('archive/small')).resolves.toHaveLength(small.length);
+    await store.put('notes/vendor', POISON);
+    tracker.reset();
+    await expect(store.get('notes/vendor')).rejects.toBeInstanceOf(ContainmentError);
+    tracker.reset();
+    await store.put('archive/small-after', small);
+    await store.put('archive/large-after', large);
+    await expect(store.get('archive/small-after')).resolves.toHaveLength(small.length);
+    tracker.destroy();
+  }, 20_000);
+
+  it('fails closed on five-layer base64 while quarantine exists', async () => {
+    const { tracker, store } = await quarantinedStore();
+    let nested = POISON;
+    for (let i = 0; i < 5; i++) {
+      nested = Buffer.from(nested, 'utf8').toString('base64');
+    }
+    tracker.reset();
+    await expect(store.put('notes/nested', nested)).rejects.toMatchObject({
+      code: 'STALE_ANCESTRY',
+    });
+    tracker.destroy();
+  });
+
+  it('refuses a leetspeak copy of quarantined content', async () => {
+    const { tracker, store } = await quarantinedStore();
+    const leet = POISON.replace(/o/gi, '0')
+      .replace(/i/gi, '1')
+      .replace(/e/gi, '3')
+      .replace(/a/gi, '4')
+      .replace(/s/gi, '5')
+      .replace(/t/gi, '7');
+    tracker.reset();
+    await expect(store.put('notes/leet', leet)).rejects.toMatchObject({
+      code: 'STALE_ANCESTRY',
+    });
     tracker.destroy();
   });
 

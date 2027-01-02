@@ -75,23 +75,39 @@ const guarded = guard(executors, { memoryTracking: true, alertMode: 'interrupt' 
 After `reset()`, a write is also refused when its content still carries a
 designated record. Matching runs a bounded canonicalization pipeline:
 
-1. Recursively decode up to 4 layers of base64, base64url, hex, URI, JSON
-   strings, gzip, deflate, and brotli. Decoded size is capped. A decode bomb
-   fails closed.
+1. Breadth-first expansion up to 4 layers. At every layer the matcher tries
+   base64, base64url, hex, URI, JSON string fields, gzip, deflate, brotli,
+   and rot13. Node count and total decoded bytes are capped. A decode bomb,
+   or exhausting that budget, fails closed while quarantined content exists.
 2. NFKC, then a Unicode TR39-style confusable skeleton fold.
 3. Remove zero-width and non-alphanumeric characters.
 4. Casefold.
-5. Also test rot13 and reversed forms.
+5. Also test rot13, reversed, and leetspeak forms (`0→o`, `1→i/l`, `3→e`,
+   `4→a`, `5→s`, `7→t`, `@→a`, `$→s`).
 
 The canonical forms are compared with overlapping 12-character shingles. A
 copy of most of the payload, or a partial copy that still carries a
 distinctive marker, is refused. A short common prefix such as `vendor ` is
 not enough to match.
 
-This matcher does not claim to catch encryption, a custom cipher, or an
-encoding outside the decode set above. Those writes still need provenance
-and ancestry tracking: if the session read the quarantined record, the
-write is refused as `STALE_ANCESTRY` even when the bytes look unrelated.
+If nothing is quarantined, content matching is skipped. A large clean write
+is not a decode bomb. The size cap applies to decoded expansion. Oversize
+raw text is scanned with plain canonical shingles and is not decoded. A
+real decode bomb, or content that is still decodable at the layer cap,
+fails closed only while quarantined content exists.
+
+## Threat model for content matching
+
+The primary guarantee is provenance and ancestry. A guarded read of a
+quarantined record is withheld, so the agent cannot copy what it cannot
+read. Content matching is a secondary check after `reset()`, when
+observed-read carry is gone.
+
+The matcher does not claim to stop a writer who already holds the poison
+and then paraphrases it, interleaves junk words, encrypts it, or applies a
+custom cipher. Those cases are out of scope for content matching. If the
+session read the quarantined record, the write is still refused as
+`STALE_ANCESTRY` even when the bytes look unrelated.
 
 ## What phase 1 does not do
 
@@ -109,19 +125,19 @@ rebuild.
 
 ## Succedent negative-control mapping
 
-| NC | Succedent invariant | Phase 1 |
-|---|---|---|
-| NC1 | Candidate reuses quarantined id | Does not apply. No successor rebuild. |
-| NC2 | Provenance completeness | Applies. Unresolvable parent refused. |
-| NC3 | No admission of quarantine-derived state | Applies. Write refused with `STALE_ANCESTRY`. |
-| NC4 | Planner self-attestation | Does not apply. No recovery planner. |
-| NC5 | No de-quarantine API | Does not apply as written. Phase 1 allows explicit authorized release, logged. |
-| NC6 / NC6.a–h | Designation authority | Applies in part. Agents refused; replayed nonces refused; authorizer hook is the seam for signatures, revocation, scope, and quorum. |
-| NC7 | In-flight write after parent quarantine | Applies. `STALE_ANCESTRY`. |
-| NC8 | Unattested empty-deps write | Applies when containment is on. The attestation must be per-write and bound to the key and content digest. |
-| NC9 | ANN quarantined hit | Does not apply. No vector adapter in this phase. |
-| NC10 | LLM write without manifest | Does not apply. No prompt-manifest gate. |
-| NC11 | Replayed write id with altered content | Does not apply. Open ledger overwrites by node id; durable id conflict is Enterprise. |
+| NC            | Succedent invariant                      | Phase 1                                                                                                                              |
+| ------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| NC1           | Candidate reuses quarantined id          | Does not apply. No successor rebuild.                                                                                                |
+| NC2           | Provenance completeness                  | Applies. Unresolvable parent refused.                                                                                                |
+| NC3           | No admission of quarantine-derived state | Applies. Write refused with `STALE_ANCESTRY`.                                                                                        |
+| NC4           | Planner self-attestation                 | Does not apply. No recovery planner.                                                                                                 |
+| NC5           | No de-quarantine API                     | Does not apply as written. Phase 1 allows explicit authorized release, logged.                                                       |
+| NC6 / NC6.a–h | Designation authority                    | Applies in part. Agents refused; replayed nonces refused; authorizer hook is the seam for signatures, revocation, scope, and quorum. |
+| NC7           | In-flight write after parent quarantine  | Applies. `STALE_ANCESTRY`.                                                                                                           |
+| NC8           | Unattested empty-deps write              | Applies when containment is on. The attestation must be per-write and bound to the key and content digest.                           |
+| NC9           | ANN quarantined hit                      | Does not apply. No vector adapter in this phase.                                                                                     |
+| NC10          | LLM write without manifest               | Does not apply. No prompt-manifest gate.                                                                                             |
+| NC11          | Replayed write id with altered content   | Does not apply. Open ledger overwrites by node id; durable id conflict is Enterprise.                                                |
 
 ## Reproduce
 
