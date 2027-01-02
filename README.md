@@ -775,10 +775,10 @@ Reference run (Node 24, Intel Xeon, `alertMode: 'log'`, 1000 iterations, median 
 
 | Scenario | Guarded median | Guarded p95 | Guarded p99 |
 |----------|----------------|-------------|-------------|
-| readPrivateData (single call) | 2.9μs | 3.9μs | 4.8μs |
-| fetchExternalContent (single call) | 3.0μs | 4.2μs | 5.0μs |
-| sendOutboundReport (single call) | 5.5μs | 7.1μs | 10μs |
-| **Full 3-call session** | **11μs** | **15μs** | **22μs** |
+| readPrivateData (single call) | 3.0μs | 4.2μs | 5.6μs |
+| fetchExternalContent (single call) | 2.8μs | 3.9μs | 5.7μs |
+| sendOutboundReport (single call) | 5.3μs | 7.4μs | 11μs |
+| **Full 3-call session** | **12μs** | **17μs** | **26μs** |
 
 **The full Lethal Trifecta detection session adds tens of microseconds across a 3-call session — well under 0.1% of a typical 600ms LLM API call.** The harness enforces regression thresholds, so `npm run bench` fails if overhead exceeds the budget.
 
