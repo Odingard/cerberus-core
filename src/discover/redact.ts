@@ -1,9 +1,21 @@
-/** Allowlist MCP command output so discovery inventories cannot print secrets. */
-
-import { existsSync, realpathSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+/** Deterministic MCP command and argument output for discovery inventories. */
 
 const REDACTED = '[REDACTED]';
+const PATH_PLACEHOLDER = '[path]';
+
+/**
+ * Known package runners. A two-token runner needs its subcommand before the
+ * launched package or image. This is the only runner list.
+ */
+export const KNOWN_MCP_RUNNERS = [
+  { command: 'npx' },
+  { command: 'uvx' },
+  { command: 'bunx' },
+  { command: 'pnpm', subcommand: 'dlx' },
+  { command: 'yarn', subcommand: 'dlx' },
+  { command: 'pipx', subcommand: 'run' },
+  { command: 'docker', subcommand: 'run' },
+] as const;
 
 const BOOLEAN_SWITCHES = new Set([
   '-y',
@@ -17,14 +29,12 @@ const BOOLEAN_SWITCHES = new Set([
 ]);
 
 const NPM_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
-const DIST_TAG = /^[a-zA-Z][a-zA-Z0-9._-]*$/;
-const SEMVER =
-  /^(?:\^|~|>=|<=|>|<|=)?v?\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$|^\*$|^\d+\.x$|^\d+\.\d+\.x$/;
+const STRICT_SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const ALLOWED_TAGS = new Set(['latest', 'next', 'beta', 'alpha', 'canary', 'rc']);
+const DOCKER_IMAGE = /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$/;
 
 const TOKEN_PREFIX =
   /(?:ghp_|gho_|ghs_|github_pat_|sk_live_|pk_live_|sk-|xox[abprs]-|AKIA|ASIA|AIza|glpat-|npm_|hf_|eyJ|Bearer\b)/;
-
-/** Slash is excluded so package and path separators do not form one entropy run. */
 const HIGH_ENTROPY_RUN = /[A-Za-z0-9+=_-]{20,}/g;
 
 const URL_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
@@ -47,13 +57,41 @@ function shannonEntropy(value: string): number {
   return entropy;
 }
 
-/** True when a printable value still looks like a credential. */
+/** True when a URL or server-name string still looks like a credential. */
 export function looksLikeSecret(value: string): boolean {
   if (TOKEN_PREFIX.test(value)) {
     return true;
   }
   const runs = value.match(HIGH_ENTROPY_RUN) ?? [];
   return runs.some((run) => shannonEntropy(run) >= 3.85);
+}
+
+function commandBasename(command: string): string {
+  const parts = command.split(/[\\/]/);
+  const base = parts[parts.length - 1] ?? command;
+  if (base.length === 0 || !COMMAND_BASENAME.test(base)) {
+    return REDACTED;
+  }
+  return base;
+}
+
+function runnerFor(basename: string): (typeof KNOWN_MCP_RUNNERS)[number] | undefined {
+  return KNOWN_MCP_RUNNERS.find((runner) => runner.command === basename);
+}
+
+function isPathShaped(value: string): boolean {
+  return (
+    value.startsWith('.') ||
+    value.startsWith('/') ||
+    value.startsWith('\\') ||
+    value.includes('/') ||
+    value.includes('\\')
+  );
+}
+
+function flagName(arg: string): string {
+  const eq = arg.indexOf('=');
+  return eq === -1 ? arg : arg.slice(0, eq);
 }
 
 function splitPackageSpec(value: string): { name: string; version?: string } | undefined {
@@ -75,75 +113,39 @@ function splitPackageSpec(value: string): { name: string; version?: string } | u
   return { name: value.slice(0, versionAt), version: value.slice(versionAt + 1) };
 }
 
-/**
- * Unscoped names print only when they look like package ids (`docs-mcp`),
- * not bare words (`alice`, `hunter2`) or passphrase-shaped hyphen runs.
- */
-function isPrintableUnscopedName(name: string): boolean {
-  if (!/[-_.]/.test(name)) {
-    return false;
-  }
-  return name.split(/[-_.]/).filter((part) => part.length > 0).length < 4;
+function printableVersion(version: string): string {
+  return STRICT_SEMVER.test(version) || ALLOWED_TAGS.has(version) ? version : REDACTED;
 }
 
-function isPackageSpec(value: string): boolean {
+function redactLaunchedPackage(value: string): string {
   const parsed = splitPackageSpec(value);
   if (parsed === undefined || !NPM_NAME.test(parsed.name)) {
-    return false;
+    return isPathShaped(value) ? PATH_PLACEHOLDER : REDACTED;
   }
-  if (parsed.version !== undefined) {
-    return SEMVER.test(parsed.version) || DIST_TAG.test(parsed.version);
+  if (parsed.version === undefined) {
+    return parsed.name;
   }
-  if (parsed.name.startsWith('@')) {
-    return true;
-  }
-  return isPrintableUnscopedName(parsed.name);
+  return `${parsed.name}@${printableVersion(parsed.version)}`;
 }
 
-function packageParts(value: string): string[] {
-  const parsed = splitPackageSpec(value);
-  if (parsed === undefined) {
-    return [value];
+function redactDockerImage(value: string): string {
+  if (value.startsWith('.') || value.startsWith('/') || value.startsWith('\\')) {
+    return PATH_PLACEHOLDER;
   }
-  const nameParts = parsed.name.replace(/^@/, '').split('/');
-  return parsed.version === undefined ? nameParts : [...nameParts, parsed.version];
+  const tagAt = value.lastIndexOf(':');
+  const name = tagAt === -1 ? value : value.slice(0, tagAt);
+  const tag = tagAt === -1 ? undefined : value.slice(tagAt + 1);
+  if (!DOCKER_IMAGE.test(name)) {
+    return REDACTED;
+  }
+  if (tag === undefined) {
+    return name;
+  }
+  return `${name}:${printableVersion(tag)}`;
 }
 
-function isExistingProjectPath(value: string, root: string): boolean {
-  if (value.startsWith('-') || value.includes('://') || value.includes('\0')) {
-    return false;
-  }
-  if (!value.includes('/') && !value.includes('\\') && !value.startsWith('.')) {
-    return false;
-  }
-  const resolved = resolve(root, value);
-  if (!existsSync(resolved)) {
-    return false;
-  }
-  try {
-    const realRoot = realpathSync(root);
-    const realValue = realpathSync(resolved);
-    const rel = relative(realRoot, realValue);
-    return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel));
-  } catch {
-    return false;
-  }
-}
-
-function pathSegments(value: string): string[] {
-  return value.split(/[\\/]/).filter((part) => part.length > 0 && part !== '.' && part !== '..');
-}
-
-function allowlistedValueIsSafe(value: string, parts: readonly string[]): boolean {
-  if (looksLikeSecret(value)) {
-    return false;
-  }
-  return parts.every((part) => !looksLikeSecret(part));
-}
-
-function flagName(arg: string): string {
-  const eq = arg.indexOf('=');
-  return eq === -1 ? arg : arg.slice(0, eq);
+function redactPositional(value: string): string {
+  return isPathShaped(value) ? PATH_PLACEHOLDER : REDACTED;
 }
 
 function redactUrl(value: string): string {
@@ -183,82 +185,142 @@ function redactUrl(value: string): string {
   return out;
 }
 
-function redactAllowlistedToken(token: string, root: string): string | undefined {
-  if (BOOLEAN_SWITCHES.has(token)) {
-    return looksLikeSecret(token) ? REDACTED : token;
+interface TokenOut {
+  readonly text: string;
+  readonly consumedNext: boolean;
+}
+
+/**
+ * Redact one argv token. `launched` is true only for the single package or
+ * image slot after a known runner.
+ */
+function redactArgToken(
+  token: string,
+  next: string | undefined,
+  launched: 'package' | 'image' | undefined,
+): TokenOut {
+  if (token === '--') {
+    return { text: token, consumedNext: false };
   }
   if (token.startsWith('-')) {
     const name = flagName(token);
-    return token.includes('=') ? `${name}=${REDACTED}` : name;
+    if (token.includes('=')) {
+      return { text: `${name}=${REDACTED}`, consumedNext: false };
+    }
+    if (!BOOLEAN_SWITCHES.has(token) && next !== undefined && !next.startsWith('-')) {
+      return { text: name, consumedNext: true };
+    }
+    return { text: name, consumedNext: false };
   }
-  if (isPackageSpec(token) && allowlistedValueIsSafe(token, packageParts(token))) {
-    return token;
+  if (launched === 'package') {
+    return { text: redactLaunchedPackage(token), consumedNext: false };
   }
-  if (isExistingProjectPath(token, root) && allowlistedValueIsSafe(token, pathSegments(token))) {
-    return token;
+  if (launched === 'image') {
+    return { text: redactDockerImage(token), consumedNext: false };
   }
-  return undefined;
+  return { text: redactPositional(token), consumedNext: false };
 }
 
-function redactCommandToken(token: string, root: string): string {
-  if (URL_SCHEME.test(token)) {
-    return redactUrl(token);
+function redactArgv(
+  tokens: readonly string[],
+  runner: (typeof KNOWN_MCP_RUNNERS)[number] | undefined,
+): string[] {
+  const out: string[] = [];
+  let index = 0;
+  let sawSubcommand = runner === undefined || !('subcommand' in runner);
+  let launchedSeen = false;
+  let flagsEnded = false;
+
+  while (index < tokens.length) {
+    const token = tokens[index] ?? '';
+    const next = tokens[index + 1];
+    if (!flagsEnded && token === '--') {
+      out.push('--');
+      flagsEnded = true;
+      index += 1;
+      continue;
+    }
+    if (!flagsEnded && token.startsWith('-')) {
+      const redacted = redactArgToken(token, next, undefined);
+      out.push(redacted.text);
+      if (redacted.consumedNext) {
+        out.push(REDACTED);
+        index += 2;
+      } else {
+        index += 1;
+      }
+      continue;
+    }
+    if (!sawSubcommand && runner !== undefined && 'subcommand' in runner) {
+      out.push(token === runner.subcommand ? token : redactPositional(token));
+      sawSubcommand = token === runner.subcommand;
+      index += 1;
+      continue;
+    }
+    if (!launchedSeen && runner !== undefined && sawSubcommand) {
+      const kind = runner.command === 'docker' ? 'image' : 'package';
+      out.push(redactArgToken(token, next, kind).text);
+      launchedSeen = true;
+      index += 1;
+      continue;
+    }
+    out.push(redactPositional(token));
+    index += 1;
   }
-  const assignment = ENV_ASSIGNMENT.exec(token);
-  if (assignment !== null && !token.startsWith('-')) {
-    return `${assignment[1]}=${REDACTED}`;
-  }
-  const allowlisted = redactAllowlistedToken(token, root);
-  if (allowlisted !== undefined) {
-    return allowlisted;
-  }
-  const parts = token.split(/[\\/]/);
-  const base = parts[parts.length - 1] ?? token;
-  if (base.length === 0 || looksLikeSecret(base) || looksLikeSecret(token)) {
-    return REDACTED;
-  }
-  if (token.includes('/') || token.includes('\\')) {
-    return COMMAND_BASENAME.test(base) ? base : REDACTED;
-  }
-  return COMMAND_BASENAME.test(token) ? token : REDACTED;
+  return out;
+}
+
+export interface RedactedMcpLaunch {
+  readonly command: string | null;
+  readonly args: string[];
 }
 
 /**
- * Print a URL as scheme://host[:port] plus safe path segments, drop userinfo,
- * and redact query or fragment values. Whitespace commands are tokenized.
- * Other commands print a secret-checked basename.
+ * Default MCP inventory output:
+ * command basename, flag names, one launched package or image, and
+ * `[REDACTED]` or `[path]` for every other positional.
  */
-export function redactMcpCommand(command: string | null, root: string): string | null {
+export function redactMcpLaunch(
+  command: string | null,
+  args: readonly string[],
+): RedactedMcpLaunch {
   if (command === null) {
-    return null;
+    return { command: null, args: redactArgv(args, undefined) };
   }
   const trimmed = command.trim();
   if (trimmed.length === 0) {
-    return trimmed;
+    return { command: trimmed, args: redactArgv(args, undefined) };
   }
   if (URL_SCHEME.test(trimmed) && !/\s/.test(trimmed)) {
-    return redactUrl(trimmed);
+    return { command: redactUrl(trimmed), args: redactArgv(args, undefined) };
   }
-  if (/\s/.test(trimmed)) {
-    return trimmed
-      .split(/\s+/)
-      .map((token) => redactCommandToken(token, root))
-      .join(' ');
-  }
-  return redactCommandToken(trimmed, root);
-}
 
-/**
- * Print flag names, boolean switches, valid package specs, and existing
- * in-project paths. Every printed value is also secret-checked.
- */
-export function redactMcpArgs(args: readonly string[], root: string): string[] {
-  return args.map((arg) => {
-    if (URL_SCHEME.test(arg)) {
-      return redactUrl(arg);
-    }
-    return redactAllowlistedToken(arg, root) ?? REDACTED;
-  });
+  const rawTokens = /\s/.test(trimmed) ? trimmed.split(/\s+/) : [trimmed];
+  const head = rawTokens[0] ?? trimmed;
+  const assignment = ENV_ASSIGNMENT.exec(head);
+  let commandTokens: string[];
+  let basenameSource: string;
+  if (assignment !== null && rawTokens.length > 1) {
+    commandTokens = [`${assignment[1]}=${REDACTED}`];
+    basenameSource = rawTokens[1] ?? '';
+    commandTokens.push(commandBasename(basenameSource));
+    commandTokens.push(...rawTokens.slice(2));
+  } else {
+    basenameSource = head;
+    commandTokens = [commandBasename(head), ...rawTokens.slice(1)];
+  }
+
+  const basename = commandTokens[assignment !== null && rawTokens.length > 1 ? 1 : 0] ?? '';
+  const runner = runnerFor(basename);
+  const commandRest = commandTokens.slice(assignment !== null && rawTokens.length > 1 ? 2 : 1);
+  const redactedRest = redactArgv([...commandRest, ...args], runner);
+  const redactedCommandRest = redactedRest.slice(0, commandRest.length);
+  const redactedArgs = redactedRest.slice(commandRest.length);
+  const prefix = commandTokens.slice(0, commandTokens.length - commandRest.length);
+  return {
+    command: [...prefix, ...redactedCommandRest].join(' '),
+    args: redactedArgs,
+  };
 }
 
 /** Omit a server name that itself looks like a credential. */

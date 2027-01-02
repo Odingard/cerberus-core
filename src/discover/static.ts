@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { classifyTool } from '../middleware/auto-classify.js';
 import { readContainedFile } from './read-contained.js';
-import { redactMcpArgs, redactMcpCommand, redactMcpServerName } from './redact.js';
+import { redactMcpLaunch, redactMcpServerName } from './redact.js';
 import type {
   DiscoveryCallSite,
   DiscoveryFramework,
@@ -364,35 +364,33 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value as Record<string, unknown>;
 }
 
-function displayedCommand(
-  rec: Record<string, unknown>,
-  showArgs: boolean,
-  projectRoot: string,
-): string | null {
-  const command = typeof rec['command'] === 'string' ? rec['command'] : null;
-  const url = typeof rec['url'] === 'string' ? rec['url'] : null;
-  const raw = command ?? url;
-  if (showArgs) {
-    return raw;
-  }
-  return redactMcpCommand(raw, projectRoot);
-}
-
 function mcpServerFromRecord(
   name: string,
   rec: Record<string, unknown>,
   configPath: string,
   showArgs: boolean,
-  projectRoot: string,
 ): DiscoveryMcpServer {
   const rawArgs = Array.isArray(rec['args'])
     ? rec['args'].filter((item): item is string => typeof item === 'string')
     : [];
+  const command = typeof rec['command'] === 'string' ? rec['command'] : null;
+  const url = typeof rec['url'] === 'string' ? rec['url'] : null;
+  const rawCommand = command ?? url;
+  if (showArgs) {
+    return {
+      name,
+      configPath,
+      command: rawCommand,
+      args: rawArgs,
+      toolCount: Array.isArray(rec['tools']) ? rec['tools'].length : null,
+    };
+  }
+  const redacted = redactMcpLaunch(rawCommand, rawArgs);
   return {
-    name: showArgs ? name : redactMcpServerName(name),
+    name: redactMcpServerName(name),
     configPath,
-    command: displayedCommand(rec, showArgs, projectRoot),
-    args: showArgs ? rawArgs : redactMcpArgs(rawArgs, projectRoot),
+    command: redacted.command,
+    args: redacted.args,
     toolCount: Array.isArray(rec['tools']) ? rec['tools'].length : null,
   };
 }
@@ -401,7 +399,6 @@ function parseMcpServers(
   raw: unknown,
   configPath: string,
   showArgs: boolean,
-  projectRoot: string,
 ): DiscoveryMcpServer[] {
   const root = asRecord(raw);
   if (root === undefined) {
@@ -415,7 +412,7 @@ function parseMcpServers(
       if (rec === undefined) {
         continue;
       }
-      servers.push(mcpServerFromRecord(name, rec, configPath, showArgs, projectRoot));
+      servers.push(mcpServerFromRecord(name, rec, configPath, showArgs));
     }
   }
   if (Array.isArray(root['servers'])) {
@@ -425,7 +422,7 @@ function parseMcpServers(
         continue;
       }
       const name = typeof rec['name'] === 'string' ? rec['name'] : 'unknown';
-      servers.push(mcpServerFromRecord(name, rec, configPath, showArgs, projectRoot));
+      servers.push(mcpServerFromRecord(name, rec, configPath, showArgs));
     }
   }
   return servers;
@@ -439,7 +436,7 @@ function readMcpFile(
 ): DiscoveryMcpServer[] {
   try {
     const raw: unknown = JSON.parse(readContainedFile(root, path));
-    return parseMcpServers(raw, path, showArgs, root);
+    return parseMcpServers(raw, path, showArgs);
   } catch (cause) {
     errors.push(`mcp ${path}: ${cause instanceof Error ? cause.message : String(cause)}`);
     return [];
@@ -642,7 +639,8 @@ export function renderDiscoveryMarkdown(report: DiscoveryReport): string {
     lines.push(`## MCP servers`, ``);
     for (const server of report.mcpServers) {
       const cmd = server.command === null ? '' : ` cmd=${server.command}`;
-      lines.push(`- ${server.name} (\`${server.configPath}\`${cmd})`);
+      const args = server.args.length === 0 ? '' : ` args=${server.args.join(' ')}`;
+      lines.push(`- ${server.name} (\`${server.configPath}\`${cmd}${args})`);
     }
     lines.push(``);
   }

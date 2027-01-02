@@ -23,8 +23,10 @@ follows [Semantic Versioning](https://semver.org/).
   `loadCrewAIPeer()`. Blocked node or tool calls throw `CerberusInterruptError`.
 - `discoverProject()` and the `cerberus discover` CLI. Static, read-only inventory
   of agent frameworks, tools, MCP configs, and unguarded trifecta-role tools.
-  MCP command and argument output is allowlisted and secret-checked; URL
-  userinfo, query values, env assignments, and other config strings are omitted.
+  MCP command and argument output prints the command basename, flag names,
+  and one launched package after a known runner. Other positionals are
+  `[REDACTED]` or `[path]`. URL userinfo, query values, env assignments,
+  and other config strings are omitted.
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid
   payment cards, email, phone, IBAN, secrets, and session private values.
   Destination rules can redact one sink and allow another. Audit records keep

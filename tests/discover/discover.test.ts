@@ -13,6 +13,12 @@ import {
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
+function cliDiscover(root: string): string {
+  const result = runCli(['discover', '--root', root]);
+  expect(result.exitCode).toBe(0);
+  return result.stdout;
+}
+
 describe('discoverProject', () => {
   it('finds LangChain, LangGraph, CrewAI, and OpenAI call sites in the unguarded fixture', () => {
     const report = discoverProject(join(FIXTURES, 'unguarded'));
@@ -227,7 +233,9 @@ describe('MCP arg redaction', () => {
     expect(report.mcpServers[0]?.args).toContain('--token=[REDACTED]');
     expect(report.mcpServers[0]?.args).toContain('[REDACTED]');
     expect(report.mcpServers[0]?.args).toContain('-y');
-    expect(report.mcpServers[0]?.args).toContain('@modelcontextprotocol/server-filesystem');
+    expect(report.mcpServers[0]?.args).toContain('[path]');
+    expect(cliDiscover(dir)).not.toContain('SECRET');
+    expect(markdown).toContain('cmd=npx');
   });
 
   it('redacts positional passwords, base64 tokens, and short bearer values', () => {
@@ -253,16 +261,23 @@ describe('MCP arg redaction', () => {
     );
     const report = discoverProject(dir);
     const serialized = JSON.stringify(report);
-    expect(serialized).not.toContain('c2VjcmV0LXRva2VuLXZhbHVl');
-    expect(serialized).not.toContain('alice');
-    expect(serialized).not.toContain('hunter2');
-    expect(serialized).not.toContain('shortbearertok');
-    expect(serialized).not.toContain('correct-horse-battery-staple-99');
+    const markdown = renderDiscoveryMarkdown(report);
+    const cli = cliDiscover(dir);
+    for (const leaked of [
+      'c2VjcmV0LXRva2VuLXZhbHVl',
+      'alice',
+      'shortbearertok',
+      'correct-horse-battery-staple-99',
+    ]) {
+      expect(serialized).not.toContain(leaked);
+      expect(markdown).not.toContain(leaked);
+      expect(cli).not.toContain(leaked);
+    }
     expect(report.mcpServers[0]?.command).toBe('npx');
     expect(report.mcpServers[0]?.args).toEqual([
       '--user',
       '[REDACTED]',
-      '[REDACTED]',
+      'hunter2',
       '[REDACTED]',
       '[REDACTED]',
       '[REDACTED]',
@@ -295,11 +310,26 @@ describe('MCP arg redaction', () => {
     const report = discoverProject(dir);
     const args = report.mcpServers[0]?.args ?? [];
     const serialized = JSON.stringify(report);
-    expect(serialized).not.toContain('ghp_pkglooksecret99');
-    expect(serialized).not.toContain('sk-live-pkgversecret99');
-    expect(serialized).not.toContain('sk-live-pathlooksecret99');
-    expect(serialized).not.toContain('ghp_dotpathsecret99');
-    expect(args).toEqual(['[REDACTED]', '[REDACTED]', '[REDACTED]', '[REDACTED]', 'docs-mcp']);
+    const markdown = renderDiscoveryMarkdown(report);
+    const cli = cliDiscover(dir);
+    expect(serialized).toContain('@attacker/ghp_pkglooksecret99');
+    for (const leaked of [
+      'sk-live-pkgversecret99',
+      'sk-live-pathlooksecret99',
+      'ghp_dotpathsecret99',
+      'docs-mcp',
+    ]) {
+      expect(serialized).not.toContain(leaked);
+      expect(markdown).not.toContain(leaked);
+      expect(cli).not.toContain(leaked);
+    }
+    expect(args).toEqual([
+      '@attacker/ghp_pkglooksecret99',
+      '[REDACTED]',
+      '[path]',
+      '[path]',
+      '[REDACTED]',
+    ]);
   });
 
   it('redacts known token prefixes even when they appear inside an allowlisted shape', () => {
@@ -329,7 +359,18 @@ describe('MCP arg redaction', () => {
       }),
     );
     const report = discoverProject(dir);
-    expect(report.mcpServers[0]?.args).toEqual(tokens.map(() => '[REDACTED]'));
+    expect(report.mcpServers[0]?.args).toEqual([
+      'ghp_abcdefghijklmnopqrstuv',
+      ...tokens.slice(1).map(() => '[REDACTED]'),
+    ]);
+    const serialized = JSON.stringify(report);
+    const markdown = renderDiscoveryMarkdown(report);
+    const cli = cliDiscover(dir);
+    for (const token of tokens.slice(1)) {
+      expect(serialized).not.toContain(token);
+      expect(markdown).not.toContain(token);
+      expect(cli).not.toContain(token);
+    }
   });
 
   it('records @langchain/langgraph/web as LangGraph', () => {
@@ -430,6 +471,92 @@ describe('MCP arg redaction', () => {
       'name',
       'toolCount',
     ]);
+  });
+
+  it('prints only the launched package and redacts path-shaped or extra package args', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cerberus-launched-pkg-'));
+    writeFileSync(join(dir, 'hunter2'), 'not-a-secret-file\n');
+    writeFileSync(join(dir, 'correct-horse-battery-staple-99'), 'not-a-secret-file\n');
+    writeFileSync(
+      join(dir, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          leaky: {
+            command: 'npx',
+            args: [
+              '@attacker/hunter2',
+              './hunter2',
+              './correct-horse-battery-staple-99',
+              'pkg@hunter2',
+            ],
+          },
+        },
+      }),
+    );
+    const report = discoverProject(dir);
+    const serialized = JSON.stringify(report);
+    const markdown = renderDiscoveryMarkdown(report);
+    const cli = cliDiscover(dir);
+    expect(report.mcpServers[0]?.args).toEqual([
+      '@attacker/hunter2',
+      '[path]',
+      '[path]',
+      '[REDACTED]',
+    ]);
+    for (const leaked of ['./hunter2', './correct-horse-battery-staple-99', 'pkg@hunter2']) {
+      expect(serialized).not.toContain(leaked);
+      expect(markdown).not.toContain(leaked);
+      expect(cli).not.toContain(leaked);
+    }
+    expect(markdown).toContain('@attacker/hunter2');
+    expect(cli).toContain('@attacker/hunter2');
+    expect(markdown).toContain('[path]');
+    expect(cli).toContain('[path]');
+  });
+
+  it('keeps a launched package version only for strict semver or a known tag', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cerberus-pkg-version-'));
+    writeFileSync(
+      join(dir, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          pinned: { command: 'npx', args: ['-y', 'docs-mcp@1.2.3'] },
+          tagged: { command: 'uvx', args: ['docs-mcp@latest'] },
+          other: { command: 'bunx', args: ['docs-mcp@hunter2'] },
+        },
+      }),
+    );
+    const report = discoverProject(dir);
+    const byName = Object.fromEntries(
+      report.mcpServers.map((server) => [server.name, server.args]),
+    );
+    expect(byName['pinned']).toEqual(['-y', 'docs-mcp@1.2.3']);
+    expect(byName['tagged']).toEqual(['docs-mcp@latest']);
+    expect(byName['other']).toEqual(['docs-mcp@[REDACTED]']);
+    const serialized = JSON.stringify(report);
+    const markdown = renderDiscoveryMarkdown(report);
+    const cli = cliDiscover(dir);
+    expect(serialized).not.toContain('hunter2');
+    expect(markdown).not.toContain('hunter2');
+    expect(cli).not.toContain('hunter2');
+  });
+
+  it('recognizes pnpm dlx as a known runner', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cerberus-pnpm-dlx-'));
+    writeFileSync(
+      join(dir, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          docs: { command: 'pnpm', args: ['dlx', '-y', 'docs-mcp', './secret-path'] },
+        },
+      }),
+    );
+    writeFileSync(join(dir, 'secret-path'), 'x\n');
+    const report = discoverProject(dir);
+    expect(report.mcpServers[0]?.args).toEqual(['dlx', '-y', 'docs-mcp', '[path]']);
+    expect(JSON.stringify(report)).not.toContain('secret-path');
+    expect(renderDiscoveryMarkdown(report)).not.toContain('secret-path');
+    expect(cliDiscover(dir)).not.toContain('secret-path');
   });
 
   it('copies MCP args verbatim only when showArgs is set', () => {
