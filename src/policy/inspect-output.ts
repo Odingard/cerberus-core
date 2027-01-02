@@ -11,6 +11,7 @@ import { destinationIsAuthorized } from './destination.js';
 import {
   egressTargetContainsPrivateValues,
   expandEgressTarget,
+  inspectEgressTargetForPrivateValues,
   hostFromHttpUrl,
   looksLikeUrl,
 } from './url-egress.js';
@@ -88,13 +89,24 @@ function urlCarriesPrivate(url: string, session: InspectOutputSession): boolean 
   if (sets.privileged.size === 0 && sets.priv.size === 0) {
     return false;
   }
+  const inspection = inspectEgressTargetForPrivateValues(url, sets.privileged, sets.priv);
+  if (inspection.carriesPrivate || inspection.overLimit) {
+    return true;
+  }
   if (egressTargetContainsPrivateValues(url, sets.privileged, sets.priv)) {
     return true;
   }
   const expanded = expandEgressTarget(url).toLowerCase();
   for (const value of [...sets.privileged, ...sets.priv]) {
     const needle = value.trim().toLowerCase();
-    if (needle.length >= 4 && expanded.includes(needle)) {
+    if (needle.length < 4) {
+      continue;
+    }
+    const digits = needle.replace(/\D/g, '');
+    if (digits.length >= 9) {
+      continue;
+    }
+    if (expanded.includes(needle)) {
       return true;
     }
   }
