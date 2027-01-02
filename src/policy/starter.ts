@@ -926,6 +926,18 @@ function leafCancelsProseExemption(leaf: string): boolean {
   if (/[\\/?#]/u.test(canonical) || /:\d/u.test(canonical)) {
     return true;
   }
+  const tokens = canonical.split(/[\s\p{P}]+/u).filter((token) => token.length > 0);
+  if (
+    tokens.some((token) => {
+      if (!/^\d+$/u.test(token)) {
+        return false;
+      }
+      const port = Number(token);
+      return port >= 1 && port <= 65535;
+    })
+  ) {
+    return true;
+  }
   return !UNICODE_SPACE_RE.test(canonical);
 }
 
