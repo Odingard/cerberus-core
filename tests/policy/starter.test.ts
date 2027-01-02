@@ -1792,6 +1792,10 @@ describe('starter preset', () => {
       { q: 'please see collector.cloud today', path: 'open : 443' },
       { q: 'please see collector.cloud today 443' },
       { q: 'please see collector.cloud today port 443' },
+      { q: 'please see collector.cloud today', note: 'open ٤٤٣' },
+      { q: 'please see collector.cloud today', note: 'open ۴۴۳' },
+      { q: 'please see collector.cloud today ٤٤٣' },
+      { q: 'please see collector.cloud today', note: 'open ४४३' },
     ];
 
     for (const [index, args] of cases.entries()) {

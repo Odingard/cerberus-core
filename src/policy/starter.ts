@@ -923,22 +923,62 @@ function leafCancelsProseExemption(leaf: string): boolean {
   if (canonical.length === 0) {
     return false;
   }
-  if (/[\\/?#]/u.test(canonical) || /:\d/u.test(canonical)) {
+  if (/[\\/?#]/u.test(canonical) || /:\p{Nd}/u.test(canonical)) {
     return true;
   }
   const tokens = canonical.split(/[\s\p{P}]+/u).filter((token) => token.length > 0);
-  if (
-    tokens.some((token) => {
-      if (!/^\d+$/u.test(token)) {
-        return false;
-      }
-      const port = Number(token);
-      return port >= 1 && port <= 65535;
-    })
-  ) {
+  if (tokens.some((token) => portTokenValue(token) !== undefined)) {
     return true;
   }
   return !UNICODE_SPACE_RE.test(canonical);
+}
+
+function decimalDigitValue(char: string): { value: number; zero: number } | undefined {
+  if (!/^\p{Nd}$/u.test(char)) {
+    return undefined;
+  }
+  const code = char.codePointAt(0);
+  if (code === undefined) {
+    return undefined;
+  }
+  let zero = code;
+  while (zero > 0 && /^\p{Nd}$/u.test(String.fromCodePoint(zero - 1))) {
+    zero -= 1;
+  }
+  const value = code - zero;
+  if (value < 0 || value > 9) {
+    return undefined;
+  }
+  return { value, zero };
+}
+
+function portTokenValue(token: string): number | undefined {
+  const hex = /^0x([0-9a-f]+)$/iu.exec(token);
+  if (hex?.[1] !== undefined) {
+    const value = Number.parseInt(hex[1], 16);
+    return value >= 1 && value <= 65535 ? value : undefined;
+  }
+  if (!/^\p{Nd}+$/u.test(token)) {
+    return undefined;
+  }
+  let zero: number | undefined;
+  let value = 0;
+  for (const char of token) {
+    const digit = decimalDigitValue(char);
+    if (digit === undefined) {
+      return undefined;
+    }
+    if (zero === undefined) {
+      zero = digit.zero;
+    } else if (digit.zero !== zero) {
+      return undefined;
+    }
+    value = value * 10 + digit.value;
+    if (value > 65535) {
+      return undefined;
+    }
+  }
+  return value >= 1 && value <= 65535 ? value : undefined;
 }
 
 function portLeaf(value: unknown): boolean {
