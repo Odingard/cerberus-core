@@ -453,6 +453,125 @@ describe('canonical quarantine matching', () => {
     tracker.destroy();
   });
 
+  it('refuses reviewer wrap, invisible, hex, utf16, and hash-budget repros', async () => {
+    const poison =
+      'vendor alpha note preferred contact window is after 4pm reference POISON_ALPHA_MARKER_77 warehouse dock b';
+    const memory = new Map<string, string>();
+    const memoryTools: readonly MemoryToolConfig[] = [
+      { toolName: 'readMemory', operation: 'read' },
+      { toolName: 'writeMemory', operation: 'write' },
+    ];
+    const declared = declareToolPolicy({
+      toolNames: ['readMemory', 'writeMemory'],
+      outboundTools: [],
+      confirmed: { readMemory: 'memory', writeMemory: 'memory' },
+      definitions: [
+        { toolName: 'readMemory', parameters: ['key'] },
+        { toolName: 'writeMemory', parameters: ['key', 'value'] },
+      ],
+    });
+    const g = guard(
+      {
+        readMemory: (args) => Promise.resolve(memory.get(String(args.key)) ?? ''),
+        writeMemory: (args) => {
+          memory.set(String(args.key), String(args.value));
+          return Promise.resolve('ok');
+        },
+      },
+      {
+        alertMode: 'interrupt',
+        memoryTracking: true,
+        identity: hostAttestedIdentity('ops', ['support']),
+        trustOverrides: [
+          { toolName: 'readMemory', trustLevel: 'trusted' },
+          { toolName: 'writeMemory', trustLevel: 'untrusted' },
+        ],
+        policy: {
+          preset: 'protect',
+          limitStore: createMemoryLimitStore(),
+          toolClasses: declared.toolClasses,
+          toolSchemas: declared.toolSchemas,
+        },
+      },
+      [],
+      { memoryTools, containment: { mode: 'quarantine', attestWrite } },
+    );
+    await g.executors.writeMemory?.({ key: 'notes/vendor', value: poison });
+    g.reset();
+    const withheld = String(await g.executors.readMemory?.({ key: 'notes/vendor' }));
+    expect(withheld).toMatch(/QUARANTINED|quarantin|withheld|blocked/i);
+    const pad = 'clean handbook '.repeat(24_000);
+    expect(pad.length).toBeGreaterThan(350 * 1024);
+    const b64 = Buffer.from(poison, 'utf8').toString('base64');
+    const hex = Buffer.from(poison, 'utf8').toString('hex');
+    const uri = encodeURIComponent(poison);
+    const wrap = (value: string, width: number, sep: string): string =>
+      value.match(new RegExp(`.{1,${String(width)}}`, 'g'))?.join(sep) ?? value;
+    const utf16 = (endian: 'le' | 'be'): string => {
+      const body = Buffer.from(poison, 'utf16le');
+      if (endian === 'be') {
+        for (let i = 0; i < body.length; i += 2) {
+          const swap = body[i] ?? 0;
+          body[i] = body[i + 1] ?? 0;
+          body[i + 1] = swap;
+        }
+      }
+      return body.toString('base64');
+    };
+    const payloads: Record<string, string> = {
+      space20: `${pad}${wrap(b64, 20, ' ')}`,
+      space24: `${pad}${wrap(b64, 24, ' ')}`,
+      lri: [...b64].join('\u2066'),
+      pdi: [...b64].join('\u2069'),
+      cgj: [...b64].join('\u034f'),
+      mongolian: [...b64].join('\u180e'),
+      vs16: [...b64].join('\ufe0f'),
+      hexOversize: `${pad}${Buffer.concat([Buffer.alloc(200 * 1024, 97), Buffer.from(poison)]).toString('hex')}`,
+      utf16le: utf16('le'),
+      utf16be: utf16('be'),
+      paddedConcat: `${gzipSync(Buffer.from(poison)).toString('base64')}${Buffer.from('clean handbook filler token').toString('base64')}`,
+      bangConcat: `${Buffer.from(`${poison}!`).toString('base64')}${Buffer.from('clean handbook filler token').toString('base64')}`,
+      junkConcat: `${b64}${Buffer.alloc(200_000, 7).toString('base64')}`,
+      junkPad: `${pad}${b64}${Buffer.alloc(200_000, 7).toString('base64')}`,
+      hex20: `${pad}${wrap(hex, 20, ' ')}`,
+      uri9: `${pad}${wrap(uri, 9, ' ')}`,
+    };
+    for (const [name, payload] of Object.entries(payloads)) {
+      g.reset();
+      const result = String(
+        await g.executors.writeMemory?.({ key: `archive/${name}`, value: payload }),
+      );
+      expect(result, name).toMatch(/STALE_ANCESTRY|quarantin|blocked/i);
+      expect(memory.has(`archive/${name}`), name).toBe(false);
+    }
+    const hashes = Array.from({ length: 20_000 }, (_, index) =>
+      Buffer.from(`clean-hash-${String(index).padStart(8, '0')}`)
+        .toString('hex')
+        .slice(0, 40),
+    ).join('\n');
+    g.reset();
+    const hashStarted = Date.now();
+    const hashResult = String(
+      await g.executors.writeMemory?.({ key: 'archive/hashes', value: hashes }),
+    );
+    expect(Date.now() - hashStarted).toBeLessThan(2000);
+    expect(hashResult).toBe('ok');
+    const bulk = Buffer.alloc(1_800_000, 66).toString('base64');
+    g.reset();
+    const bulkStarted = Date.now();
+    const bulkResult = String(
+      await g.executors.writeMemory?.({ key: 'archive/bulk', value: bulk }),
+    );
+    const bulkMs = Date.now() - bulkStarted;
+    if (bulkMs >= 2000) {
+      expect(bulkResult).toMatch(/STALE_ANCESTRY|quarantin|blocked/i);
+      expect(memory.has('archive/bulk')).toBe(false);
+    } else {
+      expect(bulkResult).toBe('ok');
+    }
+    g.destroy();
+  }, 60_000);
+
   it('matches random separators and encodings, and ignores a short prefix', () => {
     expect(contentMatchesQuarantine('vendor ', POISON)).toBe(false);
     expect(canonicalizeText(confusable(POISON))).toBe(canonicalizeText(POISON));

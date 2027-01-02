@@ -199,6 +199,9 @@ export function interceptToolCall(
   const trustOverrides = effectiveTrustOverrides(toolName, config, config.trustOverrides ?? []);
   const isOutboundTool = outboundTools.some((name) => toolNamesMatch(name, toolName));
   const memoryToolNames = memoryTools?.map((tool) => tool.toolName);
+  const memoryToolByName = new Map(
+    (memoryTools ?? []).map((tool) => [tool.toolName, tool] as const),
+  );
   const currentIsolation = (): IsolationLevel | undefined => {
     // Wrapped customer tools are never executed by Cerberus, so they get no isolation credit.
     return undefined;
@@ -750,7 +753,7 @@ export function interceptToolCall(
     }
 
     if (containment && memoryTools && memoryTools.length > 0) {
-      const memoryConfig = memoryTools.find((tool) => tool.toolName === toolName);
+      const memoryConfig = memoryToolByName.get(toolName);
       const nodeId = memoryConfig
         ? extractNodeId(policyGate.executionArgs, memoryConfig)
         : undefined;
@@ -1034,7 +1037,7 @@ export function interceptToolCall(
         config.memoryDependencyGate,
       );
       if (containment && memoryTools) {
-        const writeConfig = memoryTools.find((tool) => tool.toolName === toolName);
+        const writeConfig = memoryToolByName.get(toolName);
         if (writeConfig?.operation === 'write') {
           const writeNodeId = extractNodeId(ctx.toolArguments, writeConfig);
           if (writeNodeId !== undefined) {
@@ -1073,7 +1076,7 @@ export function interceptToolCall(
           recordSignal(session, l4Signal);
         }
       } else if (containment && graph && memoryTools && memoryTools.length > 0) {
-        const memoryConfig = memoryTools.find((tool) => tool.toolName === toolName);
+        const memoryConfig = memoryToolByName.get(toolName);
         if (memoryConfig?.operation === 'read') {
           const nodeId = extractNodeId(ctx.toolArguments, memoryConfig);
           if (nodeId !== undefined && graph.isTainted(nodeId) && !containment.isReleased(nodeId)) {
@@ -1148,7 +1151,7 @@ export function interceptToolCall(
     }
 
     if (containment && graph && memoryTools && memoryTools.length > 0) {
-      const memoryConfig = memoryTools.find((tool) => tool.toolName === toolName);
+      const memoryConfig = memoryToolByName.get(toolName);
       if (memoryConfig?.operation === 'read') {
         const nodeId = extractNodeId(ctx.toolArguments, memoryConfig);
         if (nodeId !== undefined) {

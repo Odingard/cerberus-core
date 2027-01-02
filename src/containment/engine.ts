@@ -15,6 +15,7 @@ import { bindAttestationDigest, canonicalJson, chainDigest, GENESIS_DIGEST } fro
 import {
   expandedMatchesPrepared,
   expandContentForms,
+  MAX_WRITE_DECODE_MS,
   prepareQuarantineContent,
   type PreparedQuarantineContent,
 } from './canonicalize.js';
@@ -561,8 +562,9 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
     if (content === lastMatchedContent) {
       return lastMatch;
     }
-    const expanded = expandContentForms(content);
-    if (expanded.bomb) {
+    const startedAt = Date.now();
+    const expanded = expandContentForms(content, startedAt);
+    if (expanded.bomb || Date.now() - startedAt > MAX_WRITE_DECODE_MS) {
       return true;
     }
     for (const member of membership) {
@@ -572,6 +574,12 @@ export function createContainmentEngine(options: ContainmentOptions): Containmen
         lastMatch = true;
         return true;
       }
+      if (Date.now() - startedAt > MAX_WRITE_DECODE_MS) {
+        return true;
+      }
+    }
+    if (Date.now() - startedAt > MAX_WRITE_DECODE_MS) {
+      return true;
     }
     lastMatchedContent = content;
     lastMatch = false;

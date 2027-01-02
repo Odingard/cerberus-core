@@ -24,10 +24,36 @@ export const CANDIDATE_CONTAINMENT = 0.75;
 export const MIN_CANDIDATE_CHARS = 20;
 export const MIN_SHARED_SHINGLES = 6;
 
-const ZERO_WIDTH = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g;
+const FORMAT_CHARS = /\p{Cf}/gu;
+const EXTRA_INVISIBLE = [
+  /\u00AD/g,
+  /\u034F/g,
+  /\u115F/g,
+  /\u1160/g,
+  /\u180E/g,
+  /\u3164/g,
+  /\uFFA0/g,
+  /[\uFE00-\uFE0F]/g,
+  /[\u{E0000}-\u{E007F}]/gu,
+  /[\u{E0100}-\u{E01EF}]/gu,
+];
 
 function stripInvisible(value: string): string {
-  return value.replace(ZERO_WIDTH, '');
+  let ascii = true;
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) > 127) {
+      ascii = false;
+      break;
+    }
+  }
+  if (ascii) {
+    return value;
+  }
+  let stripped = value.replace(FORMAT_CHARS, '');
+  for (const pattern of EXTRA_INVISIBLE) {
+    stripped = stripped.replace(pattern, '');
+  }
+  return stripped;
 }
 
 /** Common TR39-style confusables folded toward a Latin skeleton. */
@@ -144,17 +170,13 @@ export function canonicalizeText(value: string): string {
 }
 
 function canonicalizeLeet(value: string, oneAs: 'i' | 'l'): string {
-  const normalized = foldConfusables(value.normalize('NFKC')).replace(ZERO_WIDTH, '');
+  const normalized = foldConfusables(stripInvisible(value).normalize('NFKC'));
   return finishCanonical(foldLeet(normalized, oneAs));
 }
 
-function looksLikeText(bytes: Buffer): string | undefined {
-  if (bytes.length === 0 || bytes.length > MAX_WRITE_DECODED_BYTES) {
-    return undefined;
-  }
-  const text = bytes.toString('utf8');
-  if (text.includes('\uFFFD')) {
-    return undefined;
+function printableRatio(text: string): number {
+  if (text.length === 0) {
+    return 0;
   }
   let printable = 0;
   for (const char of text) {
@@ -163,7 +185,79 @@ function looksLikeText(bytes: Buffer): string | undefined {
       printable += 1;
     }
   }
-  if (printable / text.length < 0.85) {
+  return printable / text.length;
+}
+
+function swapUtf16(bytes: Buffer): Buffer {
+  const swapped = Buffer.alloc(bytes.length);
+  for (let i = 0; i + 1 < bytes.length; i += 2) {
+    swapped[i] = bytes[i + 1] ?? 0;
+    swapped[i + 1] = bytes[i] ?? 0;
+  }
+  return swapped;
+}
+
+function decodeUtf16(bytes: Buffer): string | undefined {
+  if (bytes.length < 4 || bytes.length % 2 !== 0) {
+    return undefined;
+  }
+  const bomLe = bytes[0] === 0xff && bytes[1] === 0xfe;
+  const bomBe = bytes[0] === 0xfe && bytes[1] === 0xff;
+  if (!bomLe && !bomBe && !bytes.includes(0)) {
+    return undefined;
+  }
+  let nulEven = 0;
+  let nulOdd = 0;
+  const pairs = bytes.length / 2;
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] === 0) {
+      if (i % 2 === 0) {
+        nulEven += 1;
+      } else {
+        nulOdd += 1;
+      }
+    }
+  }
+  const little = bomLe || (!bomBe && nulOdd / pairs >= 0.7 && nulEven / pairs < 0.3);
+  const big = bomBe || (!bomLe && nulEven / pairs >= 0.7 && nulOdd / pairs < 0.3);
+  if (!little && !big) {
+    return undefined;
+  }
+  const source = little ? bytes : swapUtf16(bytes);
+  const text = source.toString('utf16le').replace(/^\uFEFF/, '');
+  if (text.includes('\uFFFD') || printableRatio(text) < 0.85) {
+    return undefined;
+  }
+  return text;
+}
+
+function looksLikeText(bytes: Buffer): string | undefined {
+  if (bytes.length === 0 || bytes.length > MAX_WRITE_DECODED_BYTES) {
+    return undefined;
+  }
+  const utf16 = decodeUtf16(bytes);
+  if (utf16 !== undefined) {
+    return utf16;
+  }
+  let printableBytes = 0;
+  let ascii = true;
+  for (let i = 0; i < bytes.length; i++) {
+    const byte = bytes[i] ?? 0;
+    if (byte >= 128) {
+      ascii = false;
+    }
+    if (byte === 9 || byte === 10 || byte === 13 || (byte >= 32 && byte < 127)) {
+      printableBytes += 1;
+    }
+  }
+  if (ascii && printableBytes / bytes.length < 0.85) {
+    return undefined;
+  }
+  if (ascii) {
+    return bytes.toString('utf8');
+  }
+  const text = bytes.toString('utf8');
+  if (text.includes('\uFFFD') || printableRatio(text) < 0.85) {
     return undefined;
   }
   return text;
@@ -212,11 +306,38 @@ function tryDecompress(bytes: Buffer): Buffer[] {
   if (isZlib(bytes)) {
     attempt(() => inflateSync(bytes, { maxOutputLength: MAX_WRITE_DECODED_BYTES }));
   }
-  if (out.length === 0 && bytes.length >= 2 && bytes.length <= 64 * 1024) {
+  if (out.length === 0 && bytes.length >= 2 && bytes.length <= 4096) {
     attempt(() => brotliDecompressSync(bytes, { maxOutputLength: MAX_WRITE_DECODED_BYTES }));
   }
   inflateCache.set(cacheKey, out);
   return out;
+}
+
+function base64Segments(text: string): string[] {
+  if (!text.includes('=')) {
+    return [text.replace(/\s+/g, '')].filter((segment) => segment.length >= 8);
+  }
+  const compact = text.replace(/\s+/g, '');
+  const segments: string[] = [];
+  let start = 0;
+  for (let i = 0; i < compact.length; i++) {
+    if (compact[i] !== '=') {
+      continue;
+    }
+    let end = i + 1;
+    if (compact[end] === '=') {
+      end += 1;
+    }
+    if (end < compact.length && /[A-Za-z0-9+/_-]/.test(compact[end] ?? '')) {
+      segments.push(compact.slice(start, end));
+      start = end;
+      i = end - 1;
+    }
+  }
+  if (start < compact.length) {
+    segments.push(compact.slice(start));
+  }
+  return segments.filter((segment) => segment.length >= 8);
 }
 
 function decodeBase64(text: string): Buffer | undefined {
@@ -466,8 +587,15 @@ function wrappedGroups(fragments: readonly string[]): string[] {
     ) {
       end += 1;
     }
-    if (end - start >= 2 && width > 0) {
-      runs.push(fragments.slice(start, end).join(''));
+    if (end - start >= 2 && width >= 4) {
+      const joined = fragments.slice(start, end).join('');
+      if (
+        decodeBase64(joined) !== undefined ||
+        decodeHex(joined) !== undefined ||
+        decodeUri(joined) !== undefined
+      ) {
+        runs.push(joined);
+      }
       start = end;
       continue;
     }
@@ -489,16 +617,7 @@ function joinAlphabetRuns(
       }
     }
     for (const wrapped of wrappedGroups(group.fragments)) {
-      const width = group.fragments.find((fragment) => wrapped.startsWith(fragment))?.length ?? 0;
-      const wrapWidth =
-        width === 4 ||
-        width === 8 ||
-        width === 12 ||
-        width === 16 ||
-        width === 32 ||
-        width === 64 ||
-        width === 76;
-      if (wrapped.length >= minLength && (group.newline || wrapWidth)) {
+      if (wrapped.length >= minLength) {
         runs.push(wrapped);
       }
     }
@@ -516,8 +635,20 @@ function extractCandidateRuns(content: string): { runs: string[]; incomplete: bo
   const walked = decodeJsonFields(stripped);
   const sources = [stripped, ...walked.strings.map((field) => stripInvisible(field))];
   for (const source of sources) {
+    const hexOnly = !/[^0-9A-Fa-f\s]/.test(source);
+    if (hexOnly) {
+      for (const run of joinAlphabetRuns(source, isHexChar, MIN_ENCODED_RUN)) {
+        runs.add(run);
+      }
+      continue;
+    }
     for (const run of joinAlphabetRuns(source, isBase64Char, MIN_ENCODED_RUN)) {
       runs.add(run);
+      for (const segment of base64Segments(run)) {
+        if (segment.length >= MIN_ENCODED_RUN) {
+          runs.add(segment);
+        }
+      }
     }
     for (const run of joinAlphabetRuns(source, isHexChar, MIN_ENCODED_RUN)) {
       runs.add(run);
@@ -679,6 +810,60 @@ interface WriteBudget {
   readonly startedAt: number;
 }
 
+function tooShortToMatch(run: string): boolean {
+  if (run.length >= MIN_ENCODED_RUN * 2 || run.length < 2) {
+    return false;
+  }
+  for (let i = 0; i < run.length; i++) {
+    const code = run.charCodeAt(i);
+    const hex =
+      (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
+    if (!hex) {
+      return false;
+    }
+  }
+  return Math.floor(run.length / 2) < MIN_ENCODED_RUN;
+}
+
+function printableRanges(bytes: Buffer): string[] {
+  const ranges: string[] = [];
+  let start = -1;
+  for (let i = 0; i <= bytes.length; i++) {
+    const byte = i < bytes.length ? (bytes[i] ?? 0) : 0;
+    const printable = i < bytes.length && (byte === 9 || byte === 10 || byte === 13 || byte >= 32);
+    if (printable && start < 0) {
+      start = i;
+    }
+    if (!printable && start >= 0) {
+      if (i - start >= MIN_ENCODED_RUN) {
+        ranges.push(bytes.subarray(start, i).toString('utf8'));
+      }
+      start = -1;
+    }
+  }
+  return ranges;
+}
+
+function embeddedGunzip(bytes: Buffer): Buffer[] {
+  const out: Buffer[] = [];
+  let attempts = 0;
+  for (let i = 0; i < bytes.length - 1 && attempts < 8; i++) {
+    if (bytes[i] !== 0x1f || bytes[i + 1] !== 0x8b) {
+      continue;
+    }
+    attempts += 1;
+    try {
+      const inflated = gunzipSync(bytes.subarray(i), { maxOutputLength: MAX_WRITE_DECODED_BYTES });
+      if (inflated.length > 0) {
+        out.push(inflated);
+      }
+    } catch {
+      // Not a gzip member at this offset.
+    }
+  }
+  return out;
+}
+
 function budgetExhausted(budget: WriteBudget): boolean {
   return (
     budget.decodedBytes > MAX_WRITE_DECODED_BYTES ||
@@ -703,11 +888,28 @@ function streamDecodeOversize(content: string, budget: WriteBudget): DecodeRunRe
     const text = looksLikeText(decoded);
     if (text !== undefined) {
       texts.add(text);
-      for (const form of plainForms(text)) {
-        forms.add(form);
+      const canonical = canonicalizeText(text);
+      if (canonical.length > 0) {
+        forms.add(canonical);
+      }
+      if (text.length <= 4096) {
+        for (const form of plainForms(text)) {
+          forms.add(form);
+        }
+      }
+    } else {
+      for (const range of printableRanges(decoded)) {
+        texts.add(range);
+        const canonical = canonicalizeText(range);
+        if (canonical.length > 0) {
+          forms.add(canonical);
+        }
       }
     }
-    for (const inflated of text === undefined ? tryDecompress(decoded) : []) {
+    for (const inflated of [
+      ...embeddedGunzip(decoded),
+      ...(text === undefined ? tryDecompress(decoded) : []),
+    ]) {
       budget.decodedBytes += inflated.length;
       decodedBytes += inflated.length;
       if (budgetExhausted(budget)) {
@@ -717,8 +919,9 @@ function streamDecodeOversize(content: string, budget: WriteBudget): DecodeRunRe
       const inflatedText = looksLikeText(inflated);
       if (inflatedText !== undefined) {
         texts.add(inflatedText);
-        for (const form of plainForms(inflatedText)) {
-          forms.add(form);
+        const canonical = canonicalizeText(inflatedText);
+        if (canonical.length > 0) {
+          forms.add(canonical);
         }
       }
     }
@@ -748,7 +951,13 @@ function streamDecodeOversize(content: string, budget: WriteBudget): DecodeRunRe
   };
 
   try {
-    if (/^[A-Za-z0-9+/_=-]+$/.test(compact) && compact.length >= MIN_ENCODED_RUN) {
+    for (const segment of base64Segments(compact)) {
+      if (segment !== compact && segment.length <= MAX_DECODE_BYTES) {
+        absorb(decodeBase64(segment) ?? Buffer.alloc(0));
+      }
+    }
+    const hexOnly = /^[0-9A-Fa-f]+$/.test(compact);
+    if (!hexOnly && /^[A-Za-z0-9+/_=-]+$/.test(compact) && compact.length >= MIN_ENCODED_RUN) {
       scanChunks(
         compact,
         4,
@@ -759,7 +968,8 @@ function streamDecodeOversize(content: string, budget: WriteBudget): DecodeRunRe
         },
         4,
       );
-    } else if (/^[0-9A-Fa-f]+$/.test(compact) && compact.length >= MIN_ENCODED_RUN) {
+    }
+    if (hexOnly && compact.length >= MIN_ENCODED_RUN) {
       scanChunks(
         compact,
         2,
@@ -795,8 +1005,19 @@ function decodeRun(content: string, budget: WriteBudget): DecodeRunResult {
         if (canonical.length > 0) {
           forms.add(canonical);
         }
+      } else {
+        for (const range of printableRanges(bytes)) {
+          texts.add(range);
+          const canonical = canonicalizeText(range);
+          if (canonical.length > 0) {
+            forms.add(canonical);
+          }
+        }
       }
-      for (const inflated of looksLikeText(bytes) === undefined ? tryDecompress(bytes) : []) {
+      for (const inflated of [
+        ...embeddedGunzip(bytes),
+        ...(looksLikeText(bytes) === undefined ? tryDecompress(bytes) : []),
+      ]) {
         decodedBytes += inflated.length;
         budget.decodedBytes += inflated.length;
         const inflatedText = looksLikeText(inflated);
@@ -811,7 +1032,13 @@ function decodeRun(content: string, budget: WriteBudget): DecodeRunResult {
       return true;
     };
     try {
-      const b64 = decodeBase64(content);
+      const segments = base64Segments(content);
+      const b64 = segments.length === 1 ? decodeBase64(segments[0] ?? content) : undefined;
+      if (segments.length > 1) {
+        for (const segment of segments) {
+          take(decodeBase64(segment));
+        }
+      }
       const hex = /^[0-9A-Fa-f]+$/.test(content) ? decodeHex(content) : undefined;
       const uri = content.includes('%') ? decodeUri(content) : undefined;
       take(b64);
@@ -966,9 +1193,16 @@ function decodeRun(content: string, budget: WriteBudget): DecodeRunResult {
 }
 
 /** Expand one content value into bounded decoded forms. */
-export function expandContentForms(content: string): CanonicalForms {
+export function expandContentForms(content: string, startedAt = Date.now()): CanonicalForms {
   inflateCache.clear();
+  const budgetClock: WriteBudget = { decodedBytes: 0, startedAt };
+  if (budgetExhausted(budgetClock)) {
+    return { forms: [], bomb: true };
+  }
   const stripped = stripInvisible(content);
+  if (budgetExhausted(budgetClock)) {
+    return { forms: [], bomb: true };
+  }
   const oversize = Buffer.byteLength(stripped, 'utf8') > MAX_DECODE_BYTES;
   const bulky = stripped.length > 8192;
   const canonical = canonicalizeText(stripped);
@@ -985,12 +1219,15 @@ export function expandContentForms(content: string): CanonicalForms {
   const extracted = maybeEncoded
     ? extractCandidateRuns(stripped)
     : { runs: [] as string[], incomplete: false };
+  if (budgetExhausted(budgetClock)) {
+    return { forms: [...forms], bomb: true };
+  }
   const pending = extracted.runs;
   if (!oversize && stripped.length <= 8192) {
     pending.unshift(stripped);
   }
   const seen = new Set<string>();
-  const budget: WriteBudget = { decodedBytes: 0, startedAt: Date.now() };
+  const budget: WriteBudget = budgetClock;
   let bomb = extracted.incomplete;
   while (pending.length > 0) {
     const run = pending.shift();
@@ -1002,6 +1239,16 @@ export function expandContentForms(content: string): CanonicalForms {
       break;
     }
     seen.add(run);
+    if (tooShortToMatch(run)) {
+      const short = decodeHex(run);
+      if (short !== undefined) {
+        const canonical = canonicalizeText(short.toString('utf8'));
+        if (canonical.length > 0) {
+          forms.add(canonical);
+        }
+      }
+      continue;
+    }
     const decoded = decodeRun(run, budget);
     budget.decodedBytes += decoded.decodedBytes > 0 ? 0 : 0;
     if (decoded.bomb || budgetExhausted(budget)) {
@@ -1060,19 +1307,18 @@ export function expandedMatchesPrepared(
     }
   }
   for (const form of left.forms) {
-    if (form.length >= SHINGLE_SIZE && form.length < 512) {
-      let shares = false;
-      for (let i = 0; i <= form.length - SHINGLE_SIZE; i++) {
-        if (union.has(form.slice(i, i + SHINGLE_SIZE))) {
-          shares = true;
+    if (form.length < 64) {
+      let contained = false;
+      for (const target of prepared.forms) {
+        if (target.includes(form) || form.includes(target)) {
+          contained = true;
           break;
         }
       }
-      if (!shares) {
+      if (!contained) {
         continue;
       }
-    }
-    if (form.length > 64 * 1024) {
+    } else if (form.length >= SHINGLE_SIZE) {
       let shares = false;
       for (let i = 0; i <= form.length - SHINGLE_SIZE; i++) {
         if (union.has(form.slice(i, i + SHINGLE_SIZE))) {
