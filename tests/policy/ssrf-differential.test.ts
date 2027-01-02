@@ -96,4 +96,26 @@ describe('SSRF differential against main', () => {
     }
     expect(unexpected).toEqual([]);
   });
+
+  it('keeps destination javascript and vbscript prose on main allow decisions', () => {
+    const values = [
+      'see javascript:alert(1)',
+      'see javascript: alert(1)',
+      'see vbscript:alert(1)',
+      'see vbscript: alert(1)',
+      `${'x'.repeat(5000)} javascript:alert(1) tail`,
+    ];
+    for (const value of values) {
+      expect(
+        inspectSsrfTargets({
+          args: { url: value },
+          schema: FETCH_SCHEMA,
+          capability: 'read-untrusted',
+          toolName: 'fetchUrl',
+          config: PROTECT,
+        }).blocked,
+        value.slice(0, 40),
+      ).toBe(false);
+    }
+  });
 });

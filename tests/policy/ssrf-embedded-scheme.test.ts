@@ -307,6 +307,11 @@ describe('embedded denied schemes in large content', () => {
       'note file: etc/passwd end',
       `${'x'.repeat(5000)} file: etc/passwd ${'x'.repeat(5000)}`,
       'file: etc/passwd',
+      'file: /*/etc/passwd',
+      'note file: /*/etc/passwd end',
+      `${'x'.repeat(5000)} file: /*/etc/passwd ${'x'.repeat(5000)}`,
+      'path.file: /etc/passwd',
+      `${'x'.repeat(5000)} prefix.file:/etc/passwd ${'x'.repeat(5000)}`,
     ];
     for (const value of repros) {
       expect(

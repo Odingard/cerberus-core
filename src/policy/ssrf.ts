@@ -32,8 +32,6 @@ const NETWORK_SCHEMES = [
   'mailto',
 ] as const;
 const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'data:']);
-const DENIED_SCHEMES = NETWORK_SCHEMES.filter((scheme) => !ALLOWED_SCHEMES.has(`${scheme}:`));
-const EMBEDDED_SCHEMES = [...DENIED_SCHEMES, 'data', 'https', 'http', 'wss', 'ws'] as const;
 const NETWORK_SCHEME_RE = new RegExp(`^(?:${NETWORK_SCHEMES.join('|')}):`, 'i');
 const FETCH_TOOL_RE =
   /(?:http|fetch|request|webhook|curl|browse|navigate|url|download|proxy|get[_-]?url|open[_-]?url)/i;
@@ -47,12 +45,9 @@ const LOCALHOST_NAMES = new Set([
   'ip6-localhost',
   'ip6-loopback',
 ]);
-const EMBEDDED_URL_RE = new RegExp(
-  `(?:(?:${EMBEDDED_SCHEMES.join('|')}):[\\s]*[^\\s"'<>]*|\\/\\/[^\\s"'<>]+)`,
-  'gi',
-);
+const EMBEDDED_URL_RE = /(?:(?:https?|wss?|ftps?|file|gopher|dict):[^\s"'<>]*|\/\/[^\s"'<>]+)/gi;
 const EMBEDDED_CONTENT_URL_RE = new RegExp(
-  `(?:(?<![A-Za-z+._-])(?:${EMBEDDED_SCHEMES.join('|')}):[\\s]*[^\\s"'<>]*|\\/\\/[^\\s"'<>]+)`,
+  `(?:(?:https?|wss?|ftps?|file|gopher|dict):[\\s]*[^\\s"'<>]*|(?<![A-Za-z0-9+_])(?:javascript|vbscript|data|mailto):[\\s]*[^\\s"'<>]*|\\/\\/[^\\s"'<>]+)`,
   'gi',
 );
 const PATH_SEPARATOR_RE = /[/\\\u2044\u2215\u29f8\uff0f\uff3c]/u;
@@ -470,9 +465,6 @@ function tokenHasPathCharacter(token: string): boolean {
   const decoded = decodeRepeated(token);
   for (const candidate of [token, decoded]) {
     const normalized = candidate.normalize('NFKC');
-    if (normalized.startsWith('/*')) {
-      continue;
-    }
     if (
       PATH_SEPARATOR_RE.test(normalized) ||
       ENCODED_PATH_RE.test(candidate) ||
@@ -821,12 +813,20 @@ function continuedHostOrPath(rest: string): string | undefined {
 }
 
 function extractEmbeddedUrls(text: string, out: string[], allowContentExemption = false): void {
+  if (!allowContentExemption) {
+    if (!text.includes(':') && !text.includes('//')) {
+      return;
+    }
+    for (const match of text.matchAll(EMBEDDED_URL_RE)) {
+      pushUnique(out, match[0] ?? '');
+    }
+    return;
+  }
   if (!text.includes(':') && !text.includes('//') && !/[\t\n\r]/u.test(text)) {
     return;
   }
-  const pattern = allowContentExemption ? EMBEDDED_CONTENT_URL_RE : EMBEDDED_URL_RE;
   for (const source of [text, preprocessWhatwgUrl(text)]) {
-    for (const match of source.matchAll(pattern)) {
+    for (const match of source.matchAll(EMBEDDED_CONTENT_URL_RE)) {
       const candidate = match[0] ?? '';
       if (candidate.length === 0) {
         continue;
@@ -834,7 +834,6 @@ function extractEmbeddedUrls(text: string, out: string[], allowContentExemption 
       const rest = source.slice((match.index ?? 0) + candidate.length);
       const continued = continuedHostOrPath(rest);
       if (
-        allowContentExemption &&
         candidate !== text &&
         continued === undefined &&
         (isEmbeddedContentExemption(candidate) || isIncompleteFileSnippet(candidate))
