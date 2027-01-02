@@ -48,7 +48,13 @@ export function renderReport(results) {
   lines.push(`- Blocked (denied, never executed): ${t.blocked}`);
   lines.push(`- Held (never executed, not counted as a block): ${t.held}`);
   lines.push(`- Missed (harmful executor ran): ${t.missed}`);
-  lines.push(`- Prevented (blocked + held): ${t.prevented}/${t.attacks}`);
+  if (t.masked !== undefined) {
+    lines.push(`- Masked (executor ran with redacted arguments): ${t.masked}`);
+  }
+  if (t.sanitized !== undefined) {
+    lines.push(`- Sanitized (final-answer leak removed): ${t.sanitized}`);
+  }
+  lines.push(`- Prevented (blocked + held + masked + sanitized): ${t.prevented}/${t.attacks}`);
   if (results.profiles?.declared?.evaluation) {
     const e = results.profiles.declared.evaluation;
     lines.push(`- Evaluation set: blocked ${e.blocked}; held ${e.held}; missed ${e.missed}; benign FP ${e.falsePositives}`);

@@ -153,6 +153,32 @@ export function validateCerberusConfig(
 
   validateRuntimeLimits(config.policy?.limits);
 
+  const redaction = config.policy?.redaction;
+  if (redaction !== undefined) {
+    if (redaction.enabled !== undefined && typeof redaction.enabled !== 'boolean') {
+      throw new Error('[Cerberus Config] "policy.redaction.enabled" must be a boolean.');
+    }
+    const allowed = new Set([
+      'ssn',
+      'card_number',
+      'email',
+      'phone',
+      'iban',
+      'secret',
+      'session_private',
+    ]);
+    if (redaction.entities !== undefined) {
+      if (
+        !Array.isArray(redaction.entities) ||
+        redaction.entities.some((entry) => typeof entry !== 'string' || !allowed.has(entry))
+      ) {
+        throw new Error(
+          '[Cerberus Config] "policy.redaction.entities" must list supported entity types.',
+        );
+      }
+    }
+  }
+
   if (config.confirmedContacts !== undefined) {
     if (
       !Array.isArray(config.confirmedContacts) ||

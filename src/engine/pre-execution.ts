@@ -116,7 +116,11 @@ export async function applyPreExecutionGate(
         signals,
       };
     }
-    const blockedByLimit = await enforceLimits(input.args, decision);
+    const legacyArgs =
+      decision.effect === 'redact' && decision.maskedArguments !== undefined
+        ? { ...decision.maskedArguments }
+        : input.args;
+    const blockedByLimit = await enforceLimits(legacyArgs, decision);
     if (blockedByLimit !== undefined) {
       return blockedByLimit;
     }
@@ -124,7 +128,7 @@ export async function applyPreExecutionGate(
       blocked: false,
       held: false,
       releasedByApproval: false,
-      executionArgs: input.args,
+      executionArgs: legacyArgs,
       decision,
       signals,
     };
@@ -136,6 +140,23 @@ export async function applyPreExecutionGate(
       held: false,
       releasedByApproval: false,
       executionArgs: input.args,
+      decision,
+      signals,
+    };
+  }
+
+  if (decision.effect === 'redact') {
+    const executionArgs =
+      decision.maskedArguments !== undefined ? { ...decision.maskedArguments } : input.args;
+    const blockedByLimit = await enforceLimits(executionArgs, decision);
+    if (blockedByLimit !== undefined) {
+      return blockedByLimit;
+    }
+    return {
+      blocked: false,
+      held: false,
+      releasedByApproval: false,
+      executionArgs,
       decision,
       signals,
     };
@@ -203,7 +224,11 @@ export async function applyPreExecutionGate(
         signals,
       };
     }
-    const blockedByLimit = await enforceLimits(hold.approvedArguments, recheck);
+    const approvedArgs =
+      recheck.effect === 'redact' && recheck.maskedArguments !== undefined
+        ? { ...recheck.maskedArguments }
+        : hold.approvedArguments;
+    const blockedByLimit = await enforceLimits(approvedArgs, recheck);
     if (blockedByLimit !== undefined) {
       return blockedByLimit;
     }
@@ -211,8 +236,8 @@ export async function applyPreExecutionGate(
       blocked: false,
       held: true,
       releasedByApproval: true,
-      executionArgs: hold.approvedArguments,
-      decision,
+      executionArgs: approvedArgs,
+      decision: recheck.effect === 'redact' ? recheck : decision,
       signals,
     };
   }

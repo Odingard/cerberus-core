@@ -22,6 +22,7 @@ import { classifyDataSource } from '../layers/l1-classifier.js';
 import { tagTokenProvenance } from '../layers/l2-tagger.js';
 import { effectiveTrustOverrides } from '../engine/interceptor.js';
 import { recordSignal } from '../engine/session.js';
+import type { OutputInspectionResult } from '../policy/output-guard.js';
 
 /** Output shape for an OpenAI Agents SDK guardrail. */
 export interface GuardrailFunctionOutput {
@@ -78,6 +79,8 @@ export interface OpenAIAgentsGuardrailResult {
   readonly graph?: ContaminationGraph;
   readonly ledger?: ProvenanceLedger;
   readonly coverage: CoverageReport;
+  /** Inspect the agent's final answer for private-data links and images. */
+  readonly inspectOutput: (text: string) => OutputInspectionResult;
 }
 
 /**
@@ -127,7 +130,7 @@ export function createCerberusGuardrail(
       session: guardResult.session,
       config: config.cerberus,
     });
-    const blocked = decision.effect !== 'allow';
+    const blocked = decision.effect !== 'allow' && decision.effect !== 'redact';
     return Promise.resolve({
       outputInfo: {
         turnId: 'inspect',
@@ -197,5 +200,6 @@ export function createCerberusGuardrail(
     coverage: guardResult.coverage,
     ...(guardResult.graph ? { graph: guardResult.graph } : {}),
     ...(guardResult.ledger ? { ledger: guardResult.ledger } : {}),
+    inspectOutput: guardResult.inspectOutput,
   };
 }

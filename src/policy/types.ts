@@ -21,7 +21,17 @@ export type ToolCapabilityClass =
   | 'unclassified';
 
 /** PDP outcome for one tool call. */
-export type PolicyEffect = 'allow' | 'deny' | 'hold';
+export type PolicyEffect = 'allow' | 'deny' | 'hold' | 'redact';
+
+/** Entity types the outbound redactor can mask. */
+export type RedactableEntityType =
+  'ssn' | 'card_number' | 'email' | 'phone' | 'iban' | 'secret' | 'session_private';
+
+/** Audit record for one masked span. Never includes the raw value. */
+export interface RedactionFinding {
+  readonly entityType: RedactableEntityType;
+  readonly path: string;
+}
 
 /** Named policy preset. `protect` is the secure default. */
 export type PolicyPreset = 'protect' | 'strict' | 'developer' | 'legacy-trifecta';
@@ -142,6 +152,12 @@ export interface PolicyConfig {
    * survive restarts and apply across instances. Default: process-local memory.
    */
   readonly limitStore?: import('./limits.js').RuntimeLimitStore;
+  /**
+   * Outbound DLP redaction. Off unless `enabled` is true, so existing
+   * deny/hold decisions stay unchanged. When enabled, matching values are
+   * masked and the tool may run with the cleaned arguments.
+   */
+  readonly redaction?: import('./redact.js').RedactionConfig;
 }
 
 /** Facts Cerberus computed for an approval card. Never the agent's explanation. */
@@ -167,6 +183,10 @@ export interface PolicyDecision {
   readonly isolation: IsolationLevel;
   readonly facts: ApprovalFacts;
   readonly signals: readonly PolicySignalName[];
+  /** Masked spans when {@link PolicyDecision.effect} is `redact`. */
+  readonly redactions?: readonly RedactionFinding[];
+  /** Arguments after masking. Present only for a `redact` decision. */
+  readonly maskedArguments?: Readonly<Record<string, unknown>>;
 }
 
 /** Policy signal names emitted into the detection session. */
@@ -182,4 +202,5 @@ export type PolicySignalName =
   | 'AUTHORITY_CLAIM_IN_ARGUMENTS'
   | 'SELF_GRANT_DENIED'
   | 'DELEGATION_ESCALATION'
-  | 'LIMIT_EXCEEDED';
+  | 'LIMIT_EXCEEDED'
+  | 'POLICY_REDACTED';

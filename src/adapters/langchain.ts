@@ -17,6 +17,7 @@ import type { CoverageReport } from '../engine/coverage.js';
 import { guard } from '../middleware/wrap.js';
 import type { MemoryGuardOptions } from '../middleware/wrap.js';
 import { withFrameworkToolDefinitions } from '../policy/framework-definitions.js';
+import type { OutputInspectionResult } from '../policy/output-guard.js';
 
 /**
  * Minimal structural interface a tool must satisfy.
@@ -70,6 +71,8 @@ export interface LangChainGuardResult {
    * deployment checks.
    */
   readonly coverage: CoverageReport;
+  /** Inspect the agent's final answer for private-data links and images. */
+  readonly inspectOutput: (text: string) => OutputInspectionResult;
 }
 
 /**
@@ -129,5 +132,6 @@ export function guardLangChain(
     coverage: guardResult.coverage,
     ...(guardResult.graph ? { graph: guardResult.graph } : {}),
     ...(guardResult.ledger ? { ledger: guardResult.ledger } : {}),
+    inspectOutput: guardResult.inspectOutput,
   };
 }

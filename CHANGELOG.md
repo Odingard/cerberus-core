@@ -7,6 +7,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Outbound DLP `redact` effect: mask SSN, Luhn-valid payment cards, email,
+  phone, IBAN, secrets, and session private values, with per-destination
+  rules. Allowlisted destinations and `customerVisibleFields` are not masked.
+- `inspectOutput(text, session)` strips markdown images/links and URLs that
+  carry session private values or point at non-allowlisted hosts. Wired
+  through `guard()` and the LangChain, Vercel AI, and OpenAI Agents adapters.
 - `declareToolPolicy()`, `schemasFromToolDefinitions()`, and
   `hostAttestedIdentity()` so a first-time `protect` setup can declare
   trusted argument schemas from Zod or JSON Schema without changing what

@@ -20,7 +20,9 @@ export interface ToolExecutionOutcome {
   /** Stage where Cerberus made the decision. */
   readonly phase: ToolExecutionPhase;
   /** PDP effect when the pre-execution policy ran. */
-  readonly policyEffect?: 'allow' | 'deny' | 'hold';
+  readonly policyEffect?: 'allow' | 'deny' | 'hold' | 'redact';
+  /** Masked spans when the pre-execution decision was `redact`. */
+  readonly redactions?: readonly { readonly entityType: string; readonly path: string }[];
   /** Whether the call was held for human approval. */
   readonly held?: boolean;
   /** Human-readable policy reason when the call was denied or held. */

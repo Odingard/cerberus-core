@@ -64,6 +64,20 @@ export { formatBlockedToolMessage } from './types/execution.js';
 
 export { guard } from './middleware/wrap.js';
 export type { GuardResult, MemoryGuardOptions } from './middleware/wrap.js';
+export { inspectOutput } from './policy/output-guard.js';
+export type {
+  OutputFinding,
+  OutputFindingKind,
+  OutputInspectionOptions,
+  OutputInspectionResult,
+  OutputInspectionSession,
+} from './policy/output-guard.js';
+export { DEFAULT_REDACT_ENTITIES, ibanValid, luhnValid, redactArguments } from './policy/redact.js';
+export type {
+  DestinationRedactionRule,
+  RedactArgumentsResult,
+  RedactionConfig,
+} from './policy/redact.js';
 export {
   canonicalApprovalJson,
   computeApprovalBindingHash,
@@ -111,6 +125,8 @@ export type {
   ToolExecutionContract,
   ApprovalFacts,
   PolicyDecision,
+  RedactableEntityType,
+  RedactionFinding,
 } from './policy/types.js';
 export { createIsolatedCodeRunner, probeNamespaceIsolation } from './execution/isolation.js';
 export type {

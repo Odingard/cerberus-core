@@ -39,6 +39,8 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolveCapabilityClass } from '../policy/classify.js';
 import { resolveToolSchema } from '../policy/resolve-schema.js';
+import { inspectOutput } from '../policy/output-guard.js';
+import type { OutputInspectionResult } from '../policy/output-guard.js';
 
 function resolveSnapshotSecret(config: CerberusConfig): string {
   if (config.snapshotSecret !== undefined && config.snapshotSecret.length > 0) {
@@ -171,6 +173,11 @@ export interface GuardResult {
    * `unknown` and does not change the verdict.
    */
   readonly setTurnOrigin: (origin: TurnOriginInput) => void;
+  /**
+   * Strip or neutralize URLs and markdown images/links in the agent's final
+   * answer that carry session private values or point at non-allowlisted hosts.
+   */
+  readonly inspectOutput: (text: string) => OutputInspectionResult;
 }
 
 /**
@@ -415,5 +422,11 @@ export function guard(
     exportState,
     importState,
     setTurnOrigin,
+    inspectOutput: (text: string): OutputInspectionResult =>
+      inspectOutput(text, session, {
+        ...(config.authorizedDestinations !== undefined
+          ? { authorizedDestinations: config.authorizedDestinations }
+          : {}),
+      }),
   };
 }

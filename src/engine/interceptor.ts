@@ -187,6 +187,7 @@ export function interceptToolCall(
       readonly effect: PolicyDecision['effect'];
       readonly held: boolean;
       readonly reason?: string;
+      readonly redactions?: PolicyDecision['redactions'];
     },
     withhold = true,
   ): ToolExecutionOutcome => {
@@ -209,6 +210,7 @@ export function interceptToolCall(
       phase,
       ...(policy !== undefined ? { policyEffect: policy.effect, held: policy.held } : {}),
       ...(policy?.reason !== undefined ? { reason: policy.reason } : {}),
+      ...(policy?.redactions !== undefined ? { redactions: policy.redactions } : {}),
     };
     onExecutionOutcome?.(outcome);
 
@@ -526,6 +528,9 @@ export function interceptToolCall(
             effect: policyGate.decision.effect,
             held: policyGate.held,
             reason: policyGate.decision.reasons.join(' '),
+            ...(policyGate.decision.redactions !== undefined
+              ? { redactions: policyGate.decision.redactions }
+              : {}),
           },
         );
         return formatBlockedToolMessage(blockedOutcome);
@@ -606,11 +611,25 @@ export function interceptToolCall(
           assessment.action === 'interrupt'
             ? { ...assessment, action: 'alert' as const }
             : assessment;
-        finalizeAssessment(releasedAssessment, turnId, startMs, signals, true, 'post-execution');
+        finalizeAssessment(releasedAssessment, turnId, startMs, signals, true, 'post-execution', {
+          effect: policyGate.decision.effect,
+          held: policyGate.held,
+          reason: policyGate.decision.reasons.join(' '),
+          ...(policyGate.decision.redactions !== undefined
+            ? { redactions: policyGate.decision.redactions }
+            : {}),
+        });
         return result;
       }
       if (responseSignals.length === 0) {
-        finalizeAssessment(assessment, turnId, startMs, signals, true, 'preflight');
+        finalizeAssessment(assessment, turnId, startMs, signals, true, 'preflight', {
+          effect: policyGate.decision.effect,
+          held: policyGate.held,
+          reason: policyGate.decision.reasons.join(' '),
+          ...(policyGate.decision.redactions !== undefined
+            ? { redactions: policyGate.decision.redactions }
+            : {}),
+        });
         return result;
       }
       signals.push(...responseSignals);
@@ -626,7 +645,14 @@ export function interceptToolCall(
         signals,
         true,
         'post-execution',
-        undefined,
+        {
+          effect: policyGate.decision.effect,
+          held: policyGate.held,
+          reason: policyGate.decision.reasons.join(' '),
+          ...(policyGate.decision.redactions !== undefined
+            ? { redactions: policyGate.decision.redactions }
+            : {}),
+        },
         !(isOutboundTool && !isLegacyPreset(resolvePreset(config.policy))),
       );
       if (outcome.blocked) {
@@ -911,7 +937,14 @@ export function interceptToolCall(
       signals,
       true,
       'post-execution',
-      undefined,
+      {
+        effect: policyGate.decision.effect,
+        held: policyGate.held,
+        reason: policyGate.decision.reasons.join(' '),
+        ...(policyGate.decision.redactions !== undefined
+          ? { redactions: policyGate.decision.redactions }
+          : {}),
+      },
       !(isOutboundTool && !isLegacyPreset(resolvePreset(config.policy))),
     );
 

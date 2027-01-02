@@ -58,6 +58,7 @@ import {
   permissionsFromSchema,
   resourcesFromSchema,
 } from './schema.js';
+import { isConvertibleDataFlowDecision, redactArguments, redactionEnabled } from './redact.js';
 import type {
   ApprovalFacts,
   IsolationLevel,
@@ -75,6 +76,8 @@ export interface PolicyDecisionInput {
   readonly assessment?: RiskAssessment;
   readonly cerberusIsolation?: IsolationLevel;
   readonly memoryTools?: readonly string[];
+  /** Skip the outbound redaction pass. Used when re-checking masked arguments. */
+  readonly skipRedaction?: boolean;
 }
 
 const DANGEROUS_CODE_PATTERNS: readonly { readonly id: string; readonly re: RegExp }[] = [
@@ -248,11 +251,73 @@ function decideUrlEgress(input: {
   return undefined;
 }
 
+function applyRedaction(input: PolicyDecisionInput, decision: PolicyDecision): PolicyDecision {
+  if (input.skipRedaction === true || !redactionEnabled(input.config)) {
+    return decision;
+  }
+  const outboundCall =
+    decision.capability === 'outbound' ||
+    input.outboundTools.some((name) => toolNamesMatch(name, input.toolName));
+  if (!outboundCall) {
+    return decision;
+  }
+  const redacted = redactArguments(input.toolName, input.args, input.session, input.config);
+  if (redacted.findings.length === 0) {
+    return decision;
+  }
+  const convertible = decision.effect === 'allow' || isConvertibleDataFlowDecision(decision);
+  if (!convertible) {
+    return decision;
+  }
+  if (decision.effect !== 'allow') {
+    const recheck = evaluatePolicy({
+      ...input,
+      args: redacted.args,
+      skipRedaction: true,
+    });
+    if (recheck.effect !== 'allow' && !isConvertibleDataFlowDecision(recheck)) {
+      return decision;
+    }
+    if (
+      recheck.effect !== 'allow' &&
+      redactArguments(input.toolName, redacted.args, input.session, input.config).findings.length >
+        0
+    ) {
+      return decision;
+    }
+  }
+  const reasons = [
+    ...decision.reasons.filter((reason) => reason !== 'allowed'),
+    'Outbound arguments were masked before execution.',
+  ];
+  return {
+    ...decision,
+    effect: 'redact',
+    reasons,
+    signals: [
+      ...decision.signals.filter(
+        (signal) => signal !== 'POLICY_DENIED' && signal !== 'POLICY_HOLD',
+      ),
+      'POLICY_REDACTED',
+    ],
+    redactions: redacted.findings,
+    maskedArguments: redacted.args,
+    facts: {
+      ...decision.facts,
+      reasons,
+    },
+  };
+}
+
 /**
  * Evaluate one tool call before execution. Pure with respect to the
  * executor: this function never runs the tool.
  */
 export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
+  return applyRedaction(input, evaluatePolicyCore(input));
+}
+
+function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
   const preset = resolvePreset(input.config.policy);
   const schema = resolveToolSchema(input.toolName, input.config.policy);
   const capability =

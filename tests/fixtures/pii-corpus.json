@@ -1,0 +1,7 @@
+{
+  "seed": 20270102,
+  "description": "Seeded PII corpus metadata. Cases are generated in tests/policy/pii-corpus.test.ts from this seed so recall stays reproducible.",
+  "positivePerType": 40,
+  "types": ["ssn", "card_number", "email", "phone", "iban", "secret"],
+  "recallGate": 0.95
+}
