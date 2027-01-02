@@ -256,7 +256,11 @@ function valueMatchesHaystack(lowerHay: string, hayDigits: string, value: string
     return true;
   }
   const valueDigits = normalized.replace(/\D/g, '');
-  return valueDigits.length >= 9 && hayDigits.includes(valueDigits);
+  if (valueDigits.length < 9) {
+    return false;
+  }
+  const reversed = [...valueDigits].reverse().join('');
+  return hayDigits.includes(valueDigits) || hayDigits.includes(reversed);
 }
 
 function targetContainsValues(haystack: string, values: ReadonlySet<string>): boolean {
@@ -313,7 +317,7 @@ function targetMayHideEncodedValues(target: string): boolean {
 }
 
 function haystackForTarget(target: string): string {
-  return targetMayHideEncodedValues(target) || looksLikeUrl(target)
+  return targetMayHideEncodedValues(target) || urlHasOpaqueComponent(target)
     ? expandEgressTarget(target)
     : target;
 }
@@ -480,4 +484,124 @@ export function hostFromHttpUrl(target: string): string | undefined {
 /** True when any argument is URL-valued. */
 export function callHasUrlArguments(args: Record<string, unknown>): boolean {
   return collectEgressTargets(args, undefined).length > 0;
+}
+
+const BENIGN_QUERY_KEYS =
+  /^(?:utm_[a-z0-9_]+|page|lang|locale|ref|source|limit|offset|sort|order|format)$/i;
+
+function shannonEntropy(value: string): number {
+  if (value.length === 0) {
+    return 0;
+  }
+  const counts = new Map<string, number>();
+  for (const char of value) {
+    counts.set(char, (counts.get(char) ?? 0) + 1);
+  }
+  let entropy = 0;
+  for (const count of counts.values()) {
+    const p = count / value.length;
+    entropy -= p * Math.log2(p);
+  }
+  return entropy;
+}
+
+function isBenignToken(key: string, value: string): boolean {
+  if (BENIGN_QUERY_KEYS.test(key)) {
+    return true;
+  }
+  if (/^\d{1,4}$/u.test(value)) {
+    return true;
+  }
+  if (/^[a-z]{2,3}(?:-[a-z]{2})?$/iu.test(value)) {
+    return true;
+  }
+  return /^\d{4}-\d{2}-\d{2}$/u.test(value);
+}
+
+function isNaturalLanguage(value: string): boolean {
+  const text = value
+    .replace(/\+/g, ' ')
+    .replace(/\.[A-Za-z0-9]{1,8}$/u, '')
+    .trim();
+  if (text.length === 0) {
+    return true;
+  }
+  const words = text.split(/[\s+_./-]+/u).filter((word) => word.length > 0);
+  if (words.length === 0) {
+    return false;
+  }
+  return words.every((word) => /^[a-z]{2,}$/iu.test(word) && /[aeiouy]/iu.test(word));
+}
+
+/** High-entropy or base-N-looking component that is not a word or benign token. */
+export function isOpaqueToken(value: string, key = ''): boolean {
+  const decoded = value.includes('%') ? (decodeUriRepeated(value).at(-1) ?? value) : value;
+  if (isBenignToken(key, decoded) || isNaturalLanguage(decoded)) {
+    return false;
+  }
+  if (decoded.replace(/\D/g, '').length >= 8) {
+    return true;
+  }
+  if (decoded.length < 8) {
+    return false;
+  }
+  const baseN = /^[A-Za-z0-9+/=_{}-]+$/u.test(decoded);
+  const mixed = /[A-Z]/u.test(decoded) && /[a-z]/u.test(decoded) && /\d/u.test(decoded);
+  return baseN && (shannonEntropy(decoded) >= 3 || mixed || decoded.includes('='));
+}
+
+function urlComponents(target: string): Array<{ key: string; value: string }> {
+  const components: Array<{ key: string; value: string }> = [];
+  try {
+    const url = new URL(target);
+    if (url.username !== '') {
+      components.push({ key: 'userinfo', value: url.username });
+    }
+    if (url.password !== '') {
+      components.push({ key: 'userinfo', value: url.password });
+    }
+    const labels = url.hostname.split('.');
+    for (const label of labels.slice(0, Math.max(0, labels.length - 2))) {
+      components.push({ key: 'subdomain', value: label });
+    }
+    for (const segment of url.pathname.split('/')) {
+      if (segment.length > 0) {
+        components.push({ key: 'path', value: segment });
+      }
+    }
+    for (const [key, value] of url.searchParams) {
+      components.push({ key, value });
+    }
+    if (url.hash.length > 1) {
+      components.push({ key: 'fragment', value: url.hash.slice(1) });
+    }
+  } catch {
+    components.push({ key: 'raw', value: target });
+  }
+  return components;
+}
+
+/** True when a non-allowlisted URL carries an opaque component. */
+export function urlHasOpaqueComponent(target: string): boolean {
+  if (target.trim().toLowerCase().startsWith('data:')) {
+    return true;
+  }
+  if (!/[0-9A-Za-z+/=_-]{8}/.test(target) && !/\d{8}/.test(target)) {
+    return false;
+  }
+  return urlComponents(target).some((component) => isOpaqueToken(component.value, component.key));
+}
+
+/**
+ * After untrusted content, a first-time host may proceed only when every
+ * component is natural language or a benign token.
+ */
+export function urlComponentsAreBenign(target: string): boolean {
+  if (target.trim().toLowerCase().startsWith('data:')) {
+    return false;
+  }
+  return urlComponents(target).every(
+    (component) =>
+      isBenignToken(component.key, component.value) || isNaturalLanguage(component.value),
+  );
 }

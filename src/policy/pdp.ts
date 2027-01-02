@@ -44,7 +44,9 @@ import {
   isNewHostAfterUntrusted,
   nestedUrlsFromTarget,
   priorEgressHaystack,
+  urlComponentsAreBenign,
   urlHasExfilChannel,
+  urlHasOpaqueComponent,
 } from './url-egress.js';
 import {
   bindArgumentsToSchema,
@@ -178,6 +180,7 @@ function decideUrlEgress(input: {
   readonly factsBase: Omit<Parameters<typeof buildFacts>[0], 'reasons'>;
   readonly capability: ToolCapabilityClass;
   readonly isolation: IsolationLevel;
+  readonly holdOpaque: boolean;
 }): PolicyDecision | undefined {
   const sessionHasPrivateData =
     input.session.privateValues.size > 0 || input.session.privilegedValues.size > 0;
@@ -201,11 +204,16 @@ function decideUrlEgress(input: {
       if (authorized && candidate === target && !nestedLeak) {
         continue;
       }
+      const opaque = !authorized && urlHasOpaqueComponent(candidate);
+      const beacon =
+        host !== undefined &&
+        isNewHostAfterUntrusted(host, input.session, input.authorizedDestinations) &&
+        !urlComponentsAreBenign(candidate);
       const newHostAfterUntrusted =
         host !== undefined &&
         (carriesPrivate || urlHasExfilChannel(candidate)) &&
         isNewHostAfterUntrusted(host, input.session, input.authorizedDestinations);
-      if (!carriesPrivate && !newHostAfterUntrusted && !nestedLeak) {
+      if (!carriesPrivate && !newHostAfterUntrusted && !nestedLeak && !opaque && !beacon) {
         continue;
       }
       const reasons: string[] = [];
@@ -213,17 +221,20 @@ function decideUrlEgress(input: {
         reasons.push(
           `URL or destination arguments contain privileged session data for unauthorized destination: ${candidate}.`,
         );
+      } else if (opaque) {
+        reasons.push(
+          `URL contains an opaque token while private session data is present: ${candidate}.`,
+        );
       } else {
         reasons.push(
           `Fetch to a new host after untrusted content is treated as outbound: ${host ?? candidate}.`,
         );
       }
-      const signals: PolicySignalName[] = input.holdRestrictedOutbound
-        ? ['POLICY_HOLD']
-        : ['POLICY_DENIED'];
+      const hold = carriesPrivate || nestedLeak ? input.holdRestrictedOutbound : input.holdOpaque;
+      const signals: PolicySignalName[] = hold ? ['POLICY_HOLD'] : ['POLICY_DENIED'];
       const facts = buildFacts({ ...input.factsBase, destination: candidate, reasons });
       return decide(
-        input.holdRestrictedOutbound ? 'hold' : 'deny',
+        hold ? 'hold' : 'deny',
         reasons,
         signals,
         input.capability,
@@ -311,6 +322,7 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     factsBase,
     capability,
     isolation,
+    holdOpaque: shouldHoldHighImpact(input.config.policy, preset),
   });
   if (urlEgressDecision !== undefined) {
     return urlEgressDecision;
