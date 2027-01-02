@@ -639,7 +639,7 @@ function flattenStringLeaves(value: unknown, out: string[]): boolean {
 }
 
 function joinLeaf(value: string): boolean {
-  const trimmed = foldDotSlashConfusables(value).trim();
+  const trimmed = canonicalizeSiblingLeaf(value);
   return trimmed.length > 0 && trimmed.length <= 63 && JOIN_LEAF_RE.test(trimmed);
 }
 
@@ -684,7 +684,7 @@ function siblingJoinScan(value: unknown): { forms: string[]; overflow: boolean }
   const truncated = flattenStringLeaves(value, leaves);
   const joinable = leaves
     .filter((entry) => joinLeaf(entry))
-    .map((entry) => foldDotSlashConfusables(entry).trim());
+    .map((entry) => canonicalizeSiblingLeaf(entry));
   if (truncated || joinable.length > MAX_JOIN_LEAVES) {
     return { forms: [], overflow: true };
   }
@@ -825,6 +825,11 @@ function canonicalizeSiblingLeaf(leaf: string): string {
   return current;
 }
 
+function tokenStartsWithPathMarker(token: string): boolean {
+  const first = token[0] ?? '';
+  return first === '/' || first === '\\' || first === '?' || first === '#';
+}
+
 function siblingCouldFormPathOrQuery(leaf: string): boolean {
   const trimmed = stripIgnorableAndTrim(leaf);
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
@@ -834,7 +839,13 @@ function siblingCouldFormPathOrQuery(leaf: string): boolean {
   if (canonical.startsWith('{') || canonical.startsWith('[')) {
     return false;
   }
-  return canonical.length > 0 && !UNICODE_SPACE_RE.test(canonical);
+  if (canonical.length === 0) {
+    return false;
+  }
+  if (!UNICODE_SPACE_RE.test(canonical)) {
+    return true;
+  }
+  return canonical.split(/\p{White_Space}+/u).some((token) => tokenStartsWithPathMarker(token));
 }
 
 function callHasPathLeaf(args: Record<string, unknown>): boolean {

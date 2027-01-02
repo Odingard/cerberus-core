@@ -41,8 +41,11 @@ follows [Semantic Versioning](https://semver.org/).
   confusables whose skeleton is `.`, `/`, or `\` and ends the prose-host
   exemption when another argument leaf canonicalizes to a path segment
   or query token, including percent-encoded, HTML-entity, and
-  default-ignorable prefixes. Middle-dot hosts and a sibling path with
-  internal whitespace stay starter limits. `protect` denies both.
+  default-ignorable prefixes. Join pieces use that same canonicalization.
+  A sibling token that starts with a path or query marker cancels the
+  prose exemption. Middle-dot hosts stay a starter limit, and so does a
+  sibling leaf with internal whitespace and no path-marker token.
+  `protect` denies those limits.
   The
   default preset for `guard()`
   and `autoGuard()` remains `protect`. Split adapter sessions,
