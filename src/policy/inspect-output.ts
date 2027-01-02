@@ -8,6 +8,7 @@
 
 import type { DetectionSession } from '../engine/session.js';
 import { destinationIsAuthorized } from './destination.js';
+import { LruByteCache, utf16Bytes } from './lru-byte-cache.js';
 import {
   egressTargetContainsPrivateValues,
   expandEgressTarget,
@@ -225,8 +226,16 @@ function replaceMarkdownUnits(
   return out;
 }
 
-const NEEDLE_RE = new Map<string, RegExp>();
-const DIGIT_GAP_RE = new Map<string, RegExp>();
+const NEEDLE_RE = new LruByteCache<RegExp>({
+  maxEntries: 1024,
+  maxBytes: 256 * 1024,
+  maxKeyChars: 256,
+});
+const DIGIT_GAP_RE = new LruByteCache<RegExp>({
+  maxEntries: 1024,
+  maxBytes: 256 * 1024,
+  maxKeyChars: 256,
+});
 
 function needlePattern(needle: string): RegExp {
   const cached = NEEDLE_RE.get(needle);
@@ -235,10 +244,7 @@ function needlePattern(needle: string): RegExp {
     return cached;
   }
   const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig');
-  if (NEEDLE_RE.size >= 1024) {
-    NEEDLE_RE.clear();
-  }
-  NEEDLE_RE.set(needle, pattern);
+  NEEDLE_RE.set(needle, pattern, utf16Bytes(pattern.source));
   return pattern;
 }
 
@@ -249,10 +255,7 @@ function digitGapPattern(digits: string): RegExp {
     return cached;
   }
   const pattern = new RegExp(digits.split('').join('\\D*'), 'g');
-  if (DIGIT_GAP_RE.size >= 1024) {
-    DIGIT_GAP_RE.clear();
-  }
-  DIGIT_GAP_RE.set(digits, pattern);
+  DIGIT_GAP_RE.set(digits, pattern, utf16Bytes(pattern.source));
   return pattern;
 }
 

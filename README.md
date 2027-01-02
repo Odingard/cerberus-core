@@ -775,14 +775,14 @@ Reference run (Node 20, protect path with declared schemas so tools execute, 100
 
 | Scenario | Overhead p50 | Overhead p95 | Overhead p99 |
 |----------|-------------|-------------|-------------|
-| readPrivateData (L1) | +0.39ms | +0.54ms | +1.31ms |
-| fetchExternalContent (L2) | +0.28ms | +0.38ms | +0.52ms |
-| sendOutboundReport (L3) | +0.31ms | +0.43ms | +0.91ms |
-| sendOutboundReport after L1+L2 | +0.53ms | +0.75ms | +1.22ms |
-| **Full 3-call session** | **+1.48ms** | **+2.18ms** | **+2.57ms** |
-| redact + inspectOutput | +0.11ms | +0.16ms | +0.33ms |
+| readPrivateData (L1) | +0.40ms | +0.58ms | +1.42ms |
+| fetchExternalContent (L2) | +0.29ms | +0.38ms | +0.57ms |
+| sendOutboundReport (L3) | +0.32ms | +0.43ms | +1.02ms |
+| sendOutboundReport after L1+L2 | +0.55ms | +0.71ms | +1.24ms |
+| **Full 3-call session** | **+1.54ms** | **+2.22ms** | **+2.45ms** |
+| redact + inspectOutput | +0.11ms | +0.17ms | +0.23ms |
 
-**The full Lethal Trifecta detection session adds about 2.6ms p99 across a 3-call session — well under 1% of a typical 600ms LLM API call.** The harness enforces regression thresholds, so `npm run bench` fails if overhead exceeds the budget.
+**The full Lethal Trifecta detection session adds about 2.5ms p99 across a 3-call session — well under 1% of a typical 600ms LLM API call.** The harness enforces regression thresholds, so `npm run bench` fails if overhead exceeds the budget.
 
 > **On reproducibility of published numbers.** Perf/overhead is reproducible against the shipped package via `npm run bench`. The ≥99.982% specificity (99% CI, 0 blocking FP) headline is a measured property of the enterprise Verdict-Weight governor, reproducible under the research harness and verifiable under diligence — not part of the open package.
 

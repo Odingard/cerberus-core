@@ -7,11 +7,16 @@
  */
 
 import { isAscii } from './ascii.js';
+import { LruByteCache, utf16Bytes } from './lru-byte-cache.js';
 
 const SEPARATORS = /[._\-/]+/g;
 const EDGE_DOTS = /^\.+|\.+$/g;
-const NORMALIZE_CACHE_LIMIT = 2048;
-const normalizeCache = new Map<string, string>();
+const NORMALIZE_CACHE_MAX_CHARS = 256;
+const normalizeCache = new LruByteCache<string>({
+  maxEntries: 2048,
+  maxBytes: 512 * 1024,
+  maxKeyChars: NORMALIZE_CACHE_MAX_CHARS,
+});
 
 /** Common Latin lookalikes. NFKC does not fold these. */
 const CONFUSABLES: Readonly<Record<string, string>> = {
@@ -67,15 +72,15 @@ function computeNormalizedToolName(name: string): string {
 
 /** Trim, NFKC, fold cheap confusables, case-fold, and unify separators. */
 export function normalizeToolName(name: string): string {
+  if (name.length > NORMALIZE_CACHE_MAX_CHARS) {
+    return computeNormalizedToolName(name);
+  }
   const cached = normalizeCache.get(name);
   if (cached !== undefined) {
     return cached;
   }
   const normalized = computeNormalizedToolName(name);
-  if (normalizeCache.size >= NORMALIZE_CACHE_LIMIT) {
-    normalizeCache.clear();
-  }
-  normalizeCache.set(name, normalized);
+  normalizeCache.set(name, normalized, utf16Bytes(normalized));
   return normalized;
 }
 

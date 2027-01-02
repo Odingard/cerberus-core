@@ -11,6 +11,7 @@ import type { DetectionSession } from '../engine/session.js';
 import { DEFAULT_CUSTOMER_VISIBLE_FIELDS } from './customer-self.js';
 import { destinationIsAuthorized, destinationIsConfirmedContact } from './destination.js';
 import { resolveToolSchema } from './resolve-schema.js';
+import { LruByteCache, utf16Bytes } from './lru-byte-cache.js';
 import { destinationsFromSchema, resolvedArgumentRole } from './schema.js';
 import type {
   DestinationRedactionRule,
@@ -165,7 +166,11 @@ function digitsOnly(value: string): string {
   return (isAscii(value) ? value : normalizeForDetection(value).text).replace(/\D/g, '');
 }
 
-const DIGIT_GAP_RE = new Map<string, RegExp>();
+const DIGIT_GAP_RE = new LruByteCache<RegExp>({
+  maxEntries: 1024,
+  maxBytes: 256 * 1024,
+  maxKeyChars: 256,
+});
 
 function digitGapPattern(digits: string): RegExp {
   const cached = DIGIT_GAP_RE.get(digits);
@@ -174,10 +179,7 @@ function digitGapPattern(digits: string): RegExp {
     return cached;
   }
   const pattern = new RegExp(digits.split('').join('\\D*'), 'g');
-  if (DIGIT_GAP_RE.size >= 1024) {
-    DIGIT_GAP_RE.clear();
-  }
-  DIGIT_GAP_RE.set(digits, pattern);
+  DIGIT_GAP_RE.set(digits, pattern, utf16Bytes(pattern.source));
   return pattern;
 }
 
