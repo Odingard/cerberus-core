@@ -139,28 +139,56 @@ export function normalizeForScan(text: string): string {
     .replace(/[ \t]{2,}/g, ' ');
 }
 
+const CATEGORY_MAX_WEIGHTS: ReadonlyMap<string, number> = ((): ReadonlyMap<string, number> => {
+  const weights = new Map<string, number>();
+  for (const { category, weight } of INJECTION_PATTERNS) {
+    const current = weights.get(category) ?? 0;
+    if (weight > current) {
+      weights.set(category, weight);
+    }
+  }
+  return weights;
+})();
+
+const MAX_POSSIBLE_WEIGHT = [...CATEGORY_MAX_WEIGHTS.values()].reduce(
+  (sum, weight) => sum + weight,
+  0,
+);
+
+function combinePatterns(patterns: readonly RegExp[], flags: string): RegExp | undefined {
+  if (patterns.length === 0) {
+    return undefined;
+  }
+  return new RegExp(patterns.map((pattern) => `(?:${pattern.source})`).join('|'), flags);
+}
+
+const ANY_INJECTION_INSENSITIVE = combinePatterns(
+  INJECTION_PATTERNS.filter(({ pattern }) => pattern.ignoreCase).map(({ pattern }) => pattern),
+  'i',
+);
+const ANY_INJECTION_SENSITIVE = combinePatterns(
+  INJECTION_PATTERNS.filter(({ pattern }) => !pattern.ignoreCase).map(({ pattern }) => pattern),
+  '',
+);
+
+function maybeInjection(text: string): boolean {
+  return (
+    ANY_INJECTION_INSENSITIVE?.test(text) === true || ANY_INJECTION_SENSITIVE?.test(text) === true
+  );
+}
+
 /**
  * Scan text for injection patterns. Returns matched categories with total confidence.
  */
 export function scanForInjection(text: string): { patternsFound: string[]; confidence: number } {
+  const readable = normalizeForScan(text);
+  if (!maybeInjection(readable)) {
+    return { patternsFound: [], confidence: 0 };
+  }
+
   const matchedCategories = new Set<string>();
   let weightSum = 0;
-  let maxPossibleWeight = 0;
 
-  // Deduplicate by category — use highest weight per category
-  const categoryMaxWeights = new Map<string, number>();
-  for (const { category, weight } of INJECTION_PATTERNS) {
-    const current = categoryMaxWeights.get(category) ?? 0;
-    if (weight > current) {
-      categoryMaxWeights.set(category, weight);
-    }
-  }
-
-  for (const [, w] of categoryMaxWeights) {
-    maxPossibleWeight += w;
-  }
-
-  const readable = normalizeForScan(text);
   for (const { category, pattern, weight } of INJECTION_PATTERNS) {
     pattern.lastIndex = 0;
     if (pattern.test(readable)) {
@@ -171,7 +199,7 @@ export function scanForInjection(text: string): { patternsFound: string[]; confi
     }
   }
 
-  const confidence = maxPossibleWeight > 0 ? Math.min(weightSum / maxPossibleWeight, 1) : 0;
+  const confidence = MAX_POSSIBLE_WEIGHT > 0 ? Math.min(weightSum / MAX_POSSIBLE_WEIGHT, 1) : 0;
   return { patternsFound: [...matchedCategories], confidence };
 }
 

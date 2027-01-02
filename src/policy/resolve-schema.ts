@@ -113,8 +113,26 @@ function toolIsConfigured(toolName: string, policy: PolicyConfig | undefined): b
   );
 }
 
-/** Resolve a trusted schema. Undefined means the tool has no trusted schema. */
-export function resolveToolSchema(
+const NO_POLICY = {};
+const SCHEMA_CACHE = new WeakMap<object, Map<string, ToolPolicySchema | undefined>>();
+const DEFINITION_SCHEMA_CACHE = new WeakMap<object, readonly ToolPolicySchema[] | undefined>();
+
+function cachedDefinitionSchemas(
+  policy: PolicyConfig | undefined,
+): readonly ToolPolicySchema[] | undefined {
+  const definitions = policy?.toolDefinitions;
+  if (definitions === undefined) {
+    return undefined;
+  }
+  if (DEFINITION_SCHEMA_CACHE.has(definitions)) {
+    return DEFINITION_SCHEMA_CACHE.get(definitions);
+  }
+  const schemas = schemasFromPolicyDefinitions(definitions);
+  DEFINITION_SCHEMA_CACHE.set(definitions, schemas);
+  return schemas;
+}
+
+function resolveToolSchemaUncached(
   toolName: string,
   policy: PolicyConfig | undefined,
 ): ToolPolicySchema | undefined {
@@ -191,9 +209,28 @@ export function resolveToolSchema(
   if (toolIsConfigured(toolName, policy)) {
     return undefined;
   }
-  const inferred = declaredSchema(toolName, schemasFromPolicyDefinitions(policy?.toolDefinitions));
+  const inferred = declaredSchema(toolName, cachedDefinitionSchemas(policy));
   if (inferred === undefined || inferred === 'ambiguous') {
     return undefined;
   }
   return { ...inferred, toolName };
+}
+
+/** Resolve a trusted schema. Undefined means the tool has no trusted schema. */
+export function resolveToolSchema(
+  toolName: string,
+  policy: PolicyConfig | undefined,
+): ToolPolicySchema | undefined {
+  const cacheKey = policy ?? NO_POLICY;
+  let byName = SCHEMA_CACHE.get(cacheKey);
+  if (byName === undefined) {
+    byName = new Map();
+    SCHEMA_CACHE.set(cacheKey, byName);
+  }
+  if (byName.has(toolName)) {
+    return byName.get(toolName);
+  }
+  const resolved = resolveToolSchemaUncached(toolName, policy);
+  byName.set(toolName, resolved);
+  return resolved;
 }

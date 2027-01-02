@@ -100,8 +100,14 @@ function collectNested(
   }
 }
 
+const INSPECTION_CACHE = new WeakMap<Record<string, unknown>, ArgumentInspection>();
+
 /** Collect every nested string, number, and object key within the inspection bounds. */
 export function inspectArguments(args: Record<string, unknown>): ArgumentInspection {
+  const cached = INSPECTION_CACHE.get(args);
+  if (cached !== undefined) {
+    return cached;
+  }
   const strings: string[] = [];
   const budget = { keys: 0, truncated: false };
   collectNested(args, strings, 0, budget);
@@ -110,7 +116,9 @@ export function inspectArguments(args: Record<string, unknown>): ArgumentInspect
   } catch {
     // Ignore non-serializable arguments; walked strings still apply.
   }
-  return { strings, truncated: budget.truncated };
+  const inspection = { strings, truncated: budget.truncated };
+  INSPECTION_CACHE.set(args, inspection);
+  return inspection;
 }
 
 /** Collect every string found in a bounded walk, plus the JSON serialization. */

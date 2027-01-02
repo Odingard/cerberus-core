@@ -204,8 +204,24 @@ function isSuspiciousEncoded(value: string): boolean {
   );
 }
 
+const DECODE_CACHE_LIMIT = 2048;
+const decodeCache = new Map<string, DecodedArgumentText>();
+
 /** Decode one argument string through bounded nested encodings. */
 export function decodeArgumentText(value: string): DecodedArgumentText {
+  const cached = decodeCache.get(value);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const decoded = decodeArgumentTextUncached(value);
+  if (decodeCache.size >= DECODE_CACHE_LIMIT) {
+    decodeCache.clear();
+  }
+  decodeCache.set(value, decoded);
+  return decoded;
+}
+
+function decodeArgumentTextUncached(value: string): DecodedArgumentText {
   if (value.length > MAX_DECODE_CHARS) {
     return { text: value.slice(0, MAX_DECODE_CHARS), opaque: true, truncated: true };
   }

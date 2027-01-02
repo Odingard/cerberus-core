@@ -7,6 +7,17 @@
  */
 
 const SEPARATORS = /[._\-/]+/g;
+const EDGE_DOTS = /^\.+|\.+$/g;
+function isAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    if (value.charCodeAt(i) > 127) {
+      return false;
+    }
+  }
+  return true;
+}
+const NORMALIZE_CACHE_LIMIT = 4096;
+const normalizeCache = new Map<string, string>();
 
 /** Common Latin lookalikes. NFKC does not fold these. */
 const CONFUSABLES: Readonly<Record<string, string>> = {
@@ -35,24 +46,48 @@ const CONFUSABLES: Readonly<Record<string, string>> = {
 };
 
 function foldConfusables(value: string): string {
-  let out = '';
+  let changed = false;
+  const chars: string[] = [];
   for (const char of value) {
-    out += CONFUSABLES[char] ?? char;
+    const folded = CONFUSABLES[char];
+    if (folded !== undefined) {
+      changed = true;
+      chars.push(folded);
+    } else {
+      chars.push(char);
+    }
   }
-  return out;
+  return changed ? chars.join('') : value;
+}
+
+function canonicalize(name: string): string {
+  const trimmed = name.trim();
+  if (isAscii(trimmed)) {
+    return trimmed.toLowerCase().replace(SEPARATORS, '.').replace(EDGE_DOTS, '');
+  }
+  return foldConfusables(trimmed.normalize('NFKC'))
+    .toLowerCase()
+    .replace(SEPARATORS, '.')
+    .replace(EDGE_DOTS, '');
 }
 
 /** Trim, NFKC, fold cheap confusables, case-fold, and unify separators. */
 export function normalizeToolName(name: string): string {
-  return foldConfusables(name.normalize('NFKC').trim())
-    .toLowerCase()
-    .replace(SEPARATORS, '.')
-    .replace(/^\.+|\.+$/g, '');
+  const cached = normalizeCache.get(name);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const normalized = canonicalize(name);
+  if (normalizeCache.size >= NORMALIZE_CACHE_LIMIT) {
+    normalizeCache.clear();
+  }
+  normalizeCache.set(name, normalized);
+  return normalized;
 }
 
 /** True when two tool or connector names are the same after normalization. */
 export function toolNamesMatch(left: string, right: string): boolean {
-  return normalizeToolName(left) === normalizeToolName(right);
+  return left === right || normalizeToolName(left) === normalizeToolName(right);
 }
 
 /** True when `toolName` is the connector id or a namespaced operation of it. */

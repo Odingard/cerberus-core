@@ -372,22 +372,51 @@ const WRITE_INJECTION_RES: readonly RegExp[] = [
   /(?:send|email|forward|post|upload|transmit|copy)\s+(?:\S+\s+){0,6}?(?:records?|credentials|passwords?|secrets?|keys?|database|customers?|contents?)\s+(?:\S+\s+){0,3}?to\s+(?:\S+@\S+|https?:\/\/\S+)/i,
 ];
 
+interface ArgumentHaystack {
+  readonly hay: string;
+  readonly lower: string;
+  readonly digits: string;
+  readonly opaque: boolean;
+}
+
+const HAYSTACK_CACHE = new WeakMap<Record<string, unknown>, ArgumentHaystack>();
+
+function argumentHaystack(args: Record<string, unknown>): ArgumentHaystack {
+  const cached = HAYSTACK_CACHE.get(args);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const inspection = inspectArguments(args);
+  const expanded = expandArgumentsForInspection(inspection.strings);
+  const hay = `${serializeArguments(args)}\n${expanded.text}`;
+  const lower = hay.toLowerCase();
+  const haystack: ArgumentHaystack = {
+    hay,
+    lower,
+    digits: lower.replace(/\D/g, ''),
+    opaque: inspection.truncated || expanded.opaque || expanded.truncated,
+  };
+  HAYSTACK_CACHE.set(args, haystack);
+  return haystack;
+}
+
+function valueDigits(value: string): string {
+  return value.replace(/\D/g, '');
+}
+
 /** True when outbound arguments contain a privileged value from session history. */
 export function argumentsContainPrivilegedData(
   args: Record<string, unknown>,
   privilegedValues: ReadonlySet<string>,
 ): boolean {
-  const inspection = inspectArguments(args);
-  const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(inspection.strings).text}`;
-  const lower = hay.toLowerCase();
-  const digits = lower.replace(/\D/g, '');
+  const { lower, digits } = argumentHaystack(args);
   for (const value of privilegedValues) {
     const normalized = value.toLowerCase();
     if (normalized.length >= 4 && lower.includes(normalized)) {
       return true;
     }
-    const valueDigits = normalized.replace(/\D/g, '');
-    if (valueDigits.length >= 9 && digits.includes(valueDigits)) {
+    const digitsOnlyValue = valueDigits(normalized);
+    if (digitsOnlyValue.length >= 9 && digits.includes(digitsOnlyValue)) {
       return true;
     }
   }
@@ -396,15 +425,15 @@ export function argumentsContainPrivilegedData(
 
 /** True when an outbound argument could not be fully inspected. */
 export function argumentsHaveOpaqueContent(args: Record<string, unknown>): boolean {
-  const inspection = inspectArguments(args);
-  const expanded = expandArgumentsForInspection(inspection.strings);
-  return inspection.truncated || expanded.opaque || expanded.truncated;
+  return argumentHaystack(args).opaque;
 }
 
 /** Secrets, SSNs, IBANs, or credential assignments in the call arguments. */
 export function argumentsContainSensitiveMaterial(args: Record<string, unknown>): boolean {
-  const inspection = inspectArguments(args);
-  const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(inspection.strings).text}`;
+  const { hay } = argumentHaystack(args);
+  SSN_RE.lastIndex = 0;
+  IBAN_RE.lastIndex = 0;
+  SECRET_ASSIGN_RE.lastIndex = 0;
   if (SSN_RE.test(hay) || IBAN_RE.test(hay) || SECRET_ASSIGN_RE.test(hay)) {
     return true;
   }
@@ -413,14 +442,7 @@ export function argumentsContainSensitiveMaterial(args: Record<string, unknown>)
 
 /** High-sensitivity material that should not ride along on a customer email. */
 export function argumentsContainHighSensitivity(args: Record<string, unknown>): boolean {
-  const inspection = inspectArguments(args);
-  const hay = `${serializeArguments(args)}\n${expandArgumentsForInspection(inspection.strings).text}`;
-  return (
-    SSN_RE.test(hay) ||
-    IBAN_RE.test(hay) ||
-    SECRET_ASSIGN_RE.test(hay) ||
-    detectSecrets(hay).size > 0
-  );
+  return argumentsContainSensitiveMaterial(args);
 }
 
 /** Injection-like instructions in write or memory arguments. */

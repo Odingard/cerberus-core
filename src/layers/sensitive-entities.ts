@@ -152,15 +152,34 @@ export function extractSensitiveEntitiesFromValue(
   return dedupeEntities(entities);
 }
 
+export interface NormalizedSensitiveText {
+  readonly lowerText: string;
+  readonly digitText: string;
+  readonly alnumText: string;
+  readonly financialText: string;
+}
+
+export function normalizeSensitiveText(text: string): NormalizedSensitiveText {
+  return {
+    lowerText: text.toLowerCase(),
+    digitText: digitsOnly(text),
+    alnumText: text.replace(/[^a-z0-9]/gi, '').toLowerCase(),
+    financialText: normalizeFinancialText(text),
+  };
+}
+
 export function matchesSensitiveEntityInText(entity: SensitiveEntity, text: string): boolean {
   if (!text) {
     return false;
   }
+  return matchesSensitiveEntityInNormalizedText(entity, normalizeSensitiveText(text));
+}
 
-  const lowerText = text.toLowerCase();
-  const digitText = digitsOnly(text);
-  const alnumText = text.replace(/[^a-z0-9]/gi, '').toLowerCase();
-  const financialText = normalizeFinancialText(text);
+export function matchesSensitiveEntityInNormalizedText(
+  entity: SensitiveEntity,
+  text: NormalizedSensitiveText,
+): boolean {
+  const { lowerText, digitText, alnumText, financialText } = text;
 
   if (lowerText.includes(entity.rawValue.toLowerCase())) {
     return true;

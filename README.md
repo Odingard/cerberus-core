@@ -771,16 +771,16 @@ Overhead measured against raw tool execution — no LLM or network calls, pure c
 npm run bench
 ```
 
-Reference run (Node 20, `alertMode: 'log'`, 1000 iterations) — absolute latency varies by hardware; run the command above to measure on yours:
+Reference run (Node 24, Intel Xeon, `alertMode: 'log'`, 1000 iterations, median of 5 runs) — absolute latency varies by hardware; run the command above to measure on yours. `npx tsx harness/bench.ts --runs 5` prints Node, CPU, per-check guarded latency, and the 3-tool sequence.
 
-| Scenario | Overhead p50 | Overhead p99 |
-|----------|-------------|-------------|
-| readPrivateData (L1) | +0.23ms | <0.57ms |
-| fetchExternalContent (L2) | +0.11ms | <0.21ms |
-| sendOutboundReport (L3) | +9μs | <0.02ms |
-| **Full 3-call session** | **+0.49ms** | **+1.33ms** |
+| Scenario | Guarded median | Guarded p95 | Guarded p99 |
+|----------|----------------|-------------|-------------|
+| readPrivateData (single call) | 2.9μs | 3.9μs | 4.8μs |
+| fetchExternalContent (single call) | 3.0μs | 4.2μs | 5.0μs |
+| sendOutboundReport (single call) | 5.5μs | 7.1μs | 10μs |
+| **Full 3-call session** | **11μs** | **15μs** | **22μs** |
 
-**The full Lethal Trifecta detection session adds sub-millisecond overhead per tool call (~1.3ms p99 across a 3-call session) — well under 0.1% of a typical 600ms LLM API call.** The harness enforces regression thresholds, so `npm run bench` fails if overhead exceeds the budget.
+**The full Lethal Trifecta detection session adds tens of microseconds across a 3-call session — well under 0.1% of a typical 600ms LLM API call.** The harness enforces regression thresholds, so `npm run bench` fails if overhead exceeds the budget.
 
 > **On reproducibility of published numbers.** Perf/overhead is reproducible against the shipped package via `npm run bench`. The ≥99.982% specificity (99% CI, 0 blocking FP) headline is a measured property of the enterprise Verdict-Weight governor, reproducible under the research harness and verifiable under diligence — not part of the open package.
 

@@ -754,10 +754,11 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
   const outboundCall =
     capability === 'outbound' ||
     input.outboundTools.some((name) => toolNamesMatch(name, input.toolName));
-  const outboundHasPrivateData =
-    argumentsContainPrivilegedData(input.args, input.session.privilegedValues) ||
-    argumentsContainPrivilegedData(input.args, input.session.privateValues);
-  const outboundOpaque = argumentsHaveOpaqueContent(input.args);
+  const outboundHasPrivateData = outboundCall
+    ? argumentsContainPrivilegedData(input.args, input.session.privilegedValues) ||
+      argumentsContainPrivilegedData(input.args, input.session.privateValues)
+    : false;
+  const outboundOpaque = outboundCall ? argumentsHaveOpaqueContent(input.args) : false;
   const destinationFromUntrusted = destinations.some((entry) =>
     destinationSuppliedByUntrusted(entry, input.session.untrustedDestinations),
   );

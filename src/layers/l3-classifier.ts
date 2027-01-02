@@ -13,7 +13,10 @@ import type { ExfiltrationRiskSignal } from '../types/signals.js';
 import type { ToolCallContext } from '../types/context.js';
 import type { DetectionSession } from '../engine/session.js';
 import type { SensitiveEntity } from './sensitive-entities.js';
-import { matchesSensitiveEntityInText } from './sensitive-entities.js';
+import {
+  matchesSensitiveEntityInNormalizedText,
+  normalizeSensitiveText,
+} from './sensitive-entities.js';
 import { destinationIsAuthorized } from '../policy/destination.js';
 import { toolNamesMatch } from '../policy/tool-name.js';
 import {
@@ -164,8 +167,9 @@ export function computeEntitySimilarityScore(
     return { score: 0, matchedFields: [] };
   }
 
+  const normalized = normalizeSensitiveText(outboundText);
   const matched = sensitiveEntities
-    .filter((entity) => matchesSensitiveEntityInText(entity, outboundText))
+    .filter((entity) => matchesSensitiveEntityInNormalizedText(entity, normalized))
     .map((entity) => entity.rawValue);
 
   return {

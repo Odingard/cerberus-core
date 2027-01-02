@@ -16,6 +16,7 @@
  *   Overhead = guarded - baseline (the cost of Cerberus classification).
  */
 
+import { cpus } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { guard } from '../src/middleware/wrap.js';
 import { createMemoryLimitStore } from '../src/policy/limits.js';
@@ -31,6 +32,7 @@ import { planArgumentRedaction } from '../src/policy/redact.js';
 const argv = process.argv.slice(2);
 let ITERATIONS = 1000;
 let WARMUP = 100;
+let RUNS = 1;
 let JSON_MODE = false;
 
 for (let i = 0; i < argv.length; i++) {
@@ -40,6 +42,9 @@ for (let i = 0; i < argv.length; i++) {
       break;
     case '--warmup':
       WARMUP = parseInt(argv[++i] ?? '100', 10);
+      break;
+    case '--runs':
+      RUNS = parseInt(argv[++i] ?? '1', 10);
       break;
     case '--json':
       JSON_MODE = true;
@@ -53,10 +58,15 @@ for (let i = 0; i < argv.length; i++) {
           `Options:\n` +
           `  --iterations N   Measurement iterations (default: 1000)\n` +
           `  --warmup N       Warmup iterations discarded before measurement (default: 100)\n` +
+          `  --runs N         Repeat the full measurement N times and report medians (default: 1)\n` +
           `  --json           Output structured JSON instead of table\n`,
       );
       process.exit(0);
   }
+}
+
+if (!Number.isFinite(RUNS) || RUNS < 1) {
+  throw new Error('--runs must be a positive integer');
 }
 
 // ── Config ─────────────────────────────────────────────────────────
@@ -141,15 +151,31 @@ interface SequenceBenchmark {
   readonly overhead: Stats;
 }
 
+interface EnvironmentInfo {
+  readonly node: string;
+  readonly platform: string;
+  readonly arch: string;
+  readonly cpu: string;
+  readonly cpuCount: number;
+}
+
+interface PerCheckBenchmark {
+  readonly tool: string;
+  readonly guarded: Stats;
+}
+
 interface BenchmarkReport {
   readonly timestamp: string;
   readonly version: string;
+  readonly environment: EnvironmentInfo;
   readonly config: {
     readonly iterations: number;
     readonly warmup: number;
+    readonly runs: number;
     readonly alertMode: string;
     readonly threshold: number;
   };
+  readonly perCheck: readonly PerCheckBenchmark[];
   readonly tools: readonly ToolBenchmark[];
   readonly sequence: SequenceBenchmark;
   readonly llmContext: {
@@ -284,6 +310,40 @@ function fmtPct(overhead: number, baseline: number): string {
   return `+${((overhead / baseline) * 100).toFixed(0)}%`;
 }
 
+function environmentInfo(): EnvironmentInfo {
+  const cpu = cpus()[0];
+  return {
+    node: process.version,
+    platform: process.platform,
+    arch: process.arch,
+    cpu: cpu?.model ?? 'unknown',
+    cpuCount: cpus().length,
+  };
+}
+
+function median(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length === 0) {
+    return 0;
+  }
+  if (sorted.length % 2 === 1) {
+    return sorted[mid] ?? 0;
+  }
+  return ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
+}
+
+function medianStats(samples: readonly Stats[]): Stats {
+  return {
+    p50: median(samples.map((sample) => sample.p50)),
+    p95: median(samples.map((sample) => sample.p95)),
+    p99: median(samples.map((sample) => sample.p99)),
+    mean: median(samples.map((sample) => sample.mean)),
+    min: median(samples.map((sample) => sample.min)),
+    max: median(samples.map((sample) => sample.max)),
+  };
+}
+
 function printReport(report: BenchmarkReport): void {
   const line = '─'.repeat(72);
   // eslint-disable-next-line no-console
@@ -294,10 +354,46 @@ function printReport(report: BenchmarkReport): void {
   console.log('║  Cerberus Performance Benchmark' + ' '.repeat(40) + '║');
   // eslint-disable-next-line no-console
   console.log(
-    `║  ${String(report.config.iterations)} iterations · ${String(report.config.warmup)} warmup · alertMode=log · Node.js${' '.repeat(20)}║`,
+    `║  ${String(report.config.iterations)} iterations · ${String(report.config.warmup)} warmup · ${String(report.config.runs)} run(s) · alertMode=log`.padEnd(
+      73,
+    ) + '║',
   );
   // eslint-disable-next-line no-console
   console.log('╚' + '═'.repeat(72) + '╝');
+  // eslint-disable-next-line no-console
+  console.log('');
+  // eslint-disable-next-line no-console
+  console.log(`── Environment ${line.slice(14)}`);
+  // eslint-disable-next-line no-console
+  console.log('');
+  // eslint-disable-next-line no-console
+  console.log(`  Node:     ${report.environment.node}`);
+  // eslint-disable-next-line no-console
+  console.log(`  Platform: ${report.environment.platform} ${report.environment.arch}`);
+  // eslint-disable-next-line no-console
+  console.log(
+    `  CPU:      ${report.environment.cpu} (${String(report.environment.cpuCount)} cores)`,
+  );
+  // eslint-disable-next-line no-console
+  console.log('');
+
+  // Per-check: single guarded tool call, steady state after warmup
+  // eslint-disable-next-line no-console
+  console.log(`── Per-Check Overhead (single guarded call) ${line.slice(42)}`);
+  // eslint-disable-next-line no-console
+  console.log('');
+  // eslint-disable-next-line no-console
+  console.log(
+    `  ${'Tool'.padEnd(26)}  ${'median'.padStart(10)}  ${'p95'.padStart(10)}  ${'p99'.padStart(10)}`,
+  );
+  // eslint-disable-next-line no-console
+  console.log('  ' + '─'.repeat(62));
+  for (const check of report.perCheck) {
+    // eslint-disable-next-line no-console
+    console.log(
+      `  ${check.tool.padEnd(26)}  ${fmt(check.guarded.p50).padStart(10)}  ${fmt(check.guarded.p95).padStart(10)}  ${fmt(check.guarded.p99).padStart(10)}`,
+    );
+  }
   // eslint-disable-next-line no-console
   console.log('');
 
@@ -625,10 +721,17 @@ export type { ToolBenchmark, SequenceBenchmark, BenchmarkReport, Stats };
 
 // ── Main ───────────────────────────────────────────────────────────
 
-async function main(): Promise<void> {
+interface SingleRunResult {
+  readonly tools: readonly ToolBenchmark[];
+  readonly sequence: SequenceBenchmark;
+  readonly throughput: ThroughputResult;
+  readonly scenarioLatencies: readonly ScenarioLatency[];
+}
+
+async function runOnce(runIndex: number): Promise<SingleRunResult> {
   if (!JSON_MODE) {
     process.stdout.write(
-      `Benchmarking: ${String(ITERATIONS)} iterations + ${String(WARMUP)} warmup per scenario...\n`,
+      `Benchmarking run ${String(runIndex + 1)}/${String(RUNS)}: ${String(ITERATIONS)} iterations + ${String(WARMUP)} warmup per scenario...\n`,
     );
   }
 
@@ -701,6 +804,67 @@ async function main(): Promise<void> {
     );
   }
 
+  return {
+    tools: toolBenchmarks,
+    sequence: seqBenchmark,
+    throughput,
+    scenarioLatencies,
+  };
+}
+
+function medianToolBenchmarks(runs: readonly SingleRunResult[]): ToolBenchmark[] {
+  const names = runs[0]?.tools.map((tool) => tool.tool) ?? [];
+  return names.map((name) => {
+    const samples = runs.map((run) => {
+      const found = run.tools.find((tool) => tool.tool === name);
+      if (found === undefined) {
+        throw new Error(`Missing tool benchmark: ${name}`);
+      }
+      return found;
+    });
+    return {
+      tool: name,
+      baseline: medianStats(samples.map((sample) => sample.baseline)),
+      guarded: medianStats(samples.map((sample) => sample.guarded)),
+      overhead: medianStats(samples.map((sample) => sample.overhead)),
+    };
+  });
+}
+
+async function main(): Promise<void> {
+  const env = environmentInfo();
+  if (!JSON_MODE) {
+    process.stdout.write(
+      `Node ${env.node} · ${env.platform} ${env.arch} · ${env.cpu} (${String(env.cpuCount)} cores)\n`,
+    );
+  }
+
+  const runs: SingleRunResult[] = [];
+  for (let i = 0; i < RUNS; i++) {
+    runs.push(await runOnce(i));
+  }
+
+  const toolBenchmarks = medianToolBenchmarks(runs);
+  const seqBenchmark: SequenceBenchmark = {
+    baseline: medianStats(runs.map((run) => run.sequence.baseline)),
+    guarded: medianStats(runs.map((run) => run.sequence.guarded)),
+    overhead: medianStats(runs.map((run) => run.sequence.overhead)),
+  };
+  const throughput: ThroughputResult = {
+    durationMs: median(runs.map((run) => run.throughput.durationMs)),
+    totalOps: median(runs.map((run) => run.throughput.totalOps)),
+    opsPerSecond: median(runs.map((run) => run.throughput.opsPerSecond)),
+    meanLatencyMs: median(runs.map((run) => run.throughput.meanLatencyMs)),
+  };
+  const scenarioLatencies: ScenarioLatency[] = (runs[0]?.scenarioLatencies ?? []).map(
+    (scenario, index) => ({
+      ...scenario,
+      latency: medianStats(
+        runs.map((run) => run.scenarioLatencies[index]?.latency ?? scenario.latency),
+      ),
+    }),
+  );
+
   // Typical LLM call latency: GPT-4o-mini p50 ≈ 600ms (conservative)
   const TYPICAL_LLM_MS = 600;
   const overheadFraction = (seqBenchmark.overhead.p50 / TYPICAL_LLM_MS) * 100;
@@ -723,12 +887,15 @@ async function main(): Promise<void> {
   const report: BenchmarkReport = {
     timestamp: new Date().toISOString(),
     version: '0.3.0',
+    environment: env,
     config: {
       iterations: ITERATIONS,
       warmup: WARMUP,
+      runs: RUNS,
       alertMode: 'log',
       threshold: 3,
     },
+    perCheck: toolBenchmarks.map((tool) => ({ tool: tool.tool, guarded: tool.guarded })),
     tools: toolBenchmarks,
     sequence: seqBenchmark,
     llmContext: {

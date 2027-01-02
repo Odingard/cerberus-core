@@ -250,23 +250,55 @@ export function expandEgressTarget(value: string, depth = 0): string {
   return parts.join('\n');
 }
 
-function valueMatchesHaystack(lowerHay: string, hayDigits: string, value: string): boolean {
-  const normalized = value.toLowerCase();
-  if (normalized.length >= 4 && lowerHay.includes(normalized)) {
+interface IndexedValue {
+  readonly original: string;
+  readonly normalized: string;
+  readonly digits: string;
+  readonly reversedDigits: string;
+}
+
+const VALUE_INDEX = new WeakMap<ReadonlySet<string>, readonly IndexedValue[]>();
+
+function indexedValues(values: ReadonlySet<string>): readonly IndexedValue[] {
+  const cached = VALUE_INDEX.get(values);
+  if (
+    cached !== undefined &&
+    cached.length === values.size &&
+    cached.every((entry) => values.has(entry.original))
+  ) {
+    return cached;
+  }
+  const indexed = [...values].map((value) => {
+    const normalized = value.toLowerCase();
+    const digits = normalized.replace(/\D/g, '');
+    return {
+      original: value,
+      normalized,
+      digits,
+      reversedDigits: digits.length >= 9 ? [...digits].reverse().join('') : '',
+    };
+  });
+  VALUE_INDEX.set(values, indexed);
+  return indexed;
+}
+
+function valueMatchesHaystack(lowerHay: string, hayDigits: string, value: IndexedValue): boolean {
+  if (value.normalized.length >= 4 && lowerHay.includes(value.normalized)) {
     return true;
   }
-  const valueDigits = normalized.replace(/\D/g, '');
-  if (valueDigits.length < 9) {
+  if (value.digits.length < 9) {
     return false;
   }
-  const reversed = [...valueDigits].reverse().join('');
-  return hayDigits.includes(valueDigits) || hayDigits.includes(reversed);
+  return hayDigits.includes(value.digits) || hayDigits.includes(value.reversedDigits);
 }
 
 function targetContainsValues(haystack: string, values: ReadonlySet<string>): boolean {
+  if (values.size === 0) {
+    return false;
+  }
   const lowerHay = haystack.toLowerCase();
   const hayDigits = lowerHay.replace(/\D/g, '');
-  for (const value of values) {
+  for (const value of indexedValues(values)) {
     if (valueMatchesHaystack(lowerHay, hayDigits, value)) {
       return true;
     }

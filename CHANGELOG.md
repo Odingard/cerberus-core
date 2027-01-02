@@ -5,6 +5,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Runtime path is faster without changing PDP or classifier verdicts:
+  ASCII tool-name normalization, catalog indexing, per-call argument
+  haystack reuse, and short-circuit of outbound-only scans.
+
 ### Added
 
 - Outbound DLP `redact` effect (`policy.redaction`) that masks SSN, Luhn-valid

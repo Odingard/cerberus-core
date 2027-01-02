@@ -33,10 +33,25 @@ const SECRET_PATTERNS: readonly SecretPattern[] = [
   },
 ];
 
+const ANY_SECRET_INSENSITIVE = new RegExp(
+  SECRET_PATTERNS.filter(({ pattern }) => pattern.ignoreCase)
+    .map(({ pattern }) => `(?:${pattern.source})`)
+    .join('|'),
+  'i',
+);
+const ANY_SECRET_SENSITIVE = new RegExp(
+  SECRET_PATTERNS.filter(({ pattern }) => !pattern.ignoreCase)
+    .map(({ pattern }) => `(?:${pattern.source})`)
+    .join('|'),
+);
+
 /**
  * Scan text for secret patterns. Returns a map of secret type → matched values.
  */
 export function detectSecrets(text: string): Map<string, string[]> {
+  if (!ANY_SECRET_INSENSITIVE.test(text) && !ANY_SECRET_SENSITIVE.test(text)) {
+    return new Map();
+  }
   const results = new Map<string, string[]>();
 
   for (const { type, pattern } of SECRET_PATTERNS) {
