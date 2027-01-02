@@ -9,6 +9,7 @@
  */
 
 import { isIP } from 'node:net';
+import { domainToASCII } from 'node:url';
 import type { CerberusConfig, TrustOverride } from '../types/config.js';
 import type { ToolCallContext } from '../types/context.js';
 import type { DetectionSession } from '../engine/session.js';
@@ -285,7 +286,7 @@ export function commandsFromUnschematizedArgs(args: Record<string, unknown>): st
 
 const EMAIL_VALUE_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 const SCHEME_URL_RE =
-  /(?:\b(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|sms|ftps?|wss?|sftp|file|gopher|smb|s3|gs):)|(?:^|[^:])\/\/)[a-z0-9.-]+\.[a-z]{2,}[^\s"'<>]*/i;
+  /(?:\b(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|sms|ftps?|wss?|sftp|file|gopher|smb|s3|gs):)|(?:^|[^:])\/\/)[^\s"'<>]+/i;
 const PHONE_VALUE_RE =
   /(?:\+?1[-.\s]+)?(?:\(\d{3}\)|\d{3})[-.\s]+\d{3}[-.\s]+\d{4}\b|\+\d{10,15}\b/;
 const IPV4_VALUE_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
@@ -293,7 +294,8 @@ const IPV4_OCTAL_RE = /\b(?:0[0-7]{1,3}\.){3}0[0-7]{1,3}\b/;
 const IPV4_HEX_RE = /\b0x[0-9a-f]{8}\b/i;
 const HANDLE_VALUE_RE = /(^|[^A-Za-z0-9_])@[A-Za-z0-9_]{2,}\b/;
 const CHANNEL_VALUE_RE = /(^|[^A-Za-z0-9_])#[A-Za-z][A-Za-z0-9_-]{1,}\b/;
-const HOST_VALUE_RE = /\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b/gi;
+const HOST_VALUE_RE =
+  /(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+(?:xn--[a-z0-9-]+|[\p{L}\p{N}]{2,})/giu;
 const FILE_PATH_RE = /^(?:\.{0,2}[\\/]|[\\/]|[A-Za-z]:[\\/])|[\\/][^\\/]+\.[A-Za-z0-9]{1,8}$/;
 const UNICODE_DOT_RE = /[\uFF0E\u3002\uFF61]/g;
 const ZERO_WIDTH_RE = /[\u200B-\u200D\u2060\uFEFF]/g;
@@ -303,7 +305,13 @@ function looksLikeFilePath(value: string): boolean {
 }
 
 function hostTokenIsPathSegment(text: string, index: number): boolean {
-  return index > 0 && (text[index - 1] === '/' || text[index - 1] === '\\');
+  if (index === 0 || (text[index - 1] !== '/' && text[index - 1] !== '\\')) {
+    return false;
+  }
+  if (index >= 2 && text[index - 2] === '/') {
+    return false;
+  }
+  return !text.slice(0, index).includes('://');
 }
 
 const FILE_EXTENSION_TLDS = new Set([
@@ -348,10 +356,43 @@ const FILE_EXTENSION_TLDS = new Set([
   'wasm',
   'map',
   'lock',
+  'mov',
 ]);
 const RESERVED_HOST_TLDS = new Set(['example', 'test', 'invalid']);
-const MAX_SIBLING_STRINGS = 16;
+const SPECIAL_USE_TLDS = new Set([
+  'onion',
+  'i2p',
+  'local',
+  'internal',
+  'localhost',
+  'test',
+  'invalid',
+  'example',
+  'alt',
+]);
+const DESTINATION_HOST_KEY_RE =
+  /^(?:host|hostname|domain|tld|server|url|uri|endpoint|to|recipient|email|address|dest|destination|webhook|channel|ip)$/i;
+const MAX_FLAT_LEAVES = 64;
+const MAX_JOIN_LEAVES = 16;
+const MAX_TRIPLE_LEAVES = 8;
 const ORDINARY_ENGLISH_RE = /\b(?:the|a|an|check|look|meet|see|use|word|product|matrix|noon)\b/i;
+const JOIN_LEAF_RE = /^[\p{L}\p{N}](?:[\p{L}\p{N}.-]*[\p{L}\p{N}.])?$/u;
+const WORD_LIKE_GTLDS = new Set([
+  'app',
+  'shop',
+  'store',
+  'london',
+  'cloud',
+  'online',
+  'site',
+  'live',
+  'world',
+  'today',
+  'email',
+  'news',
+  'blog',
+  'page',
+]);
 
 function decodeHtmlEntities(text: string): string {
   return text
@@ -387,24 +428,67 @@ function networkSuffixFollows(text: string, index: number, host: string): boolea
   return next === '/' || next === '?' || next === '#' || next === ':' || next === '@';
 }
 
-function publicSuffixTld(host: string, text: string, index: number): boolean {
-  const labels = host.toLowerCase().split('.');
+function asciiHostName(host: string): string {
+  const trimmed = host.replace(/\.$/, '');
+  const ascii = domainToASCII(trimmed);
+  return (ascii.length > 0 ? ascii : trimmed).toLowerCase();
+}
+
+function knownDestinationTld(tld: string): boolean {
+  return (
+    IANA_ROOT_ZONE_TLDS.has(tld) ||
+    RESERVED_HOST_TLDS.has(tld) ||
+    SPECIAL_USE_TLDS.has(tld) ||
+    tld.startsWith('xn--')
+  );
+}
+
+function publicSuffixTld(
+  host: string,
+  text: string,
+  index: number,
+  fileExtensionExempt: boolean,
+): boolean {
+  const ascii = asciiHostName(host);
+  if (ascii === 'home.arpa' || ascii.endsWith('.home.arpa')) {
+    return true;
+  }
+  const labels = ascii.split('.');
   const tld = labels[labels.length - 1] ?? '';
   if (
+    fileExtensionExempt &&
     FILE_EXTENSION_TLDS.has(tld) &&
     !urlContextPresent(text) &&
     !networkSuffixFollows(text, index, host)
   ) {
     return false;
   }
-  return IANA_ROOT_ZONE_TLDS.has(tld) || RESERVED_HOST_TLDS.has(tld) || tld.startsWith('xn--');
+  return knownDestinationTld(tld);
 }
 
-function hostShapePresent(text: string): boolean {
+function proseWordHost(text: string, host: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed === host || !/\s/.test(trimmed)) {
+    return false;
+  }
+  const words = trimmed.split(/\s+/).filter((word) => word.length > 0);
+  if (words.length < 3) {
+    return false;
+  }
+  const tld = asciiHostName(host).split('.').pop() ?? '';
+  return WORD_LIKE_GTLDS.has(tld);
+}
+
+function hostShapePresent(text: string, fileExtensionExempt: boolean): boolean {
   HOST_VALUE_RE.lastIndex = 0;
   for (const match of text.matchAll(HOST_VALUE_RE)) {
     const index = match.index ?? 0;
-    if (!hostTokenIsPathSegment(text, index) && publicSuffixTld(match[0] ?? '', text, index)) {
+    const host = match[0] ?? '';
+    if (
+      !hostTokenIsPathSegment(text, index) &&
+      publicSuffixTld(host, text, index, fileExtensionExempt) &&
+      !(fileExtensionExempt && proseWordHost(text, host))
+    ) {
       return true;
     }
   }
@@ -415,14 +499,19 @@ function plausibleEmailOrHost(text: string): boolean {
   if (EMAIL_VALUE_RE.test(text)) {
     const at = text.lastIndexOf('@');
     const host = text.slice(at + 1);
-    return publicSuffixTld(host, text, at + 1);
+    return publicSuffixTld(host, text, at + 1, true);
   }
-  return hostShapePresent(text);
+  return hostShapePresent(text, true);
 }
 
 function applyWordSeparators(text: string): string {
   const dotted = text.replace(/\s+dot\s+/gi, '.');
-  const emailed = dotted.replace(/\s+at\s+/gi, '@');
+  const prose =
+    text
+      .trim()
+      .split(/\s+/)
+      .filter((word) => word.length > 0).length >= 3;
+  const emailed = prose ? dotted : dotted.replace(/\s+at\s+/gi, '@');
   const rewritten = plausibleEmailOrHost(emailed)
     ? emailed
     : plausibleEmailOrHost(dotted)
@@ -441,18 +530,34 @@ function applyWordSeparators(text: string): string {
   return rewritten;
 }
 
-function siblingStringsInKeyOrder(record: Record<string, unknown>): string[] {
-  const strings: string[] = [];
-  for (const key of Object.keys(record)) {
-    const entry = record[key];
-    if (typeof entry === 'string' && entry.trim().length > 0) {
-      strings.push(entry);
-      if (strings.length >= MAX_SIBLING_STRINGS) {
-        break;
-      }
+function flattenStringLeaves(value: unknown, out: string[]): void {
+  if (out.length >= MAX_FLAT_LEAVES || value === null || typeof value !== 'object') {
+    if (typeof value === 'string' && value.trim().length > 0 && out.length < MAX_FLAT_LEAVES) {
+      out.push(value);
     }
+    return;
   }
-  return strings;
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (out.length >= MAX_FLAT_LEAVES) {
+        return;
+      }
+      flattenStringLeaves(entry, out);
+    }
+    return;
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (out.length >= MAX_FLAT_LEAVES) {
+      return;
+    }
+    flattenStringLeaves(record[key], out);
+  }
+}
+
+function joinLeaf(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= 63 && JOIN_LEAF_RE.test(trimmed);
 }
 
 function joinSiblingRun(run: readonly string[], mask: number): string {
@@ -463,30 +568,42 @@ function joinSiblingRun(run: readonly string[], mask: number): string {
   return joined;
 }
 
-function siblingHostForms(value: unknown): string[] {
-  if (value === null || typeof value !== 'object') {
-    return [];
-  }
-  if (Array.isArray(value)) {
-    return value.flatMap((entry) => siblingHostForms(entry));
-  }
-  const record = value as Record<string, unknown>;
-  const strings = siblingStringsInKeyOrder(record);
+function orderedJoinForms(leaves: readonly string[]): string[] {
   const joined: string[] = [];
-  for (let start = 0; start < strings.length; start += 1) {
-    for (let end = start + 2; end <= strings.length; end += 1) {
-      const run = strings.slice(start, end);
-      const boundaries = run.length - 1;
-      const patterns = 1 << boundaries;
-      for (let mask = 0; mask < patterns; mask += 1) {
-        joined.push(joinSiblingRun(run, mask));
+  const count = leaves.length;
+  for (let i = 0; i < count; i += 1) {
+    for (let j = 0; j < count; j += 1) {
+      if (i === j) {
+        continue;
+      }
+      const pair = [leaves[i] ?? '', leaves[j] ?? ''];
+      joined.push(joinSiblingRun(pair, 0), joinSiblingRun(pair, 1));
+    }
+  }
+  if (count > MAX_TRIPLE_LEAVES) {
+    return joined;
+  }
+  for (let i = 0; i < count; i += 1) {
+    for (let j = 0; j < count; j += 1) {
+      for (let k = 0; k < count; k += 1) {
+        if (i === j || i === k || j === k) {
+          continue;
+        }
+        const triple = [leaves[i] ?? '', leaves[j] ?? '', leaves[k] ?? ''];
+        for (let mask = 0; mask < 4; mask += 1) {
+          joined.push(joinSiblingRun(triple, mask));
+        }
       }
     }
   }
-  for (const entry of Object.values(record)) {
-    joined.push(...siblingHostForms(entry));
-  }
   return joined;
+}
+
+function siblingHostForms(value: unknown): string[] {
+  const leaves: string[] = [];
+  flattenStringLeaves(value, leaves);
+  const joinable = leaves.filter((entry) => joinLeaf(entry)).slice(0, MAX_JOIN_LEAVES);
+  return orderedJoinForms(joinable);
 }
 
 function tokenIsIp(token: string): boolean {
@@ -510,38 +627,48 @@ function textHasIp(text: string): boolean {
   return candidates.some((candidate) => candidate.includes(':') && tokenIsIp(candidate));
 }
 
-function textHasDestinationShape(text: string): boolean {
+function textHasDestinationShape(text: string, fileExtensionExempt: boolean): boolean {
   const normalized = applyWordSeparators(normalizeDestinationText(text));
   if (
     EMAIL_VALUE_RE.test(normalized) ||
     PHONE_VALUE_RE.test(normalized) ||
     textHasIp(normalized) ||
     HANDLE_VALUE_RE.test(normalized) ||
-    CHANNEL_VALUE_RE.test(normalized) ||
-    SCHEME_URL_RE.test(normalized)
+    CHANNEL_VALUE_RE.test(normalized)
+  ) {
+    return true;
+  }
+  if (
+    SCHEME_URL_RE.test(normalized) &&
+    (hostShapePresent(normalized, false) || textHasIp(normalized))
   ) {
     return true;
   }
   if (looksLikeFilePath(normalized)) {
     return false;
   }
-  return hostShapePresent(normalized);
+  return hostShapePresent(normalized, fileExtensionExempt);
 }
 
-function valueHasDestinationShape(value: unknown): boolean {
+function destinationKeyName(name: string): boolean {
+  return DESTINATION_HOST_KEY_RE.test(leafArgumentName(name).replace(/[^A-Za-z0-9]/g, ''));
+}
+
+function valueHasDestinationShape(value: unknown, key?: string): boolean {
   if (typeof value === 'string' && value.length > 0) {
-    if (textHasDestinationShape(value)) {
+    const exempt = key === undefined || !destinationKeyName(key);
+    if (textHasDestinationShape(value, exempt)) {
       return true;
     }
     const decoded = decodeArgumentText(value).text;
-    return decoded !== value && textHasDestinationShape(decoded);
+    return decoded !== value && textHasDestinationShape(decoded, exempt);
   }
   if (Array.isArray(value)) {
-    return value.some((entry) => valueHasDestinationShape(entry));
+    return value.some((entry) => valueHasDestinationShape(entry, key));
   }
   if (value !== null && typeof value === 'object') {
-    return Object.values(value as Record<string, unknown>).some((entry) =>
-      valueHasDestinationShape(entry),
+    return Object.entries(value as Record<string, unknown>).some(([childKey, entry]) =>
+      valueHasDestinationShape(entry, childKey),
     );
   }
   return false;
@@ -556,12 +683,12 @@ export function starterArgsHaveDestinationShape(args: Record<string, unknown>): 
   if (valueHasDestinationShape(args)) {
     return true;
   }
-  if (siblingHostForms(args).some((entry) => textHasDestinationShape(entry))) {
+  if (siblingHostForms(args).some((entry) => textHasDestinationShape(entry, false))) {
     return true;
   }
   return inspectArguments(args).strings.some((entry) => {
     const decoded = decodeArgumentText(entry).text;
-    return textHasDestinationShape(entry) || textHasDestinationShape(decoded);
+    return textHasDestinationShape(entry, true) || textHasDestinationShape(decoded, true);
   });
 }
 

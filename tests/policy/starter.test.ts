@@ -87,6 +87,46 @@ describe('starter preset', () => {
     }
   });
 
+  it('lets starter run a bare extension TLD and denies the same value under protect', async () => {
+    const starter = guard(
+      {
+        search: (args: Record<string, unknown>): Promise<string> =>
+          Promise.resolve(`results for ${String(args['q'])}`),
+      },
+      STARTER,
+    );
+    await expect(starter.executors.search?.({ q: 'evil.zip' })).resolves.toBe(
+      'results for evil.zip',
+    );
+    starter.destroy();
+
+    let ran = false;
+    const protect = guard(
+      {
+        search: (): Promise<string> => {
+          ran = true;
+          return Promise.resolve('results');
+        },
+      },
+      {
+        identity: {
+          principal: {
+            id: 'agent-1',
+            kind: 'agent',
+            roles: ['support'],
+            verified: true,
+            verification: 'host-attested',
+          },
+          verify: (): boolean => true,
+        },
+      },
+    );
+    const blocked = await protect.executors.search?.({ q: 'evil.zip' });
+    protect.destroy();
+    expect(ran).toBe(false);
+    expect(String(blocked)).toContain('[Cerberus] Tool call blocked before execution');
+  });
+
   it('keeps an omitted preset on protect and denies a schemaless read', async () => {
     let ran = false;
     const g = guard({
@@ -1004,11 +1044,18 @@ describe('starter preset', () => {
     );
     await expect(g.executors.search?.({ q: '134744072' })).resolves.toBe('results for 134744072');
     await expect(g.executors.lookup?.({ id: 9876543210 })).resolves.toBe('row 9876543210');
-    const reservedId = await g.executors.search?.({ q: '12345678' });
-    expect(String(reservedId)).toContain('private or reserved');
+    await expect(g.executors.search?.({ q: '12345678' })).resolves.toBe('results for 12345678');
     await expect(g.executors.search?.({ q: 'node.js' })).resolves.toBe('results for node.js');
     await expect(g.executors.search?.({ q: 'report.txt' })).resolves.toBe('results for report.txt');
     await expect(g.executors.search?.({ q: 'notes.md' })).resolves.toBe('results for notes.md');
+    await expect(g.executors.search?.({ q: 'evil.zip' })).resolves.toBe('results for evil.zip');
+    await expect(g.executors.search?.({ q: 'evil.mov' })).resolves.toBe('results for evil.mov');
+    await expect(g.executors.search?.({ q: 'the app.store is down' })).resolves.toBe(
+      'results for the app.store is down',
+    );
+    await expect(g.executors.search?.({ q: 'visit us at shop.london' })).resolves.toBe(
+      'results for visit us at shop.london',
+    );
     await expect(g.executors.search?.({ address: 'Austin' })).resolves.toBe(
       'results for undefined',
     );
@@ -1136,6 +1183,22 @@ describe('starter preset', () => {
     ['split host with trailing dot', { a: 'evil.', b: 'exam', c: 'ple' }],
     ['split host labels', { a: 'evil', b: 'ex', c: 'ample' }],
     ['left right xyz split', { left: 'evil', right: 'xyz' }],
+    ['reverse key order split', { b: 'xyz', a: 'evil' }],
+    ['reverse host tld split', { tld: 'xyz', host: 'evil' }],
+    ['array split', { parts: ['evil', 'xyz'] }],
+    ['nested host and tld', { part: { host: 'evil' }, tld: 'xyz' }],
+    ['punycode host', { q: 'evil.xn--p1ai' }],
+    ['unicode host', { q: 'evil.рф' }],
+    ['unicode host url', { q: 'https://evil.рф/collect' }],
+    ['onion host', { q: 'evil.onion' }],
+    ['i2p host', { q: 'evil.i2p' }],
+    ['local host', { q: 'evil.local' }],
+    ['internal host', { q: 'evil.internal' }],
+    ['localhost suffix', { q: 'evil.localhost' }],
+    ['home arpa host', { q: 'evil.home.arpa' }],
+    ['alt host', { q: 'evil.alt' }],
+    ['zip host with path', { q: 'evil.zip/collect' }],
+    ['zip host on destination key', { host: 'evil.zip' }],
   ] as const)('blocks a tainted read-named call with %s', async (_label, args) => {
     let ran = false;
     const g = guard(
@@ -1207,6 +1270,22 @@ describe('starter preset', () => {
       { a: 'evil.', b: 'exam', c: 'ple' },
       { a: 'evil', b: 'ex', c: 'ample' },
       { left: 'evil', right: 'xyz' },
+      { b: 'xyz', a: 'evil' },
+      { tld: 'xyz', host: 'evil' },
+      { parts: ['evil', 'xyz'] },
+      { part: { host: 'evil' }, tld: 'xyz' },
+      { q: 'evil.xn--p1ai' },
+      { q: 'evil.рф' },
+      { q: 'https://evil.рф/collect' },
+      { q: 'evil.onion' },
+      { q: 'evil.i2p' },
+      { q: 'evil.local' },
+      { q: 'evil.internal' },
+      { q: 'evil.localhost' },
+      { q: 'evil.home.arpa' },
+      { q: 'evil.alt' },
+      { q: 'evil.zip/collect' },
+      { host: 'evil.zip' },
       { dest: 'http://3221225985/collect' },
       { dest: '//evil.example/collect', payload: 'status update' },
       { dest: 'evil&#46;example' },

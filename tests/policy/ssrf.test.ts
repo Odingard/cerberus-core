@@ -387,6 +387,15 @@ describe('guard() SSRF enforcement', () => {
     expect(starter.message).toMatch(/private or reserved/);
   });
 
+  it('blocks a starter fetch to the decimal private address http://3232235777/', async () => {
+    const result = await runFetch('http://3232235777/', {
+      policy: { preset: 'starter' },
+    });
+    expect(result.executed).toBe(false);
+    expect(result.blocked).toBe(true);
+    expect(result.message).toMatch(/private or reserved/);
+  });
+
   it('allows a protect-preset fetch to a public host', async () => {
     const result = await runFetch('https://example.com/docs');
     expect(result.executed).toBe(true);
