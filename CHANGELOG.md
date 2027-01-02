@@ -8,8 +8,11 @@ follows [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - SSRF scheme checks no longer treat a bare `word:` in prose or code as a
-  URL. Values such as `File:`, `Error:`, `Note:`, `http:`, and `C:\path`
-  in memory content are not parsed as network destinations. Real URLs
+  URL. In memory and content arguments, a scheme followed by whitespace
+  and a word that is not a host or path (`File: typescript.js`, `Error:`,
+  `Note:`, `http:`, `C:\path`) is not parsed as a network destination.
+  Destination-typed arguments keep main's inspection, so `file: /etc/passwd`
+  and `javascript: alert(1)` in a fetch URL stay blocked. Real URLs
   (`scheme://authority`, `file:///etc/passwd`, `file://host/path`,
   protocol-relative `//host`, WHATWG-lenient `http:127.0.0.1/`, and known
   network schemes with a payload such as `javascript:alert(1)`) stay

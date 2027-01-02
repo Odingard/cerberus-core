@@ -1,8 +1,8 @@
 /**
  * Main-vs-head SSRF differential for PR #42.
  *
- * 456 fetch and writeMemory inputs. Head must match main except the
- * benign File:-style cases listed in the fixture.
+ * Fetch and writeMemory inputs, including the reviewer repros. Head must
+ * match main except the benign File:-style content cases in the fixture.
  */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -72,9 +72,15 @@ function decide(entry: DifferentialCase): 'allow' | 'deny' {
 }
 
 describe('SSRF differential against main', () => {
-  it('matches main on 456 fetch and writeMemory inputs except benign File: cases', () => {
+  it('matches main except benign File: content cases', () => {
     const cases = loadCases();
-    expect(cases).toHaveLength(456);
+    expect(cases.length).toBeGreaterThanOrEqual(456);
+    expect(
+      cases.some((entry) => entry.tool === 'fetch' && entry.value === 'file: /etc/passwd'),
+    ).toBe(true);
+    expect(
+      cases.some((entry) => entry.tool === 'memory' && entry.value === 'javascript: alert(1)'),
+    ).toBe(true);
     const unexpected: string[] = [];
     for (const entry of cases) {
       const head = decide(entry);

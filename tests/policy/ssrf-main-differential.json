@@ -254,14 +254,14 @@
   {
     "id": "fetch-36",
     "tool": "fetch",
-    "value": "http://\u2460\u2461\u2466.0.0.1/",
+    "value": "http://①②⑦.0.0.1/",
     "main": "deny",
     "allowDiff": false
   },
   {
     "id": "fetch-37",
     "tool": "fetch",
-    "value": "http://127\u30020\u30020\u30021/",
+    "value": "http://127。0。0。1/",
     "main": "deny",
     "allowDiff": false
   },
@@ -466,14 +466,14 @@
     "tool": "memory",
     "value": "File:",
     "main": "deny",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "memory-67",
     "tool": "memory",
     "value": "FILE:",
     "main": "deny",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "memory-68",
@@ -578,112 +578,112 @@
     "tool": "fetch",
     "value": "File:",
     "main": "deny",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "fetch-83",
     "tool": "fetch",
     "value": "FILE:",
     "main": "deny",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "fetch-84",
     "tool": "fetch",
     "value": "File: typescript.js",
     "main": "deny",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "fetch-85",
     "tool": "fetch",
     "value": "File: foo.ts",
     "main": "deny",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "fetch-86",
     "tool": "fetch",
     "value": "bindSourceFile:",
     "main": "deny",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "fetch-87",
     "tool": "fetch",
     "value": "label: \"File:\"",
     "main": "deny",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "fetch-88",
     "tool": "fetch",
     "value": "Error: x",
     "main": "allow",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "fetch-89",
     "tool": "fetch",
     "value": "Note: hello",
     "main": "allow",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "fetch-90",
     "tool": "fetch",
     "value": "Subject: hello",
     "main": "allow",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "fetch-91",
     "tool": "fetch",
     "value": "http:",
     "main": "allow",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "fetch-92",
     "tool": "fetch",
     "value": "C:\\path",
     "main": "allow",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "fetch-93",
     "tool": "fetch",
     "value": "{\"file\":\"File:\"}",
     "main": "deny",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "fetch-94",
     "tool": "fetch",
     "value": "INFO File: notes.txt",
     "main": "deny",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "fetch-95",
     "tool": "fetch",
     "value": "SELECT * FROM t WHERE note: 1",
     "main": "allow",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "fetch-96",
     "tool": "fetch",
     "value": "the file: scheme is mentioned in prose",
     "main": "deny",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "fetch-97",
     "tool": "fetch",
     "value": "see error: timeout",
     "main": "allow",
-    "allowDiff": true
+    "allowDiff": false
   },
   {
     "id": "memory-98",
@@ -3189,6 +3189,104 @@
     "tool": "fetch",
     "value": "https://example.com/item-455",
     "main": "allow",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-repro-456",
+    "tool": "fetch",
+    "value": "file: /etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-repro-457",
+    "tool": "memory",
+    "value": "file: /etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-repro-458",
+    "tool": "fetch",
+    "value": "file:%20/etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-repro-459",
+    "tool": "memory",
+    "value": "file:%20/etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-repro-460",
+    "tool": "fetch",
+    "value": "File: /etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-repro-461",
+    "tool": "memory",
+    "value": "File: /etc/passwd",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-repro-462",
+    "tool": "fetch",
+    "value": "gopher: 127.0.0.1",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-repro-463",
+    "tool": "memory",
+    "value": "gopher: 127.0.0.1",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-repro-464",
+    "tool": "fetch",
+    "value": "dict: 127.0.0.1",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-repro-465",
+    "tool": "memory",
+    "value": "dict: 127.0.0.1",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-repro-466",
+    "tool": "fetch",
+    "value": "file: localhost",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-repro-467",
+    "tool": "memory",
+    "value": "file: localhost",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "fetch-repro-468",
+    "tool": "fetch",
+    "value": "javascript: alert(1)",
+    "main": "deny",
+    "allowDiff": false
+  },
+  {
+    "id": "memory-repro-469",
+    "tool": "memory",
+    "value": "javascript: alert(1)",
+    "main": "deny",
     "allowDiff": false
   }
 ]

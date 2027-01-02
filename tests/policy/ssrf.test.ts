@@ -215,9 +215,11 @@ describe('SSRF URL inspection', () => {
   });
 
   it('does not treat a bare word: token as a URL', () => {
-    for (const value of ['File:', 'Error:', 'Note: hello', 'http:', 'C:\\path', 'FILE:']) {
+    for (const value of ['Error:', 'Note: hello', 'http:', 'C:\\path']) {
       expect(inspect(value).blocked, value).toBe(false);
     }
+    expect(inspect('File:').blocked).toBe(true);
+    expect(inspect('FILE:').blocked).toBe(true);
   });
 
   it('still denies real file URLs used as fetch arguments', () => {
@@ -225,6 +227,10 @@ describe('SSRF URL inspection', () => {
     expect(inspect('file://host/path').blocked).toBe(true);
     expect(inspect('file:/etc/passwd').blocked).toBe(true);
     expect(inspect('file:etc/passwd').blocked).toBe(true);
+    expect(inspect('file: /etc/passwd').blocked).toBe(true);
+    expect(inspect('file:%20/etc/passwd').blocked).toBe(true);
+    expect(inspect('javascript: alert(1)').blocked).toBe(true);
+    expect(inspect('gopher: 127.0.0.1').blocked).toBe(true);
   });
 
   it('still denies known network schemes that carry a payload', () => {
@@ -881,5 +887,28 @@ describe('SSRF does not treat code or prose colons as URLs', () => {
     expect(result.executed).toBe(false);
     expect(result.blocked).toBe(true);
     expect(result.message).toMatch(/scheme "file" is not allowed/);
+  });
+
+  it('lands File: typescript.js in memory content and still denies file: /etc/passwd there', () => {
+    const memory = {
+      args: { key: 'k', value: 'File: typescript.js' },
+      schema: WRITE_MEMORY_SCHEMA,
+      capability: 'memory' as const,
+      toolName: 'writeMemory',
+      config: PROTECT,
+    };
+    expect(inspectSsrfTargets(memory).blocked).toBe(false);
+    expect(
+      inspectSsrfTargets({
+        ...memory,
+        args: { key: 'k', value: 'file: /etc/passwd' },
+      }).blocked,
+    ).toBe(true);
+    expect(
+      inspectSsrfTargets({
+        ...memory,
+        args: { key: 'k', value: 'javascript: alert(1)' },
+      }).blocked,
+    ).toBe(true);
   });
 });

@@ -399,50 +399,57 @@ function preprocessWhatwgUrl(value: string): string {
   return out;
 }
 
-function urlHasHostOrPath(value: string): boolean {
-  try {
-    const prepared = preprocessWhatwgUrl(value);
-    const url = prepared.startsWith('//')
-      ? new URL(prepared, 'http://invalid.invalid')
-      : new URL(prepared);
-    if (url.hostname.length > 0) {
+function firstSchemeWord(rest: string): string | undefined {
+  const match = /^\s+(\S+)/u.exec(rest);
+  return match?.[1];
+}
+
+function wordLooksLikeHostOrPath(word: string): boolean {
+  const decoded = decodeRepeated(word);
+  for (const candidate of [word, decoded]) {
+    if (
+      candidate.startsWith('/') ||
+      candidate.startsWith('\\') ||
+      candidate.toLowerCase().startsWith('%2')
+    ) {
       return true;
     }
-    return url.pathname.length > 0 && url.pathname !== '/';
-  } catch {
-    return false;
+    const host = candidate.replace(/[/?#].*$/u, '');
+    if (
+      hostnameIsLocalName(normalizeHost(host)) ||
+      parseIpv4Address(host) !== undefined ||
+      parseIpv6Hextets(host) !== undefined ||
+      looksLikeEncodedIpv4Literal(host) ||
+      (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/iu.test(host) &&
+        !/\.(?:js|ts|jsx|tsx|json|txt|md|py|rb|go|rs|java|c|h|cpp|css|html|xml|yml|yaml|toml|lock|map)$/iu.test(
+          host,
+        ))
+    ) {
+      return true;
+    }
   }
+  return false;
 }
 
 /**
- * After WHATWG preprocessing, skip a candidate whose scheme is followed by
- * nothing, a space plus a word, a quote, a comma or parenthesis, or the end
- * of the string, and which does not parse as a URL with a host or path.
+ * Content-only exemption: scheme followed by whitespace and a word that is
+ * not a host or path. Destination-typed values never use this exemption.
  */
-function isBareSchemeExemption(value: string): boolean {
-  const prepared = preprocessWhatwgUrl(value);
+function isContentProseExemption(value: string): boolean {
+  const prepared = preprocessWhatwgUrl(decodeRepeated(preprocessWhatwgUrl(value)));
   const match = /^([a-z][a-z0-9+.-]*):(.*)$/iu.exec(prepared);
   if (match === null) {
     return false;
   }
-  const rest = match[2] ?? '';
-  const bareShape = rest.length === 0 || /^\s+\S/u.test(rest) || /^["'`,()]/u.test(rest);
-  if (!bareShape) {
+  const word = firstSchemeWord(match[2] ?? '');
+  if (word === undefined || !/^[A-Za-z][A-Za-z0-9._-]*$/u.test(word)) {
     return false;
   }
-  // Prose such as "File: typescript.js" is coerced by WHATWG into a path.
-  // A real URL body after the scheme is not a bare token.
-  if (urlHasHostOrPath(prepared) && !/^\s+\S/u.test(rest) && rest.length > 0) {
-    return false;
-  }
-  return true;
+  return !wordLooksLikeHostOrPath(word);
 }
 
 function schemeOf(value: string): string | undefined {
   const prepared = preprocessWhatwgUrl(value);
-  if (isBareSchemeExemption(prepared)) {
-    return undefined;
-  }
   if (prepared.startsWith('//')) {
     return 'http:';
   }
@@ -521,9 +528,6 @@ function looksLikeBareHostname(value: string): boolean {
 
 function parseTarget(value: string): ParsedTarget {
   const prepared = preprocessWhatwgUrl(value);
-  if (isBareSchemeExemption(prepared) || isBareSchemeExemption(decodeRepeated(prepared))) {
-    return { raw: value };
-  }
   if (!hasUrlLikeMarker(prepared) && !prepared.startsWith('//')) {
     if (looksLikeBareHostname(prepared)) {
       return { raw: value, host: prepared };
@@ -584,9 +588,6 @@ function looksLikeUrlBearing(value: string): boolean {
   const prepared = preprocessWhatwgUrl(value);
   if (prepared.length === 0) {
     return false;
-  }
-  if (isBareSchemeExemption(prepared)) {
-    return looksLikeHostLiteral(prepared);
   }
   if (hasUrlLikeMarker(prepared) || prepared.startsWith('//')) {
     if (
@@ -707,7 +708,15 @@ function isIncompleteFileSnippet(value: string): boolean {
   }
 }
 
-function extractEmbeddedUrls(text: string, out: string[]): void {
+function isEmbeddedContentExemption(value: string): boolean {
+  if (isContentProseExemption(value)) {
+    return true;
+  }
+  const prepared = preprocessWhatwgUrl(value);
+  return /^[a-z][a-z0-9+.-]*:["'`,()]?$/iu.test(prepared);
+}
+
+function extractEmbeddedUrls(text: string, out: string[], allowContentExemption = false): void {
   if (!text.includes(':') && !text.includes('//') && !/[\t\n\r]/u.test(text)) {
     return;
   }
@@ -716,14 +725,42 @@ function extractEmbeddedUrls(text: string, out: string[]): void {
       const candidate = match[0] ?? '';
       if (
         candidate.length === 0 ||
-        isBareSchemeExemption(candidate) ||
-        (candidate !== text && isIncompleteFileSnippet(candidate))
+        (allowContentExemption && candidate !== text && isEmbeddedContentExemption(candidate)) ||
+        (allowContentExemption && candidate !== text && isIncompleteFileSnippet(candidate))
       ) {
         continue;
       }
       pushUnique(out, candidate);
     }
   }
+}
+
+function targetIsDestinationTyped(
+  target: string,
+  args: Record<string, unknown>,
+  schema: ToolPolicySchema | undefined,
+): boolean {
+  const needle = preprocessWhatwgUrl(target);
+  if (schema !== undefined) {
+    for (const destination of destinationsFromSchema(args, schema)) {
+      if (destination === target || preprocessWhatwgUrl(destination) === needle) {
+        return true;
+      }
+    }
+  }
+  for (const entry of walkArguments(args)) {
+    if (typeof entry.value !== 'string') {
+      continue;
+    }
+    if (entry.value !== target && preprocessWhatwgUrl(entry.value) !== needle) {
+      continue;
+    }
+    const role = schemaRole(schema, entry.key);
+    if (role === 'destination' || URL_ARG_KEY_RE.test(entry.key)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Collect URL, host, and destination values that the SSRF check inspects. */
@@ -764,14 +801,18 @@ export function collectSsrfTargets(
     ) {
       continue;
     }
+    const destinationTyped = role === 'destination' || URL_ARG_KEY_RE.test(key);
+    const contentText =
+      !destinationTyped &&
+      (role === 'content' || capability === 'memory' || messaging || scanMode === 'search');
     if (scanAll) {
       pushUnique(found, entry.value);
-      extractEmbeddedUrls(entry.value, found);
+      extractEmbeddedUrls(entry.value, found, contentText);
       continue;
     }
     if (URL_ARG_KEY_RE.test(key) || looksLikeUrlBearing(entry.value)) {
       pushUnique(found, entry.value);
-      extractEmbeddedUrls(entry.value, found);
+      extractEmbeddedUrls(entry.value, found, contentText);
     }
   }
   const nested: string[] = [];
@@ -782,7 +823,7 @@ export function collectSsrfTargets(
     for (const child of nestedUrlsFromTarget(target)) {
       pushUnique(nested, child);
     }
-    extractEmbeddedUrls(target, nested);
+    extractEmbeddedUrls(target, nested, capability === 'memory' || messaging);
   }
   for (const child of nested) {
     pushUnique(found, child);
@@ -794,9 +835,6 @@ function inspectLiteralTarget(
   target: string,
   allowlist: readonly string[] | undefined,
 ): SsrfInspection {
-  if (isBareSchemeExemption(target) || isBareSchemeExemption(decodeRepeated(target))) {
-    return { blocked: false };
-  }
   const parsed = parseTarget(target);
   if (parsed.scheme !== undefined && !ALLOWED_SCHEMES.has(parsed.scheme)) {
     return {
@@ -919,6 +957,12 @@ export function inspectSsrfTargets(input: {
     input.capability,
     input.toolName,
   )) {
+    if (
+      !targetIsDestinationTyped(target, input.args, input.schema) &&
+      isContentProseExemption(target)
+    ) {
+      continue;
+    }
     const result = inspectResolvedTarget(target, allowlist, input.resolvedHosts, dnsRequired);
     if (result.blocked) {
       return result;
