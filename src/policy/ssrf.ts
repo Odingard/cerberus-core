@@ -10,32 +10,26 @@ import type { CerberusConfig } from '../types/config.js';
 import { resolvePreset } from './defaults.js';
 import { destinationsFromSchema, resourcesFromSchema, type ToolPolicySchema } from './schema.js';
 import type { PolicyPreset, SsrfConfig, SsrfResolvedHosts } from './types.js';
-import { collectEgressTargets, looksLikeUrl, nestedUrlsFromTarget } from './url-egress.js';
+import { looksLikeUrl, nestedUrlsFromTarget } from './url-egress.js';
 import { walkArguments } from './walk.js';
 
 const URL_ARG_KEY_RE =
   /^(?:url|uri|href|endpoint|host|hostname|dest|destination|target|link|callback|webhook|proxy|fetch)$/i;
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
-const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:(?:\/\/|\\\\)/i;
-const KNOWN_OPAQUE_SCHEMES = new Set([
-  'file:',
-  'gopher:',
-  'dict:',
-  'ftp:',
-  'ftps:',
-  'data:',
-  'javascript:',
-  'vbscript:',
-  'mailto:',
-]);
+const NETWORK_SCHEME_RE =
+  /^(?:https?|wss?|ftps?|file|gopher|dict|data|javascript|vbscript|mailto):/i;
 const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'data:']);
+const FETCH_TOOL_RE = /(?:http|fetch|request|webhook|curl|browse|url|download|proxy)/i;
+const SEARCH_TOOL_RE = /(?:search|query|lookup|docs)/i;
+const MESSAGING_TOOL_RE = /(?:e?mail|smtp|slack|chat|sms|teams|discord|gmail|message)/i;
+const DEFAULT_DNS_TIMEOUT_MS = 2_000;
 const LOCALHOST_NAMES = new Set([
   'localhost',
   'localhost.localdomain',
   'ip6-localhost',
   'ip6-loopback',
 ]);
-const EMBEDDED_URL_RE = /(?:https?:\/\/|file:|gopher:|dict:|ftp:|ftps:|data:)[^\s"'<>\\]+/gi;
+const EMBEDDED_URL_RE = /(?:(?:https?|wss?|ftps?|file|gopher|dict):[^\s"'<>]*|\/\/[^\s"'<>]+)/gi;
 const MAX_DECODE_ROUNDS = 3;
 
 export interface SsrfInspection {
@@ -307,6 +301,11 @@ function ipv6IsPrivateOrReserved(hextets: readonly number[]): boolean {
     const ipv4 = (((hextets[1] ?? 0) << 16) | (hextets[2] ?? 0)) >>> 0;
     return ipv4IsPrivateOrReserved(ipv4);
   }
+  if (first === 0x2001 && (hextets[1] ?? 0) === 0) {
+    const server = (((hextets[2] ?? 0) << 16) | (hextets[3] ?? 0)) >>> 0;
+    const client = ~(((hextets[6] ?? 0) << 16) | (hextets[7] ?? 0)) >>> 0;
+    return ipv4IsPrivateOrReserved(server) || ipv4IsPrivateOrReserved(client);
+  }
   if (first === 0x0064 && (hextets[1] ?? 0) === 0xff9b) {
     const ipv4 = (((hextets[6] ?? 0) << 16) | (hextets[7] ?? 0)) >>> 0;
     return ipv4IsPrivateOrReserved(ipv4);
@@ -357,15 +356,31 @@ export function hostIsPrivateOrReserved(host: string): boolean {
 }
 
 function schemeOf(value: string): string | undefined {
-  const match = SCHEME_RE.exec(value.trim());
+  const trimmed = value.trim();
+  if (trimmed.startsWith('//')) {
+    return 'http:';
+  }
+  const match = NETWORK_SCHEME_RE.exec(trimmed) ?? SCHEME_RE.exec(trimmed);
   if (match === null) {
     return undefined;
   }
   const scheme = match[0].toLowerCase();
-  if (URL_SCHEME_RE.test(value.trim()) || KNOWN_OPAQUE_SCHEMES.has(scheme)) {
-    return scheme;
+  return NETWORK_SCHEME_RE.test(trimmed) ? scheme : undefined;
+}
+
+function parseWhatwgUrl(value: string): URL | undefined {
+  const trimmed = value.trim();
+  try {
+    if (trimmed.startsWith('//')) {
+      return new URL(trimmed, 'http://invalid.invalid');
+    }
+    if (schemeOf(trimmed) === undefined) {
+      return undefined;
+    }
+    return new URL(trimmed);
+  } catch {
+    return undefined;
   }
-  return undefined;
 }
 
 function extractManualUrl(value: string): ParsedTarget | undefined {
@@ -374,7 +389,7 @@ function extractManualUrl(value: string): ParsedTarget | undefined {
   if (scheme === undefined) {
     return undefined;
   }
-  let rest = decoded.slice(scheme.length);
+  let rest = decoded.startsWith('//') ? decoded.slice(2) : decoded.slice(scheme.length);
   if (rest.startsWith('//')) {
     rest = rest.slice(2);
   }
@@ -395,25 +410,29 @@ function extractManualUrl(value: string): ParsedTarget | undefined {
   return host.length > 0 ? { raw: value, scheme, host } : { raw: value, scheme };
 }
 
+function parsedFromWhatwg(raw: string, url: URL): ParsedTarget {
+  return url.hostname.length > 0
+    ? { raw, scheme: url.protocol.toLowerCase(), host: url.hostname }
+    : { raw, scheme: url.protocol.toLowerCase() };
+}
+
 function parseTarget(value: string): ParsedTarget {
   const trimmed = value.trim();
   const decoded = decodeRepeated(trimmed);
+  for (const candidate of [trimmed, decoded]) {
+    const url = parseWhatwgUrl(candidate);
+    if (url !== undefined) {
+      return parsedFromWhatwg(value, url);
+    }
+  }
   const urlLike =
     schemeOf(trimmed) !== undefined ||
     schemeOf(decoded) !== undefined ||
     looksLikeUrl(trimmed) ||
-    looksLikeUrl(decoded);
+    looksLikeUrl(decoded) ||
+    trimmed.startsWith('//') ||
+    decoded.startsWith('//');
   if (urlLike) {
-    for (const candidate of [trimmed, decoded]) {
-      try {
-        const url = new URL(candidate);
-        return url.hostname.length > 0
-          ? { raw: value, scheme: url.protocol.toLowerCase(), host: url.hostname }
-          : { raw: value, scheme: url.protocol.toLowerCase() };
-      } catch {
-        // Fall through to manual parsing for zone ids and odd encodings.
-      }
-    }
     const manual = extractManualUrl(decoded) ?? extractManualUrl(trimmed);
     if (manual !== undefined) {
       return manual;
@@ -455,6 +474,7 @@ function looksLikeUrlBearing(value: string): boolean {
     return false;
   }
   if (
+    trimmed.startsWith('//') ||
     looksLikeUrl(trimmed) ||
     schemeOf(trimmed) !== undefined ||
     schemeOf(decodeRepeated(trimmed)) !== undefined
@@ -462,6 +482,55 @@ function looksLikeUrlBearing(value: string): boolean {
     return true;
   }
   return looksLikeHostLiteral(trimmed);
+}
+
+function toolIdentity(toolName: string | undefined, schema: ToolPolicySchema | undefined): string {
+  return `${toolName ?? ''} ${schema?.toolName ?? ''} ${schema?.connectorId ?? ''} ${schema?.operation ?? ''}`;
+}
+
+function isMessagingTool(
+  toolName: string | undefined,
+  schema: ToolPolicySchema | undefined,
+): boolean {
+  return MESSAGING_TOOL_RE.test(toolIdentity(toolName, schema));
+}
+
+function isFetchLikeTool(
+  toolName: string | undefined,
+  schema: ToolPolicySchema | undefined,
+  capability: string | undefined,
+): boolean {
+  if (isMessagingTool(toolName, schema)) {
+    return false;
+  }
+  const identity = toolIdentity(toolName, schema);
+  if (FETCH_TOOL_RE.test(identity)) {
+    return true;
+  }
+  if (schema?.arguments.some((argument) => URL_ARG_KEY_RE.test(argument.name))) {
+    return true;
+  }
+  if (capability === 'outbound') {
+    return true;
+  }
+  return false;
+}
+
+function shouldScanEveryString(
+  toolName: string | undefined,
+  schema: ToolPolicySchema | undefined,
+  capability: string | undefined,
+): boolean {
+  if (isMessagingTool(toolName, schema)) {
+    return false;
+  }
+  if (isFetchLikeTool(toolName, schema, capability)) {
+    return true;
+  }
+  if (SEARCH_TOOL_RE.test(toolIdentity(toolName, schema))) {
+    return false;
+  }
+  return true;
 }
 
 function looksLikeEmail(value: string): boolean {
@@ -480,10 +549,9 @@ function schemaRole(
 }
 
 function looksLikeDnsHostname(host: string): boolean {
-  if (hostnameIsLocalName(host)) {
-    return true;
-  }
-  return host.includes('.') && /[a-z]/iu.test(host);
+  return (
+    host.length > 0 && parseIpv4Address(host) === undefined && parseIpv6Hextets(host) === undefined
+  );
 }
 
 function extractEmbeddedUrls(text: string, out: string[]): void {
@@ -497,8 +565,11 @@ export function collectSsrfTargets(
   args: Record<string, unknown>,
   schema: ToolPolicySchema | undefined,
   capability: string | undefined,
+  toolName?: string,
 ): string[] {
   const found: string[] = [];
+  const scanAll = shouldScanEveryString(toolName, schema, capability);
+  const messaging = isMessagingTool(toolName, schema);
   if (schema !== undefined) {
     for (const destination of destinationsFromSchema(args, schema)) {
       if (looksLikeNetworkDestination(destination)) {
@@ -511,20 +582,24 @@ export function collectSsrfTargets(
       }
     }
   }
-  // Fetch tools can hide a target URL in any argument. Outbound message
-  // bodies are not fetched, so they stay out of SSRF collection.
-  if (capability === 'read-untrusted') {
-    for (const target of collectEgressTargets(args, schema)) {
-      pushUnique(found, target);
-    }
-  }
   for (const entry of walkArguments(args)) {
     if (typeof entry.value !== 'string') {
       continue;
     }
     const key = entry.key;
     const role = schemaRole(schema, key);
-    if (role === 'content' || role === 'amount' || role === 'identity' || role === 'permission') {
+    const urlLooking = URL_ARG_KEY_RE.test(key) || looksLikeUrlBearing(entry.value);
+    if (
+      messaging &&
+      !scanAll &&
+      !urlLooking &&
+      (role === 'content' || role === 'amount' || role === 'identity' || role === 'permission')
+    ) {
+      continue;
+    }
+    if (scanAll) {
+      pushUnique(found, entry.value);
+      extractEmbeddedUrls(entry.value, found);
       continue;
     }
     if (URL_ARG_KEY_RE.test(key) || looksLikeUrlBearing(entry.value)) {
@@ -654,6 +729,7 @@ export function inspectSsrfTargets(input: {
   readonly args: Record<string, unknown>;
   readonly schema: ToolPolicySchema | undefined;
   readonly capability: string | undefined;
+  readonly toolName?: string;
   readonly config: CerberusConfig;
   readonly resolvedHosts?: SsrfResolvedHosts;
   readonly skipDns?: boolean;
@@ -664,7 +740,12 @@ export function inspectSsrfTargets(input: {
   }
   const allowlist = input.config.policy?.ssrf?.allowlist;
   const dnsRequired = input.skipDns !== true && dnsCheckEnabled(input.config);
-  for (const target of collectSsrfTargets(input.args, input.schema, input.capability)) {
+  for (const target of collectSsrfTargets(
+    input.args,
+    input.schema,
+    input.capability,
+    input.toolName,
+  )) {
     const result = inspectResolvedTarget(target, allowlist, input.resolvedHosts, dnsRequired);
     if (result.blocked) {
       return result;
@@ -678,9 +759,10 @@ function hostnamesNeedingDns(
   schema: ToolPolicySchema | undefined,
   capability: string | undefined,
   allowlist: readonly string[] | undefined,
+  toolName?: string,
 ): string[] {
   const hosts: string[] = [];
-  for (const target of collectSsrfTargets(args, schema, capability)) {
+  for (const target of collectSsrfTargets(args, schema, capability, toolName)) {
     const parsed = parseTarget(target);
     if (parsed.scheme === 'data:' || parsed.host === undefined) {
       continue;
@@ -711,6 +793,7 @@ export async function resolveSsrfDnsHosts(input: {
   readonly args: Record<string, unknown>;
   readonly schema: ToolPolicySchema | undefined;
   readonly capability: string | undefined;
+  readonly toolName?: string;
   readonly config: CerberusConfig;
 }): Promise<SsrfResolvedHosts | undefined> {
   const preset = resolvePreset(input.config.policy);
@@ -718,11 +801,13 @@ export async function resolveSsrfDnsHosts(input: {
     return undefined;
   }
   const resolver = input.config.policy?.ssrf?.resolveHost;
+  const timeoutMs = input.config.policy?.ssrf?.resolveTimeoutMs ?? DEFAULT_DNS_TIMEOUT_MS;
   const hosts = hostnamesNeedingDns(
     input.args,
     input.schema,
     input.capability,
     input.config.policy?.ssrf?.allowlist,
+    input.toolName,
   );
   const resolved: Record<string, readonly string[]> = {};
   if (resolver === undefined) {
@@ -733,11 +818,32 @@ export async function resolveSsrfDnsHosts(input: {
   }
   for (const host of hosts) {
     try {
-      const addresses = await resolver(host);
+      const addresses = await withResolverTimeout(Promise.resolve(resolver(host)), timeoutMs);
       resolved[host] = addresses.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
     } catch {
       resolved[host] = [];
     }
   }
   return resolved;
+}
+
+async function withResolverTimeout(
+  pending: Promise<readonly string[]>,
+  timeoutMs: number,
+): Promise<readonly string[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<readonly string[]>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('SSRF DNS resolver timed out.'));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
 }

@@ -471,6 +471,8 @@ Denied by default:
   `fe80::/10`), including cloud metadata `169.254.169.254` and
   `fd00:ec2::254`
 - CGNAT `100.64.0.0/10`, IPv6 ULA `fc00::/7`, `0.0.0.0`, `::`, multicast
+- Teredo `2001:0::/32` addresses whose embedded server or client IPv4 is
+  private or reserved
 - `localhost` names, `*.localhost`, `*.internal`, `*.local`, and
   `metadata.google.internal`
 - Parser bypasses: decimal/octal/hex/short-form IPv4, IPv4-mapped IPv6,
@@ -525,13 +527,23 @@ Set `policy.ssrf.enabled` to `false` to turn the check off, including on
 `protect`. The `developer` and `legacy-trifecta` presets leave it off
 unless `enabled` is true.
 
+URL candidates are parsed with the WHATWG `URL` parser, including
+lenient forms such as `http:/127.0.0.1/` and protocol-relative
+`//127.0.0.1/`. Fetch-capable tools are scanned in every string field.
+Messaging tools such as email and Slack exempt message content, but
+still check destinations. Search or query text is not treated as a
+fetch target unless the field is URL-named.
+
 DNS rebinding is not checked by default. To deny a public name that
 resolves to a private address, set `policy.ssrf.dnsCheck: true` and supply
 `policy.ssrf.resolveHost`. The host application owns the resolver.
-Resolution failure fails closed. `guard()` awaits that resolver.
-Synchronous `evaluatePolicy()` denies hostname targets when `dnsCheck` is
-on and resolved addresses were not supplied; use `evaluatePolicyAsync()`
-in that case.
+When DNS checking is on, every non-IP hostname is resolved, including
+single-label names such as `intranet`.
+Resolution failure or a resolver that exceeds
+`policy.ssrf.resolveTimeoutMs` (default 2000) fails closed. `guard()`
+awaits that resolver. Synchronous `evaluatePolicy()` denies hostname
+targets when `dnsCheck` is on and resolved addresses were not supplied;
+use `evaluatePolicyAsync()` in that case.
 
 This check inspects tool arguments. It does not follow HTTP redirects
 returned by a fetch executor, and it does not see tools that were not
@@ -882,7 +894,7 @@ Reference run (Node 20, `alertMode: 'log'`, 1000 iterations) — absolute latenc
 - It does not replace input validation, output filtering, or network-level controls — it complements them.
 - L3 and Drift detection depend on `authorizedDestinations` being correctly configured — misconfiguration produces false negatives, not false positives.
 - Fetch and destination URLs are inspected after a private read, including encoded values in query, path, fragment, subdomain, and userinfo. Residual channels that still get through include: short beacons whose URL components are benign tokens (for example `https://evil.example/pixel.gif?ping=1`); opaque fragments or tokens shorter than 8 characters that do not match a recorded private value; timing channels that never appear in a tool argument; and fetches to an allowlisted host, which skip the private-data URL check unless a nested unauthorized redirect carries the data.
-- SSRF protection inspects URL-bearing tool arguments. It does not follow redirects from the executor, does not resolve DNS unless `policy.ssrf.dnsCheck` and `resolveHost` are set, does not pin the executor lookup to the checked addresses, and does not cover unwrapped tools. Message bodies and connector recipient ids are not treated as fetch targets.
+- SSRF protection inspects URL-bearing tool arguments. It does not follow redirects from the executor, does not resolve DNS unless `policy.ssrf.dnsCheck` and `resolveHost` are set, does not pin the executor lookup to the checked addresses, and does not cover unwrapped tools. Messaging content and search query text are not treated as fetch targets. A DNS resolver that exceeds `resolveTimeoutMs` fails closed.
 - Startup validation is intentionally strict in production paths: `interrupt` mode with outbound tools requires both trusted and untrusted tool classification, and `memoryTracking` requires configured memory tools.
 - Controls in this repository map to the OWASP Agentic Top 10 benchmark in `owasp-agentic-bench/` and can be discussed against NIST AI RMF-style runtime monitoring. Cerberus Core is not audited or certified for SOC 2, the EU AI Act, NIST AI RMF, or ISO 42001.
 

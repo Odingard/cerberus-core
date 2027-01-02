@@ -507,6 +507,7 @@ export async function evaluatePolicyAsync(input: PolicyDecisionInput): Promise<P
     args: input.args,
     schema,
     capability,
+    toolName: input.toolName,
     config: input.config,
   });
   return evaluatePolicy({
@@ -578,6 +579,7 @@ function evaluatePolicyCore(input: PolicyDecisionInput): PolicyDecision {
     args: input.args,
     schema,
     capability,
+    toolName: input.toolName,
     config: input.config,
     ...(input.resolvedSsrfHosts !== undefined ? { resolvedHosts: input.resolvedSsrfHosts } : {}),
     ...(input.skipSsrfDns === true ? { skipDns: true } : {}),

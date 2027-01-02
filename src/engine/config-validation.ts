@@ -192,6 +192,16 @@ export function validateCerberusConfig(
         '[Cerberus Config] "policy.ssrf.dnsCheck" requires "policy.ssrf.resolveHost".',
       );
     }
+    if (
+      ssrf.resolveTimeoutMs !== undefined &&
+      (typeof ssrf.resolveTimeoutMs !== 'number' ||
+        !Number.isFinite(ssrf.resolveTimeoutMs) ||
+        ssrf.resolveTimeoutMs <= 0)
+    ) {
+      throw new Error(
+        '[Cerberus Config] "policy.ssrf.resolveTimeoutMs" must be a positive number.',
+      );
+    }
   }
 
   if (config.policy?.redaction !== undefined) {

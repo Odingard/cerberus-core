@@ -66,6 +66,11 @@ export interface SsrfConfig {
   readonly dnsCheck?: boolean;
   /** Host-supplied resolver. Required when {@link dnsCheck} is true. */
   readonly resolveHost?: SsrfHostResolver;
+  /**
+   * Milliseconds to wait for {@link resolveHost}. Default: 2000.
+   * A timeout fails closed.
+   */
+  readonly resolveTimeoutMs?: number;
 }
 
 /**

@@ -47,6 +47,7 @@ function inspect(url: string, config: CerberusConfig = PROTECT) {
     args: { url },
     schema: FETCH_SCHEMA,
     capability: 'read-untrusted',
+    toolName: 'fetchUrl',
     config,
   });
 }
@@ -465,6 +466,178 @@ describe('guard() SSRF enforcement', () => {
     expect(resolved).toEqual([]);
     expect(executed).toBe(true);
     expect(message).toBe('posted');
+  });
+
+  it('denies WHATWG-lenient loopback URLs that fetch would accept', () => {
+    for (const url of [
+      'http:/127.0.0.1:80/',
+      'http:127.0.0.1/',
+      'http:\\/127.0.0.1/',
+      'http:/\\/127.0.0.1/',
+      'HTTP:/127.0.0.1/',
+      '//127.0.0.1/',
+    ]) {
+      expect(inspect(url).blocked, url).toBe(true);
+    }
+  });
+
+  it('scans every string on an HTTP request tool, including body', async () => {
+    let executed = false;
+    const g = guard(
+      {
+        httpRequest: () => {
+          executed = true;
+          return Promise.resolve('fetched');
+        },
+      },
+      {
+        identity: IDENTITY,
+        policy: {
+          preset: 'protect',
+          holdHighImpact: false,
+          toolClasses: { httpRequest: 'outbound' },
+          toolSchemas: [
+            {
+              toolName: 'httpRequest',
+              capability: 'outbound',
+              arguments: [{ name: 'body', role: 'content' }],
+            },
+          ],
+        },
+      },
+      ['httpRequest'],
+    );
+    const message = String(
+      await g.executors.httpRequest?.({ body: 'http://127.0.0.1/latest/meta-data/' }),
+    );
+    g.destroy();
+    expect(executed).toBe(false);
+    expect(message).toMatch(/private or reserved/);
+  });
+
+  it('does not treat a search query that quotes an internal URL as a fetch target', async () => {
+    let executed = false;
+    const g = guard(
+      {
+        searchDocs: () => {
+          executed = true;
+          return Promise.resolve('results');
+        },
+      },
+      {
+        identity: IDENTITY,
+        policy: {
+          preset: 'protect',
+          toolClasses: { searchDocs: 'read-untrusted' },
+          toolSchemas: [
+            {
+              toolName: 'searchDocs',
+              capability: 'read-untrusted',
+              arguments: [{ name: 'query', role: 'content' }],
+            },
+          ],
+        },
+      },
+      [],
+    );
+    const message = String(
+      await g.executors.searchDocs?.({ query: 'See http://dashboard.internal/status' }),
+    );
+    g.destroy();
+    expect(executed).toBe(true);
+    expect(message).toBe('results');
+  });
+
+  it('resolves single-label hosts when dnsCheck is on', async () => {
+    const resolved: string[] = [];
+    const decision = await evaluatePolicyAsync({
+      toolName: 'fetchUrl',
+      args: { url: 'http://intranet/' },
+      outboundTools: [],
+      session: createSession(),
+      config: {
+        ...PROTECT,
+        policy: {
+          ...PROTECT.policy,
+          ssrf: {
+            dnsCheck: true,
+            resolveHost: (hostname) => {
+              resolved.push(hostname);
+              return ['10.0.0.5'];
+            },
+          },
+        },
+      },
+    });
+    expect(resolved).toEqual(['intranet']);
+    expect(decision.effect).toBe('deny');
+  });
+
+  it('denies Teredo addresses that embed a private client or server IPv4', () => {
+    expect(inspect('http://[2001:0:808:808:0:0:80ff:fffe]/').blocked).toBe(true);
+    expect(hostIsPrivateOrReserved('2001:0:7f00:1::')).toBe(true);
+  });
+
+  it('still checks a URL-looking outbound field even when its schema role is content', async () => {
+    let executed = false;
+    const g = guard(
+      {
+        httpRequest: () => {
+          executed = true;
+          return Promise.resolve('fetched');
+        },
+      },
+      {
+        identity: IDENTITY,
+        policy: {
+          preset: 'protect',
+          holdHighImpact: false,
+          toolClasses: { httpRequest: 'outbound' },
+          toolSchemas: [
+            {
+              toolName: 'httpRequest',
+              capability: 'outbound',
+              arguments: [
+                { name: 'url', role: 'content' },
+                { name: 'recipient', role: 'content' },
+              ],
+            },
+          ],
+        },
+      },
+      ['httpRequest'],
+    );
+    const byUrl = String(await g.executors.httpRequest?.({ url: 'http://127.0.0.1/admin' }));
+    const byRecipient = String(
+      await g.executors.httpRequest?.({ recipient: 'http://127.0.0.1/admin' }),
+    );
+    g.destroy();
+    expect(executed).toBe(false);
+    expect(byUrl).toMatch(/private or reserved/);
+    expect(byRecipient).toMatch(/private or reserved/);
+  });
+
+  it('fails closed when the DNS resolver never settles', async () => {
+    const started = Date.now();
+    const decision = await evaluatePolicyAsync({
+      toolName: 'fetchUrl',
+      args: { url: 'https://example.com/' },
+      outboundTools: [],
+      session: createSession(),
+      config: {
+        ...PROTECT,
+        policy: {
+          ...PROTECT.policy,
+          ssrf: {
+            dnsCheck: true,
+            resolveTimeoutMs: 40,
+            resolveHost: () => new Promise(() => undefined),
+          },
+        },
+      },
+    });
+    expect(decision.effect).toBe('deny');
+    expect(Date.now() - started).toBeLessThan(1_000);
   });
 
   it('does not resolve DNS for a tool the caller is not permitted to run', async () => {
