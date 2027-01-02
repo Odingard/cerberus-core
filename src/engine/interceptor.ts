@@ -63,8 +63,7 @@ import {
 import { applyPreExecutionGate } from './pre-execution.js';
 import type { IsolationLevel, PolicyDecision } from '../policy/types.js';
 import { resolveToolSchema } from '../policy/resolve-schema.js';
-import { destinationsFromSchema } from '../policy/schema.js';
-import { planArgumentRedaction } from '../policy/redact.js';
+import { redactCallArguments } from '../policy/redact.js';
 import { toolNamesMatch } from '../policy/tool-name.js';
 import { recordObservedFetchHosts } from '../policy/url-egress.js';
 import { isLegacyPreset, resolvePreset } from '../policy/defaults.js';
@@ -546,10 +545,11 @@ export function interceptToolCall(
         !policyGate.releasedByApproval &&
         shouldHoldForApproval(config.approval, wouldInterrupt, isOutboundTool)
       ) {
+        const presented = redactCallArguments(toolName, args, session, config);
         const holdRequest = {
           sessionId: session.sessionId,
           toolName,
-          arguments: args,
+          arguments: presented.arguments,
           turnId,
           ...(session.currentAgentId !== undefined ? { agentId: session.currentAgentId } : {}),
         };
@@ -557,13 +557,14 @@ export function interceptToolCall(
           config.approval !== undefined && approvalRuntime !== undefined
             ? await requestApprovalHold(config.approval, approvalRuntime, holdRequest)
             : undefined;
+        const livePresented = redactCallArguments(toolName, args, session, config);
         const approved =
           hold !== undefined &&
           hold.approved &&
           approvalBindingStillValid(
             holdRequest,
             hold.bindingHash,
-            args,
+            livePresented.arguments,
             hold.approvedArguments,
             hold.expiresAt,
           );
@@ -583,22 +584,24 @@ export function interceptToolCall(
           return formatBlockedToolMessage(blockedOutcome);
         }
         releasedByApproval = true;
-        executionArgs = hold.approvedArguments;
-        if (config.policy?.redaction?.enabled === true) {
-          const schema = resolveToolSchema(toolName, config.policy);
-          const destinations =
-            schema !== undefined ? destinationsFromSchema(executionArgs, schema) : [];
-          const plan = planArgumentRedaction({
-            toolName,
-            args: executionArgs,
-            destinations,
-            session,
-            config,
-          });
-          if (plan.redactions.length > 0) {
-            executionArgs = plan.arguments;
-          }
+        const remasked = redactCallArguments(toolName, hold.approvedArguments, session, config);
+        const remaining = redactCallArguments(toolName, remasked.arguments, session, config);
+        if (remaining.redactions.length > 0) {
+          const blockedAssessment =
+            assessment.action === 'interrupt'
+              ? assessment
+              : { ...assessment, action: 'interrupt' as const };
+          const blockedOutcome = finalizeAssessment(
+            blockedAssessment,
+            turnId,
+            startMs,
+            signals,
+            false,
+            'preflight',
+          );
+          return formatBlockedToolMessage(blockedOutcome);
         }
+        executionArgs = remasked.arguments;
       } else if (
         wouldInterrupt &&
         !releasedByApproval &&

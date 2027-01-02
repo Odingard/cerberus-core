@@ -11,7 +11,7 @@ import type { DetectionSession } from '../engine/session.js';
 import { DEFAULT_CUSTOMER_VISIBLE_FIELDS } from './customer-self.js';
 import { destinationIsAuthorized, destinationIsConfirmedContact } from './destination.js';
 import { resolveToolSchema } from './resolve-schema.js';
-import { resolvedArgumentRole } from './schema.js';
+import { destinationsFromSchema, resolvedArgumentRole } from './schema.js';
 import type {
   DestinationRedactionRule,
   RedactableEntityType,
@@ -378,6 +378,114 @@ function sessionMatchExempt(raw: string, types: ReadonlySet<RedactableEntityType
   return [...named].every((type) => !types.has(type));
 }
 
+function nextChar(
+  text: string,
+  index: number,
+): { readonly char: string; readonly width: number } | undefined {
+  if (index >= text.length) {
+    return undefined;
+  }
+  const code = text.codePointAt(index);
+  if (code === undefined) {
+    return undefined;
+  }
+  const char = String.fromCodePoint(code);
+  return { char, width: char.length };
+}
+
+function prevIndex(text: string, index: number): number {
+  if (index <= 0) {
+    return 0;
+  }
+  const previous = index - 1;
+  const code = text.charCodeAt(previous);
+  if (code >= 0xdc00 && code <= 0xdfff && previous > 0) {
+    return previous - 1;
+  }
+  return previous;
+}
+
+function isDigitChar(char: string): boolean {
+  return asciiDecimalDigit(char) !== undefined;
+}
+
+function isTokenBodyChar(char: string): boolean {
+  return isDigitChar(char) || /[\p{L}_@+%]/u.test(char);
+}
+
+function separatorJoinsToken(text: string, index: number, char: string, width: number): boolean {
+  const before = nextChar(text, prevIndex(text, index));
+  const after = nextChar(text, index + width);
+  if (before === undefined || after === undefined) {
+    return false;
+  }
+  if (char === ' ') {
+    return isDigitChar(before.char) && isDigitChar(after.char);
+  }
+  if (char === '-' || char === '.') {
+    return isTokenBodyChar(before.char) && isTokenBodyChar(after.char);
+  }
+  return false;
+}
+
+/** Expand a session match to the surrounding contiguous token. */
+function expandContiguousToken(
+  text: string,
+  start: number,
+  end: number,
+): { readonly start: number; readonly end: number } {
+  let left = start;
+  let right = end;
+  while (right < text.length) {
+    const current = nextChar(text, right);
+    if (current === undefined) {
+      break;
+    }
+    if (isTokenBodyChar(current.char)) {
+      right += current.width;
+      continue;
+    }
+    if (separatorJoinsToken(text, right, current.char, current.width)) {
+      right += current.width;
+      continue;
+    }
+    break;
+  }
+  while (left > 0) {
+    const previous = prevIndex(text, left);
+    const current = nextChar(text, previous);
+    if (current === undefined) {
+      break;
+    }
+    if (isTokenBodyChar(current.char)) {
+      left = previous;
+      continue;
+    }
+    if (separatorJoinsToken(text, previous, current.char, current.width)) {
+      left = previous;
+      continue;
+    }
+    break;
+  }
+  return { start: left, end: right };
+}
+
+function pushSessionSpan(
+  text: string,
+  start: number,
+  end: number,
+  types: ReadonlySet<RedactableEntityType>,
+  type: RedactableEntityType,
+  out: Span[],
+): void {
+  const expanded = expandContiguousToken(text, start, end);
+  const raw = text.slice(expanded.start, expanded.end);
+  if (sessionMatchExempt(raw, types)) {
+    return;
+  }
+  out.push({ start: expanded.start, end: expanded.end, type });
+}
+
 function collectSessionSpans(
   text: string,
   session: SessionValueSource,
@@ -406,10 +514,7 @@ function collectSessionSpans(
         break;
       }
       const mapped = mapSpanToOriginal(text, normalized, index, index + needle.length);
-      const raw = text.slice(mapped.start, mapped.end);
-      if (!sessionMatchExempt(raw, types)) {
-        out.push({ start: mapped.start, end: mapped.end, type: 'session_private' });
-      }
+      pushSessionSpan(text, mapped.start, mapped.end, types, 'session_private', out);
       from = index + needle.length;
     }
     const digits = digitsOnly(needle);
@@ -424,14 +529,14 @@ function collectSessionSpans(
             match.index,
             match.index + match[0].length,
           );
-          const raw = text.slice(mapped.start, mapped.end);
-          if (!sessionMatchExempt(raw, types)) {
-            out.push({
-              start: mapped.start,
-              end: mapped.end,
-              type: types.has('ssn') && digits.length === 9 ? 'ssn' : 'session_private',
-            });
-          }
+          pushSessionSpan(
+            text,
+            mapped.start,
+            mapped.end,
+            types,
+            types.has('ssn') && digits.length === 9 ? 'ssn' : 'session_private',
+            out,
+          );
           match = formatted.exec(normalized.text);
         }
       }
@@ -691,6 +796,38 @@ export function redactText(
 /** Convenience wrapper around {@link planArgumentRedaction}. */
 export function redactArguments(input: RedactionPlanInput): RedactionPlan {
   return planArgumentRedaction(input);
+}
+
+/** Destinations declared on the tool schema, used to plan outbound masking. */
+function destinationsForCall(
+  toolName: string,
+  args: Record<string, unknown>,
+  config: CerberusConfig,
+): string[] {
+  const schema = resolveToolSchema(toolName, config.policy);
+  return schema !== undefined ? destinationsFromSchema(args, schema) : [];
+}
+
+/**
+ * Mask one tool call when redaction is enabled. Returns the original arguments
+ * when redaction is off or nothing matches.
+ */
+export function redactCallArguments(
+  toolName: string,
+  args: Record<string, unknown>,
+  session: DetectionSession,
+  config: CerberusConfig,
+): RedactionPlan {
+  if (config.policy?.redaction?.enabled !== true) {
+    return { arguments: args, redactions: [] };
+  }
+  return planArgumentRedaction({
+    toolName,
+    args,
+    destinations: destinationsForCall(toolName, args, config),
+    session,
+    config,
+  });
 }
 
 function collectArgumentTexts(value: unknown, out: string[], depth: number): void {
