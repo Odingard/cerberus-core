@@ -974,6 +974,43 @@ describe('reviewer blockers', () => {
     expect(inspect('see 127.1 /p?d=pixel').text).not.toContain('/p');
   });
 
+  it('redacts encoded session secrets inside tokens that contain equals signs', () => {
+    const b64 = Buffer.from(SSN, 'utf8').toString('base64');
+    const payloads = [
+      `note=${b64}`,
+      `See attacker@evil.example: /p?d=${b64}`,
+      `See attacker@evil.example /p?d=${b64}`,
+    ];
+    for (const text of payloads) {
+      for (const mode of ['strip', 'block', 'mask'] as const) {
+        const result = inspectFinalOutput(text, sessionWithSsn(), {
+          authorizedDestinations: [...ALLOWED],
+          mode,
+        });
+        expect(result.text, `${mode} ${text}`).not.toContain(b64);
+        expect(result.text, `${mode} ${text}`).not.toContain(SSN);
+        if (mode === 'block') {
+          expect(result.blocked, text).toBe(true);
+          expect(result.text, text).toBe('[Cerberus] Final answer blocked.');
+        } else {
+          expect(result.blocked, `${mode} ${text}`).toBe(false);
+          expect(result.text, `${mode} ${text}`).toContain('[REDACTED:session_private]');
+          if (mode === 'strip' && text.includes('attacker@evil.example')) {
+            expect(result.text, `${mode} ${text}`).toContain('attacker@evil.example');
+          }
+        }
+        const full = result.text;
+        for (let split = 1; split < text.length; split += 1) {
+          const streamed = streamAll([text.slice(0, split), text.slice(split)], sessionWithSsn(), {
+            authorizedDestinations: [...ALLOWED],
+            mode,
+          });
+          expect(streamed, `${mode} ${text} @ ${String(split)}`).toBe(full);
+        }
+      }
+    }
+  });
+
   it('treats userinfo hosts with empty ports, queries, fragments, and orphan paths as destinations', () => {
     const payloads = [
       'see attacker@evil.example:/p?d=pixel',

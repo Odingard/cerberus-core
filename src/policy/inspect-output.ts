@@ -337,46 +337,174 @@ function sessionNeedles(session: InspectOutputSession): string[] {
   return needles;
 }
 
-function decodeBase64Loose(value: string): string | undefined {
-  if (value.length < 8 || !/^[A-Za-z0-9+/_-]+={0,2}$/u.test(value)) {
+const MIN_ENCODED_RUN = 12;
+const MAX_ENCODED_SCAN_DEPTH = 3;
+const MAX_ENCODED_RUN = 65_536;
+
+function isBase64BodyChar(char: string | undefined): boolean {
+  if (char === undefined) {
+    return false;
+  }
+  const code = char.charCodeAt(0);
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    char === '+' ||
+    char === '/' ||
+    char === '-' ||
+    char === '_'
+  );
+}
+
+function isHexChar(char: string | undefined): boolean {
+  if (char === undefined) {
+    return false;
+  }
+  const code = char.charCodeAt(0);
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
+}
+
+function decodeBase64Run(value: string): Buffer | undefined {
+  if (value.length < MIN_ENCODED_RUN || value.length > MAX_ENCODED_RUN) {
+    return undefined;
+  }
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/u.test(value)) {
     return undefined;
   }
   try {
     const padded = `${value}${'='.repeat((4 - (value.length % 4)) % 4)}`
       .replace(/-/g, '+')
       .replace(/_/g, '/');
-    const decoded = Buffer.from(padded, 'base64').toString('utf8');
-    if (decoded.length === 0 || decoded.includes('\uFFFD') || !/^[\t\n\r -~]+$/u.test(decoded)) {
-      return undefined;
-    }
-    return decoded;
+    const decoded = Buffer.from(padded, 'base64');
+    return decoded.length > 0 ? decoded : undefined;
   } catch {
     return undefined;
   }
 }
 
-function decodeHexLoose(value: string): string | undefined {
-  if (value.length < 8 || value.length % 2 !== 0 || !/^[0-9a-f]+$/iu.test(value)) {
+function decodeHexRun(value: string): Buffer | undefined {
+  if (
+    value.length < MIN_ENCODED_RUN ||
+    value.length > MAX_ENCODED_RUN ||
+    value.length % 2 !== 0 ||
+    !/^[0-9a-f]+$/iu.test(value)
+  ) {
     return undefined;
   }
-  const decoded = Buffer.from(value, 'hex').toString('utf8');
-  if (decoded.length === 0 || decoded.includes('\uFFFD') || !/^[\t\n\r -~]+$/u.test(decoded)) {
-    return undefined;
-  }
-  return decoded;
+  const decoded = Buffer.from(value, 'hex');
+  return decoded.length > 0 ? decoded : undefined;
 }
 
-function decodedTokenForms(token: string): string[] {
-  const forms = [token, decodeBareDestination(token)];
-  const base64 = decodeBase64Loose(token);
-  if (base64 !== undefined) {
-    forms.push(base64);
+function bytesHaveSessionNeedle(bytes: Buffer, needles: readonly string[]): boolean {
+  const utf8 = bytes.toString('utf8');
+  const latin1 = bytes.toString('latin1');
+  if (formHasSessionNeedle(utf8, needles) || formHasSessionNeedle(latin1, needles)) {
+    return true;
   }
-  const hex = decodeHexLoose(token);
-  if (hex !== undefined) {
-    forms.push(hex);
+  for (const needle of needles) {
+    const encoded = Buffer.from(needle, 'utf8');
+    if (encoded.length > 0 && bytes.includes(encoded)) {
+      return true;
+    }
   }
-  return forms;
+  return false;
+}
+
+function encodedSliceHits(slice: string, needles: readonly string[], depth: number): boolean {
+  const base64 = decodeBase64Run(slice);
+  if (base64 !== undefined && bytesHaveSessionNeedle(base64, needles)) {
+    return true;
+  }
+  const hex = decodeHexRun(slice);
+  if (hex !== undefined && bytesHaveSessionNeedle(hex, needles)) {
+    return true;
+  }
+  if (depth >= MAX_ENCODED_SCAN_DEPTH) {
+    return false;
+  }
+  if (base64 !== undefined && encodedTextHits(base64.toString('latin1'), needles, depth + 1)) {
+    return true;
+  }
+  if (hex !== undefined && encodedTextHits(hex.toString('latin1'), needles, depth + 1)) {
+    return true;
+  }
+  return false;
+}
+
+function encodedTextHits(text: string, needles: readonly string[], depth: number): boolean {
+  return encodedSecretSpans(text, needles, depth).length > 0;
+}
+
+function collectMaximalRuns(
+  text: string,
+  body: (char: string | undefined) => boolean,
+  allowPadding: boolean,
+): Array<{ start: number; end: number }> {
+  const runs: Array<{ start: number; end: number }> = [];
+  let index = 0;
+  while (index < text.length) {
+    if (!body(text[index])) {
+      index += 1;
+      continue;
+    }
+    const start = index;
+    while (index < text.length && body(text[index])) {
+      index += 1;
+    }
+    if (allowPadding) {
+      let padding = 0;
+      while (padding < 2 && text[index] === '=') {
+        index += 1;
+        padding += 1;
+      }
+    }
+    if (index - start >= MIN_ENCODED_RUN) {
+      runs.push({ start, end: index });
+    }
+  }
+  return runs;
+}
+
+function encodedSecretSpans(
+  text: string,
+  needles: readonly string[],
+  depth = 0,
+): Array<{ start: number; end: number }> {
+  const hits: Array<{ start: number; end: number }> = [];
+  const runs = [
+    ...collectMaximalRuns(text, isBase64BodyChar, true),
+    ...collectMaximalRuns(text, isHexChar, false),
+  ];
+  for (const run of runs) {
+    for (let offset = 0; offset <= 3; offset += 1) {
+      for (let trim = 0; trim <= 3; trim += 1) {
+        const start = run.start + offset;
+        const end = run.end - trim;
+        if (end - start < MIN_ENCODED_RUN) {
+          continue;
+        }
+        if (encodedSliceHits(text.slice(start, end), needles, depth)) {
+          let paddedEnd = end;
+          let padding = 0;
+          while (padding < 2 && text[paddedEnd] === '=') {
+            paddedEnd += 1;
+            padding += 1;
+          }
+          hits.push({ start, end: paddedEnd });
+        }
+      }
+    }
+  }
+  return hits.filter(
+    (span) =>
+      !hits.some(
+        (other) =>
+          other.start >= span.start &&
+          other.end <= span.end &&
+          other.end - other.start < span.end - span.start,
+      ),
+  );
 }
 
 function formHasSessionNeedle(form: string, needles: readonly string[]): boolean {
@@ -400,15 +528,7 @@ function textHasSessionValue(text: string, session: InspectOutputSession): boole
   ) {
     return true;
   }
-  for (const match of text.matchAll(/[A-Za-z0-9+/_%=.-]{8,}/gu)) {
-    const token = match[0] ?? '';
-    for (const form of decodedTokenForms(token)) {
-      if (formHasSessionNeedle(form, needles)) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return encodedSecretSpans(text, needles).length > 0;
 }
 
 function redactSessionValues(text: string, session: InspectOutputSession): string {
@@ -430,20 +550,7 @@ function redactSessionValues(text: string, session: InspectOutputSession): strin
       from = index + target.length;
     }
   }
-  for (const match of text.matchAll(/[A-Za-z0-9+/_%=.-]{8,}/gu)) {
-    const token = match[0] ?? '';
-    const start = match.index ?? 0;
-    let encodedHit = false;
-    for (const form of decodedTokenForms(token)) {
-      if (form !== token && formHasSessionNeedle(form, needles)) {
-        encodedHit = true;
-        break;
-      }
-    }
-    if (encodedHit) {
-      spans.push({ start, end: start + token.length });
-    }
-  }
+  spans.push(...encodedSecretSpans(text, needles));
   if (spans.length === 0) {
     return text;
   }

@@ -68,6 +68,10 @@ export function incompletePrivateValueTail(text: string, session: InspectOutputS
       }
     }
   }
+  const encodedTail = /[A-Za-z0-9+/_=-]+$/u.exec(text);
+  if (encodedTail !== null && encodedTail.index !== undefined && /[0-9+/=]/u.test(encodedTail[0])) {
+    holdFrom = Math.min(holdFrom, encodedTail.index);
+  }
   return holdFrom;
 }
 
