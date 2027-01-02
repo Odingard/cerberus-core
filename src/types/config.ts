@@ -425,6 +425,8 @@ export interface CerberusConfig {
     readonly score: number;
     readonly action: RiskAction;
     readonly signals: readonly string[];
+    /** True when this call was withheld. Distinct from a session-level interrupt recommendation. */
+    readonly blocked?: boolean;
   }) => void;
 
   /**

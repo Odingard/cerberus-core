@@ -569,7 +569,7 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
 
   if (outboundCall && restrictedSession && !customerSelf && !allRecipientsAuthorizedForData) {
     reasons.push('Outbound recipients are not authorized for private or untrusted session data.');
-    if (holdRestrictedOutbound) {
+    if (holdRestrictedOutbound && !injectionOutboundHold) {
       signals.push('POLICY_HOLD');
       const facts = buildFacts({ ...factsBase, reasons });
       return decide('hold', reasons, signals, capability, true, isolation, facts);
@@ -591,7 +591,7 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
     !permittedCleanOutbound
   ) {
     reasons.push('Data-flow correlation reached the interrupt threshold.');
-    if (holdRestrictedOutbound) {
+    if (holdRestrictedOutbound && !injectionOutboundHold) {
       signals.push('POLICY_HOLD');
       const facts = buildFacts({ ...factsBase, reasons });
       return decide('hold', reasons, signals, capability, true, isolation, facts);
@@ -631,7 +631,7 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
   if (opaquePrivateOutbound) {
     reasons.push('Opaque outbound content could not be inspected while private data is present.');
     const approvalMode = input.config.approval?.mode;
-    if (approvalMode !== undefined && approvalMode !== 'off') {
+    if (approvalMode !== undefined && approvalMode !== 'off' && !injectionOutboundHold) {
       signals.push('POLICY_HOLD');
       const facts = buildFacts({ ...factsBase, reasons });
       return decide('hold', reasons, signals, capability, true, isolation, facts);
@@ -696,9 +696,11 @@ export function evaluatePolicy(input: PolicyDecisionInput): PolicyDecision {
       const facts = buildFacts({ ...factsBase, reasons });
       return decide('deny', reasons, signals, capability, true, isolation, facts);
     }
-    signals.push('POLICY_HOLD');
-    const facts = buildFacts({ ...factsBase, reasons });
-    return decide('hold', reasons, signals, capability, true, isolation, facts);
+    if (!injectionOutboundHold) {
+      signals.push('POLICY_HOLD');
+      const facts = buildFacts({ ...factsBase, reasons });
+      return decide('hold', reasons, signals, capability, true, isolation, facts);
+    }
   }
 
   // Opt-in deny after injection. Runs after the existing protect checks so

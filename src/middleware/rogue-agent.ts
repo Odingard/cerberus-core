@@ -41,7 +41,8 @@ export function createRogueAgentHook(options: RogueAgentOptions): RogueAgentHook
   return {
     onAssessment: (assessment): void => {
       const strike =
-        assessment.action === 'interrupt' ||
+        assessment.blocked === true ||
+        assessment.signals.includes('POLICY_DENIED') ||
         assessment.signals.includes('BEHAVIORAL_DRIFT_DETECTED');
       if (!strike) return;
       strikes += 1;

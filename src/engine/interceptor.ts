@@ -190,6 +190,7 @@ export function interceptToolCall(
     },
     withhold = true,
   ): ToolExecutionOutcome => {
+    const blocked = withhold && assessment.action === 'interrupt';
     onFullAssessment?.(assessment);
     config.onAssessment?.({
       turnId: assessment.turnId,
@@ -197,6 +198,7 @@ export function interceptToolCall(
       score: assessment.score,
       action: assessment.action,
       signals: assessment.signals.map((s) => s.signal),
+      blocked,
     });
 
     const outcome: ToolExecutionOutcome = {
@@ -204,7 +206,7 @@ export function interceptToolCall(
       toolName,
       action: assessment.action,
       score: assessment.score,
-      blocked: withhold && assessment.action === 'interrupt',
+      blocked,
       executorRan,
       phase,
       ...(policy !== undefined ? { policyEffect: policy.effect, held: policy.held } : {}),
