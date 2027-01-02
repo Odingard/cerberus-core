@@ -8,6 +8,7 @@
 
 import { domainToASCII } from 'node:url';
 import { IANA_ROOT_ZONE_TLDS } from './iana-tlds.js';
+import { parseIpv4Address } from './ssrf.js';
 
 export type FinalOutputSpanKind =
   | 'markdown-image'
@@ -257,50 +258,17 @@ export function normalizeBareDestination(value: string): string {
   return value.normalize('NFKC').replace(UNICODE_DOT_RE, '.').replace(/\\/gu, '/');
 }
 
-function parseIpv4Part(part: string): number | undefined {
-  if (/^0x[0-9a-f]+$/iu.test(part)) {
-    const value = Number.parseInt(part.slice(2), 16);
-    return Number.isFinite(value) ? value : undefined;
-  }
-  if (/^0[0-7]+$/u.test(part)) {
-    const value = Number.parseInt(part, 8);
-    return Number.isFinite(value) ? value : undefined;
-  }
-  if (part === '0' || /^[1-9][0-9]*$/u.test(part)) {
-    const value = Number.parseInt(part, 10);
-    return Number.isFinite(value) ? value : undefined;
-  }
-  if (/^\d{1,3}$/u.test(part)) {
-    const value = Number.parseInt(part, 10);
-    return Number.isFinite(value) ? value : undefined;
-  }
-  return undefined;
-}
-
 function dottedIpv4Value(host: string): number | undefined {
   const parts = host.split('.');
-  if (parts.length !== 4) {
+  if (parts.length < 2 || parts.length > 4) {
     return undefined;
   }
-  const numbers: number[] = [];
-  for (const part of parts) {
-    const parsed = parseIpv4Part(part);
-    if (parsed === undefined || parsed < 0 || parsed > 255) {
-      return undefined;
-    }
-    numbers.push(parsed);
-  }
-  return (
-    (((numbers[0] ?? 0) << 24) |
-      ((numbers[1] ?? 0) << 16) |
-      ((numbers[2] ?? 0) << 8) |
-      (numbers[3] ?? 0)) >>>
-    0
-  );
+  return parseIpv4Address(host);
 }
 
 function canonicalIpv4(host: string): string | undefined {
-  const value = dottedIpv4Value(host);
+  const value =
+    dottedIpv4Value(host) ?? (isNumericIpv4Host(host) ? parseIpv4Address(host) : undefined);
   if (value === undefined) {
     return undefined;
   }
@@ -336,6 +304,34 @@ function asciiHostName(host: string): string {
   return (ascii.length > 0 ? ascii : trimmed).toLowerCase();
 }
 
+function hostLabelAllowed(label: string): boolean {
+  if (label.length === 0) {
+    return false;
+  }
+  for (let index = 0; index < label.length; index += 1) {
+    const code = label.charCodeAt(index);
+    if (
+      code <= 0x20 ||
+      code === 0x23 ||
+      code === 0x25 ||
+      code === 0x2f ||
+      code === 0x3a ||
+      code === 0x3c ||
+      code === 0x3e ||
+      code === 0x3f ||
+      code === 0x40 ||
+      code === 0x5b ||
+      code === 0x5c ||
+      code === 0x5d ||
+      code === 0x5e ||
+      code === 0x7c
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function isDnsHost(host: string): boolean {
   const labels = asciiHostName(host).split('.');
   if (labels.length < 2) {
@@ -345,10 +341,7 @@ function isDnsHost(host: string): boolean {
   if (!/^[a-z]{2,}$/u.test(tld) && !/^xn--[a-z0-9-]{1,59}$/u.test(tld)) {
     return false;
   }
-  return labels.every(
-    (label) =>
-      /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label) || /^xn--[a-z0-9-]{1,59}$/u.test(label),
-  );
+  return labels.every((label) => hostLabelAllowed(label));
 }
 
 function isLocalDestinationName(host: string): boolean {
@@ -426,9 +419,18 @@ function splitBareDestination(
       end = index;
       break;
     }
-    if (char === ':' && /^\d/u.test(rest[index + 1] ?? '')) {
-      end = index;
-      break;
+    if (char === ':') {
+      const next = rest[index + 1];
+      if (
+        next === undefined ||
+        next === '/' ||
+        next === '?' ||
+        next === '#' ||
+        /^\d$/u.test(next)
+      ) {
+        end = index;
+        break;
+      }
     }
   }
   if (end <= 0) {
@@ -1242,7 +1244,7 @@ function lastUnclosed(text: string, open: string, close: string): number {
 /** Hold a trailing label that may still become a scheme-less host/path URL. */
 export function incompleteBareHostTail(text: string): number {
   const match =
-    /(?:^|[\s"'<(])((?:[\p{L}\p{N}._~:/?#[\]@!$&'()*+,;=%\\。．｡-]|&#\d*;?|&#x[0-9a-f]*;?)+)$/iu.exec(
+    /(?:^|[\s"'<(])((?:[\p{L}\p{N}._~:/?#[\]!$&'()*+,;=%\\。．｡-]|&#\d*;?|&#x[0-9a-f]*;?)+(?:[ \t]+(?:[/?#][^\s]*)?)?|[ \t]+[/?#][^\s]*)$/iu.exec(
       text,
     );
   if (match === null || match.index === undefined) {
@@ -1299,7 +1301,7 @@ export function incompleteFinalOutputTail(text: string): number {
     candidates.push(wwwTail.index + (wwwTail[0].length - (wwwTail[1] ?? '').length));
   }
   const hostPathTail =
-    /(?:^|[\s"'<(])((?:[\p{L}\p{N}-]+(?:[.\u3002\uFF0E\uFF61][\p{L}\p{N}-]+)+\.?|(?:[a-z0-9-]+%2e)+[a-z0-9-]+|(?:\d{1,3}|0x[0-9a-f]+|0[0-7]+)(?:\.(?:\d{1,3}|0x[0-9a-f]+|0[0-7]+)){3}|localhost|intranet)(?:[\\/][^\s"'<>)]*)?|\[[0-9a-f:.]*(?:\](?:[\\/][^\s"'<>)]*)?)?)$/iu.exec(
+    /(?:^|[\s"'<(])((?:[\p{L}\p{N}=_+-]+(?:[.\u3002\uFF0E\uFF61][\p{L}\p{N}=_+-]+)+\.?|(?:[a-z0-9-]+%2e)+[a-z0-9-]+|(?:\d{1,3}|0x[0-9a-f]+|0[0-7]+)(?:\.(?:\d{1,3}|0x[0-9a-f]+|0[0-7]+)){1,3}|localhost|intranet)(?::\d*)?(?:[\\/?#][^\s"'<>)]*)?|\[[0-9a-f:.]*(?:\](?::\d*)?(?:[\\/?#][^\s"'<>)]*)?)?)$/iu.exec(
       text,
     );
   if (hostPathTail !== null && hostPathTail.index !== undefined) {

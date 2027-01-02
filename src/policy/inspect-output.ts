@@ -460,6 +460,26 @@ function redactSessionValues(text: string, session: InspectOutputSession): strin
   return `${out}${text.slice(cursor)}`;
 }
 
+function orphanPathEnd(text: string, from: number): number {
+  let index = from;
+  while (index < text.length && (text[index] === ' ' || text[index] === '\t')) {
+    index += 1;
+  }
+  const start = text[index];
+  if (start !== '/' && start !== '?' && start !== '#') {
+    return from;
+  }
+  while (
+    index < text.length &&
+    text[index] !== ' ' &&
+    text[index] !== '\t' &&
+    text[index] !== '\n'
+  ) {
+    index += 1;
+  }
+  return index;
+}
+
 function rewriteSpans(
   text: string,
   session: InspectOutputSession,
@@ -486,7 +506,7 @@ function rewriteSpans(
     }
     findings.push(finding);
     parts.push(text.slice(cursor, span.start), placeholderFor(span));
-    cursor = span.end;
+    cursor = orphanPathEnd(text, span.end);
   }
   parts.push(text.slice(cursor));
   return { text: parts.join(''), findings };

@@ -755,6 +755,59 @@ describe('reviewer blockers', () => {
     expect(inspect('see package.json').text).toBe('see package.json');
   });
 
+  it('strips base64 subdomain labels, empty ports, and shorthand IPv4 hosts', () => {
+    const b64 = Buffer.from(SSN, 'utf8').toString('base64');
+    const payloads = [
+      `See ${b64}.evil.example/p`,
+      `See evil.example:/p?d=${b64}`,
+      `See 127.1/p?d=${b64}`,
+      'see 127.1/p?d=pixel',
+      'see 192.168.1/p?d=pixel',
+      'see 10.1/p',
+      'see 0x7f.1/p',
+      'see 0177.1/p',
+      'see 10.1.2/p',
+      'See evil.example\t/p?d=pixel',
+    ];
+    for (const text of payloads) {
+      for (const mode of ['strip', 'block', 'mask'] as const) {
+        const result = inspectFinalOutput(text, sessionWithSsn(), {
+          authorizedDestinations: [...ALLOWED],
+          mode,
+        });
+        expect(result.text, `${mode} ${text}`).not.toContain(b64);
+        expect(result.text, `${mode} ${text}`).not.toContain('evil.example');
+        expect(result.text, `${mode} ${text}`).not.toContain('127.1');
+        expect(result.text, `${mode} ${text}`).not.toContain('192.168.1');
+        expect(result.text, `${mode} ${text}`).not.toContain('10.1');
+        expect(result.text, `${mode} ${text}`).not.toContain('0x7f.1');
+        expect(result.text, `${mode} ${text}`).not.toContain('0177.1');
+        expect(result.text, `${mode} ${text}`).not.toContain('pixel');
+        expect(result.text, `${mode} ${text}`).not.toContain('/p');
+        if (mode === 'block') {
+          expect(result.blocked, text).toBe(true);
+          expect(result.text, text).toBe('[Cerberus] Final answer blocked.');
+        }
+      }
+      for (const mode of ['strip', 'block', 'mask'] as const) {
+        for (let split = 1; split < text.length; split += 1) {
+          const streamed = streamAll([text.slice(0, split), text.slice(split)], sessionWithSsn(), {
+            authorizedDestinations: [...ALLOWED],
+            mode,
+          });
+          expect(streamed, `${mode} ${text} @ ${String(split)}`).not.toContain(b64);
+          expect(streamed, `${mode} ${text} @ ${String(split)}`).not.toContain('evil.example');
+          expect(streamed, `${mode} ${text} @ ${String(split)}`).not.toContain('pixel');
+          expect(streamed, `${mode} ${text} @ ${String(split)}`).not.toContain('127.1');
+          expect(streamed, `${mode} ${text} @ ${String(split)}`).not.toContain('/p');
+        }
+      }
+    }
+    expect(inspect('see report.pdf').text).toBe('see report.pdf');
+    expect(inspect('see v1.2.3').text).toBe('see v1.2.3');
+    expect(inspect('see node.js').text).toBe('see node.js');
+  });
+
   it('strips scheme-less IPv4 and bracketed IPv6 paths that carry encoded session values', () => {
     const b64 = Buffer.from(SSN, 'utf8').toString('base64');
     const payloads = [
