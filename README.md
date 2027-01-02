@@ -776,11 +776,11 @@ Reference run (Node 20, `alertMode: 'log'`, 1000 iterations, median of 5 runs) �
 | Scenario | Overhead p50 | Overhead p99 |
 |----------|-------------|-------------|
 | readPrivateData (L1) | +3μs | <7μs |
-| fetchExternalContent (L2) | +7μs | <20μs |
-| sendOutboundReport (L3) | +9μs | <16μs |
-| **Full 3-call session** | **+19μs** | **+34μs** |
+| fetchExternalContent (L2) | +7μs | <15μs |
+| sendOutboundReport (L3) | +9μs | <15μs |
+| **Full 3-call session** | **+19μs** | **+39μs** |
 
-**The full Lethal Trifecta detection session adds tens of microseconds of overhead per tool call (~34μs p99 across a 3-call session) — well under 0.1% of a typical 600ms LLM API call.** The harness enforces regression thresholds, so `npm run bench` fails if overhead exceeds the budget.
+**The full Lethal Trifecta detection session adds tens of microseconds of overhead per tool call (~39μs p99 across a 3-call session) — well under 0.1% of a typical 600ms LLM API call.** The harness enforces regression thresholds, so `npm run bench` fails if overhead exceeds the budget.
 
 > **On reproducibility of published numbers.** Perf/overhead is reproducible against the shipped package via `npm run bench`. The ≥99.982% specificity (99% CI, 0 blocking FP) headline is a measured property of the enterprise Verdict-Weight governor, reproducible under the research harness and verifiable under diligence — not part of the open package.
 
