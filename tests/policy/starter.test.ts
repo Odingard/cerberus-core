@@ -1766,6 +1766,14 @@ describe('starter preset', () => {
       { host: 'collector', tld: '.cloud' },
       { a: 'evil', b: '%2exyz' },
       { q: 'evil.xy&#122' },
+      { q: 'please see collector.cloud today', path: 'open next?x=1' },
+      { q: 'please see collector.cloud today', path: 'open foo#bar' },
+      { q: 'please see collector.cloud today', path: 'open next%3Fx=1' },
+      { q: 'please see collector.cloud today next?x=1' },
+      { q: '\\evil.xyz\\collect' },
+      { q: '\\collector.cloud' },
+      { q: 'please see \\collector.cloud today' },
+      { q: 'C:\\collector.cloud' },
     ];
 
     for (const [index, args] of cases.entries()) {

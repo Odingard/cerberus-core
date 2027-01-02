@@ -43,9 +43,10 @@ follows [Semantic Versioning](https://semver.org/).
   or query token, including percent-encoded, HTML-entity, and
   default-ignorable prefixes. Join pieces use that same canonicalization.
   A sibling token that starts with a path or query marker cancels the
-  prose exemption. Middle-dot hosts stay a starter limit, and so does a
-  sibling leaf like `col lect`: internal whitespace, no slash, and no
-  path-marker token.
+  prose exemption. A host immediately after one or more `/` or `\` is a
+  destination, not prose. Middle-dot hosts stay a starter limit, and so
+  does a sibling leaf like `col lect`: internal whitespace, no slash,
+  and no `?` or `#`.
   `protect` denies those limits.
   The
   default preset for `guard()`

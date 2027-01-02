@@ -315,14 +315,12 @@ function looksLikeFilePath(value: string): boolean {
   return FILE_PATH_RE.test(value.trim());
 }
 
-function hostTokenIsPathSegment(text: string, index: number): boolean {
-  if (index === 0 || (text[index - 1] !== '/' && text[index - 1] !== '\\')) {
+function hostImmediatelyAfterSlash(text: string, index: number): boolean {
+  if (index === 0) {
     return false;
   }
-  if (index >= 2 && (text[index - 2] === '/' || text[index - 2] === '\\')) {
-    return false;
-  }
-  return !text.slice(0, index).includes('://');
+  const previous = text[index - 1] ?? '';
+  return previous === '/' || previous === '\\';
 }
 
 const FILE_EXTENSION_TLDS = new Set([
@@ -527,12 +525,10 @@ function proseWordHost(
   index: number,
   allowProseExemption: boolean,
 ): boolean {
-  const prefix = text.slice(Math.max(0, index - 2), index);
   if (
     !allowProseExemption ||
     urlContextPresent(text) ||
-    prefix === '\\\\' ||
-    prefix === '//' ||
+    hostImmediatelyAfterSlash(text, index) ||
     !proseBoundaryAllowsExemption(text, index, host)
   ) {
     return false;
@@ -559,7 +555,6 @@ function hostShapePresent(
     const index = match.index ?? 0;
     const host = match[0] ?? '';
     if (
-      !hostTokenIsPathSegment(text, index) &&
       publicSuffixTld(host, text, index, fileExtensionExempt) &&
       !(fileExtensionExempt && proseWordHost(text, host, index, allowProseExemption))
     ) {
@@ -828,40 +823,49 @@ function canonicalizeSiblingLeaf(leaf: string): string {
   return current;
 }
 
-function tokenStartsWithPathMarker(token: string): boolean {
-  return (
-    token.startsWith('./') ||
-    token.startsWith('../') ||
-    token.startsWith('?') ||
-    token.startsWith('#')
-  );
+const QUERY_MARKER_CONFUSABLES: Readonly<Record<string, string>> = {
+  '\uFF1F': '?',
+  '\uFE56': '?',
+  '\uFE16': '?',
+  '\u0294': '?',
+  '\u0241': '?',
+  '\u097D': '?',
+  '\u13AE': '?',
+  '\uA6EB': '?',
+  '\uFF03': '#',
+  '\uFE5F': '#',
+};
+
+function foldQueryMarkerConfusables(text: string): string {
+  let out = '';
+  for (const char of text) {
+    out += QUERY_MARKER_CONFUSABLES[char] ?? char;
+  }
+  return out;
 }
 
-function siblingCouldFormPathOrQuery(leaf: string): boolean {
+function leafCancelsProseExemption(leaf: string): boolean {
   const trimmed = stripIgnorableAndTrim(leaf);
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     return false;
   }
-  const canonical = canonicalizeSiblingLeaf(leaf);
+  const canonical = foldQueryMarkerConfusables(canonicalizeSiblingLeaf(leaf));
   if (canonical.startsWith('{') || canonical.startsWith('[')) {
     return false;
   }
   if (canonical.length === 0) {
     return false;
   }
-  if (canonical.includes('/') || canonical.includes('\\')) {
+  if (/[\\/?#]/u.test(canonical)) {
     return true;
   }
-  if (!UNICODE_SPACE_RE.test(canonical)) {
-    return true;
-  }
-  return canonical.split(/\p{White_Space}+/u).some((token) => tokenStartsWithPathMarker(token));
+  return !UNICODE_SPACE_RE.test(canonical);
 }
 
 function callHasPathLeaf(args: Record<string, unknown>): boolean {
   const leaves: string[] = [];
   flattenStringLeaves(args, leaves);
-  return leaves.some((leaf) => siblingCouldFormPathOrQuery(leaf));
+  return leaves.some((leaf) => leafCancelsProseExemption(leaf));
 }
 
 export function starterArgsHaveDestinationShape(args: Record<string, unknown>): boolean {
